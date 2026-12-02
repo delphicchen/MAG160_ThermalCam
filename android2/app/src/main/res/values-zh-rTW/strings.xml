@@ -106,6 +106,8 @@
     <string name="spatial_denoise">空間降噪</string>
     <string name="detail_enhance">細節增強（DDE）</string>
     <string name="detail_enhance_hint">只影響畫面 — 顏色不再與溫度成正比</string>
+    <string name="frame_interp">補幀 ×2</string>
+    <string name="frame_interp_hint">只影響畫面 — 動態更順，畫面晚半幀；讀值、截圖、錄影只用真實幀</string>
     <string name="spatial_off_sr">開啟 Thermal SR 時停用 —— 模型本身會降噪</string>
     <string name="sdk_test_title">原廠 SDK 測試（libcoresdk.so arm64）</string>
     <string name="sdk_test_interrupts">會中斷即時影像</string>

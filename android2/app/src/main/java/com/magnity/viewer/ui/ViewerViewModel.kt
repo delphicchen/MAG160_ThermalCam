@@ -36,6 +36,7 @@ import com.magnity.viewer.media.ThermalStream
 import com.magnity.viewer.media.VideoRecorder
 import com.magnity.viewer.pipeline.Anime4kGpu
 import com.magnity.viewer.pipeline.ArgbImage
+import com.magnity.viewer.pipeline.FrameInterp
 import com.magnity.viewer.pipeline.Fusion
 import com.magnity.viewer.pipeline.FusionCalibration
 import com.magnity.viewer.pipeline.ImageOps
@@ -88,6 +89,9 @@ data class FrameResult(
     /** The camera's own picture ([ThermalSource.videoFrame]): no temperatures — [temps]
      *  is empty, min/max are NaN, readouts, markers and the colour bar stay off. */
     val videoOnly: Boolean = false,
+    /** A display-only in-between frame ([ViewerViewModel.frameInterp]): the picture is
+     *  interpolated, everything else is the previous real frame's. */
+    val interpolated: Boolean = false,
 )
 
 /**
@@ -120,6 +124,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         private const val EDGE_ROI_MARGIN = 8
         /** Per-frame processing stages timed for the status line, in order. */
         private val STAGES = arrayOf("in", "dn", "rng", "up", "fuse", "bmp", "rec")
+        /** Real frames further apart than this are not interpolated (a stall, or so slow
+         *  that half-way motion is a guess). */
+        private const val INTERP_MAX_GAP_MS = 200f
+        /** Past fields kept for a multi-frame upscaler (v6 takes 2; room for up to 5 frames). */
+        private const val SR_HISTORY_MAX = 4
         private const val ST_IN = 0; private const val ST_DN = 1; private const val ST_RNG = 2
         private const val ST_UP = 3; private const val ST_FUSE = 4; private const val ST_BMP = 5
         private const val ST_REC = 6
@@ -258,6 +267,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      */
     val thermalSrActive: Boolean get() = upscaler == Upscaler.NCNN && upscale > 1
     var temporalDenoise by pref("temporal_denoise", true)   // display only — readouts stay per-frame
+    /** Display frame interpolation ×2 (see [presentNow]); display only. */
+    var frameInterp by pref("frame_interp", false)
     var temporalStrength by pref("temporal_strength", 0.85f)
     /** DDE on the display ([DetailEnhance]); palette no longer linear in °C while on. */
     var detailEnhance by pref("detail_enhance", false)
@@ -361,6 +372,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     fun clearRoi() { spot = null; roiBox = null }
 
     var lastFrame by mutableStateOf<FrameResult?>(null); private set
+    /** The last real frame on screen: what captures take while an in-between frame shows
+     *  (that frame carries this one's readouts anyway). */
+    @Volatile var lastRealFrame: FrameResult? = null; private set
     var ffcBusy by mutableStateOf(false); private set
     var sdkBusy by mutableStateOf(false); private set
     var fps by mutableFloatStateOf(0f); private set     // processed (= displayed) frames/s
@@ -522,6 +536,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() {
         loop?.cancel()
+        streamGen++                          // the render thread drops what it still holds
         stopRecording()
         // Hold the connect gate until close() finishes, or the 2 s poll can start a new
         // open() while the old link is still being torn down.
@@ -532,6 +547,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         connected = false
         connectedUsb = null
         lastFrame = null
+        lastRealFrame = null
         fps = 0f; fpsWindowStart = 0L; fpsWindowFrames = 0
         status = str(R.string.st_disconnected)
     }
@@ -590,6 +606,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val ok = sdk.triggerFfc()
                 temporalFilter.requestReset()   // don't blend pre-FFC frames into the new NUC
+                srHistoryReset = true           // nor feed them to a multi-frame upscaler
                 status = str(if (ok) R.string.st_ffc_done else R.string.st_ffc_failed)
             } finally {
                 ffcBusy = false
@@ -1009,7 +1026,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private var autoInvZ = 0f
     private var lastDistSrc: FusionCalibration.DistanceSource? = null
 
-    /** Inverse distance in effect this frame (processing thread). */
+    /** Inverse distance in effect this frame (render thread). */
     private fun currentInvZ(): Float {
         val src = effectiveDistanceSource()
         if (src != lastDistSrc) {           // seed the filter on entry — no jump
@@ -1041,7 +1058,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                else Registration(fusionZoom, fusionDx, fusionDy)
     }
 
-    /** Visible frame, registration and 1/Z the last [fuse] used (processing thread). */
+    /** Visible frame, registration and 1/Z the last [fuse] used (render thread). */
     private var lastFuse: Triple<RgbCamera.LumaFrame, Registration, Float>? = null
 
     // ---- fusion debug dump (PLAN_TRIANGULATION.md, B1) ----------------------------
@@ -1112,7 +1129,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         return Triple(out, uw, uh)
     }
 
-    /** [fuse] publishes the AF window for the frame it just built (processing thread). */
+    /** [fuse] publishes the AF window for the frame it just built (render thread). */
     private var afBoxOut: android.graphics.RectF? = null
     private var afHalBoxesOut: List<android.graphics.RectF>? = null
 
@@ -1164,7 +1181,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private var wideBuf = IntArray(0)
 
     /**
-     * Blend the visible camera into the display pixels (processing thread). Overlay modes
+     * Blend the visible camera into the display pixels (render thread). Overlay modes
      * draw into [img] in place; wide search returns the whole visible frame with the
      * thermal image inset, plus that inset's rect. Null = no visible frame yet, draw
      * thermal only. [gate] is the thermal-gradient gating field for EDGES
@@ -1239,8 +1256,12 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         }
         recExec.shutdown()
         playback?.close(); playback = null
-        anime4k?.close()
-        ncnn?.close()
+        // ncnn and Anime4K belong to the render thread: close them there, after whatever
+        // frame it is still finishing
+        streamGen++
+        runCatching { renderExec.execute { anime4k?.close(); ncnn?.close() } }
+        renderExec.shutdown()
+        presentExec.shutdownNow()
         runCatching { sdk.close() }
     }
 
@@ -1252,6 +1273,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun startSdkLoop() {
         loop?.cancel()
+        val gen = ++streamGen
         loop = viewModelScope.launch(Dispatchers.Default) {
             val startedAt = System.currentTimeMillis()
             var lastSeen = 0L
@@ -1260,6 +1282,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             var lastVideo = 0L
             var learnChecked = false
             rangeSnap = true
+            srHistoryReset = true
             while (isActive && connected) {
                 if (paused) { delay(50); continue }
 
@@ -1284,7 +1307,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                     val t0 = System.nanoTime()
                     val bmp = sdk.videoFrame()
                     if (bmp == null) { delay(20); continue }
-                    lastFrame = videoResult(bmp)
+                    lastFrame = videoResult(bmp).also { lastRealFrame = it }
                     tickFps()
                     status = frameStatus(vs, t0) + " · video only"
                     if (debugOsd) debugInfo = debugText()
@@ -1297,17 +1320,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 if (temp == null) { delay(20); continue }
                 lastProcessed = fc
                 try {
-                    val t0 = System.nanoTime()
-                    val res = process(temp)
-                    lastFrame = res
-                    val tRec = System.nanoTime()
-                    checkSrSpeed((tRec - t0) / 1e6f)
-                    feedRecorder(res)
-                    lap(ST_REC, tRec)
-                    tickFps()
-                    status = frameStatus(fc, t0)
-                    if (debugOsd) debugInfo = debugText()
-                    (sdk as? Hik4117Source)?.let { sdkLog = it.report() }
+                    // stage A here; upscaling, fusion and the Bitmap run on the render
+                    // thread, so this frame's prep overlaps the previous frame's network
+                    submitRender(prepare(temp, fc, gen))
                 } catch (e: Throwable) {
                     Log.e(TAG, "display error", e)
                     status = "display: ${e::class.java.simpleName}: ${e.message}"
@@ -1316,14 +1331,204 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---- render thread (pipeline stage B) -----------------------------------------
+
+    /** Bumped on every new stream and on disconnect: frames of an older one still in the
+     *  render thread are dropped instead of overwriting the new state. */
+    @Volatile private var streamGen = 0
+
+    /**
+     * Stage B of the pipeline: Thermal SR / Anime4K, fusion and the frame's Bitmap. One
+     * thread, so ncnn, Anime4K and the fusion state are only ever touched from here; the
+     * processing loop (stage A) hands each frame over through [renderSlot] and goes on
+     * with the next. Throughput is then the slower stage's, not the sum of both.
+     */
+    private val renderExec = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "sr-render")
+    }
+    /** One-frame mailbox: a frame not yet picked up is replaced by the newer one. */
+    private val renderSlot = java.util.concurrent.atomic.AtomicReference<Prepared?>(null)
+    /** Frames stage A prepared that stage B never got to (it was still busy). */
+    @Volatile private var renderDropped = 0L
+
+    private fun submitRender(p: Prepared) {
+        if (renderSlot.getAndSet(p) != null) { renderDropped++; return }
+        // the slot was empty: no drain is pending for it, so queue one (each drain takes
+        // at most one frame, whichever is newest when it runs)
+        runCatching { renderExec.execute { renderSlot.getAndSet(null)?.let(::deliver) } }
+    }
+
+    /** Render thread: finish [p] and publish it. */
+    private fun deliver(p: Prepared) {
+        if (p.gen != streamGen) return
+        try {
+            val tB = System.nanoTime()
+            val res = finish(p)
+            if (p.gen != streamGen) return
+            present(res, p.shown, p.gen)
+            val tRec = System.nanoTime()
+            // the pipeline runs at its slower stage's pace
+            checkSrSpeed(maxOf(p.prepMs, (tRec - tB) / 1e6f))
+            feedRecorder(res)
+            lap(ST_REC, tRec)
+            tickFps()
+            status = frameStatus(p.fc, p.t0)
+            if (debugOsd) debugInfo = debugText()
+            (sdk as? Hik4117Source)?.let { sdkLog = it.report() }
+        } catch (e: Throwable) {
+            Log.e(TAG, "display error", e)
+            status = "display: ${e::class.java.simpleName}: ${e.message}"
+        }
+    }
+
+    // ---- present thread (display frame interpolation) ------------------------------
+
+    /**
+     * Puts finished frames on screen. With [frameInterp] off it only forwards them; on, it
+     * shows each real frame's in-between frame as soon as the real one arrives and the
+     * real one half a frame period later, so the picture moves at twice the rate and real
+     * frames show ~½ period late. Its own thread: the flow + warp (a few ms on the CPU)
+     * then overlaps the next frame's upscaling instead of adding to it.
+     */
+    private val presentExec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "present")
+    }
+    private val interp by lazy { FrameInterp() }               // present thread
+
+    /** The last real frame, its field (what it was upscaled from) and its pixels. */
+    private class Shown(val fr: FrameResult, val field: FloatArray, val px: IntArray, val gen: Int)
+
+    // present thread only
+    private var presPrev: Shown? = null
+    private var presPending: java.util.concurrent.ScheduledFuture<*>? = null
+    private var presPendingFrame: FrameResult? = null
+    private var presPendingGen = 0
+    private var presLastNs = 0L
+    private var presPeriodMs = 0f
+    private var pxSpare = IntArray(0)
+    private val interpMs = FloatArray(2)
+    private var shownWindowStart = 0L
+    private var shownWindowFrames = 0
+    private var displayFps = 0f
+    /** Debug overlay line for the interpolation (written by the present thread). */
+    @Volatile private var interpNote = ""
+
+    /** Render thread: hand a finished real frame and the field it came from over. */
+    private fun present(res: FrameResult, field: FloatArray, gen: Int) {
+        runCatching { presentExec.execute { presentNow(res, field, gen) } }
+    }
+
+    private fun show(fr: FrameResult, real: Boolean) {
+        lastFrame = fr
+        if (real) lastRealFrame = fr
+        val now = System.nanoTime()
+        if (shownWindowStart == 0L) shownWindowStart = now
+        shownWindowFrames++
+        if (now - shownWindowStart >= 1_000_000_000L) {
+            displayFps = shownWindowFrames * 1e9f / (now - shownWindowStart)
+            shownWindowStart = now; shownWindowFrames = 0
+        }
+    }
+
+    /** A real frame still waiting for its slot goes up now (before a newer one). */
+    private fun flushPending() {
+        presPending?.cancel(false)
+        presPending = null
+        val fr = presPendingFrame ?: return
+        presPendingFrame = null
+        if (presPendingGen == streamGen) show(fr, real = true)
+    }
+
+    private fun presentNow(res: FrameResult, field: FloatArray, gen: Int) {
+        if (gen != streamGen) return
+        flushPending()
+        val now = System.nanoTime()
+        val gapMs = if (presLastNs == 0L) 0f else (now - presLastNs) / 1e6f
+        presLastNs = now
+        if (gapMs in 1f..INTERP_MAX_GAP_MS) {
+            presPeriodMs = if (presPeriodMs == 0f) gapMs else presPeriodMs + 0.2f * (gapMs - presPeriodMs)
+        }
+        if (!frameInterp) {
+            presPrev = null
+            interpNote = ""
+            show(res, real = true)
+            return
+        }
+        // this frame's pixels: for the in-between frame now, and as the next one's "previous"
+        val bw = res.bitmap.width; val bh = res.bitmap.height
+        val px = pxSpare.takeIf { it.size == bw * bh } ?: IntArray(bw * bh)
+        res.bitmap.getPixels(px, 0, bw, 0, 0, bw, bh)
+        val prev = presPrev
+        val why = when {
+            prev == null || prev.gen != gen -> "first frame"
+            res.inset != null || res.videoOnly -> "wide search"
+            prev.fr.w != res.w || prev.fr.h != res.h || prev.px.size != px.size -> "size changed"
+            gapMs !in 1f..INTERP_MAX_GAP_MS -> "gap %.0f ms".format(gapMs)
+            else -> null
+        }
+        var mid: FrameResult? = null
+        if (why == null && prev != null) {
+            val out = interp.interpolate(prev.field, field, res.w, res.h, res.scaleLoC,
+                                         res.scaleHiC, prev.px, px, bw, bh)
+            val st = interp.stats
+            for (i in 0..1) interpMs[i] += STAGE_EMA * (st[i] - interpMs[i])
+            interpNote = "interp ×2 · flow %.1f · warp %.1f ms · occl %.0f%% · |F| %.1f px · display %.1f fps"
+                .format(interpMs[0], interpMs[1], st[2] * 100f, st[3], displayFps) +
+                (if (out == null) " · skipped (cut)" else "")
+            if (out != null) {
+                mid = prev.fr.copy(
+                    bitmap = android.graphics.Bitmap.createBitmap(
+                        out, bw, bh, android.graphics.Bitmap.Config.ARGB_8888),
+                    interpolated = true)
+            }
+        } else {
+            interpNote = "interp ×2 · off this frame: $why · display %.1f fps".format(displayFps)
+        }
+        pxSpare = prev?.px ?: IntArray(0)          // the older buffer is free again
+        presPrev = Shown(res, field, px, gen)
+        if (mid == null) { show(res, real = true); return }
+        show(mid, real = false)
+        // the real frame half a period later, so frames land evenly spaced
+        val waitUs = ((presPeriodMs / 2f) * 1000f).toLong() - (System.nanoTime() - now) / 1000L
+        if (waitUs < 1000L) { show(res, real = true); return }
+        presPendingFrame = res
+        presPendingGen = gen
+        presPending = presentExec.schedule({ flushPending() }, waitUs,
+                                           java.util.concurrent.TimeUnit.MICROSECONDS)
+    }
+
+    /**
+     * One frame as stage A hands it to stage B: everything up to the display range, with
+     * arrays of its own — the temporal filter and DDE reuse their buffers, so [dn] and
+     * [shown] are this frame's copies.
+     */
+    private class Prepared(
+        val gen: Int, val fc: Long, val t0: Long, val prepMs: Float,
+        /** Oriented °C before any smoothing (SPOT, .mgt). */
+        val raw: FloatArray,
+        /** After the temporal/spatial denoisers (EDGES gate, fusion dump). */
+        val dn: FloatArray,
+        /** What gets upscaled: [dn], or its DDE. */
+        val shown: FloatArray,
+        /** The [shown] fields of the frames before this one, newest first (multi-frame SR). */
+        val history: List<FloatArray>,
+        val ow: Int, val oh: Int, val lo: Float, val hi: Float,
+        val mn: Float, val mx: Float, val mnI: Int, val mxI: Int,
+        val fpa: Long?, val emissivity: Float,
+    )
+
     /**
      * SDK values are already absolute temperature, so the whole domain here is °C.
      *
      * min/max are taken BEFORE any smoothing — the denoisers pull in the extremes, and
      * on this path the reading is the point.
+     *
+     * Stage A (processing loop): up to the display range; [finish] does the rest on the
+     * render thread.
      */
-    private fun process(tempMilliC: IntArray): FrameResult {
-        var t = System.nanoTime()
+    private fun prepare(tempMilliC: IntArray, fc: Long, gen: Int): Prepared {
+        val t0 = System.nanoTime()
+        var t = t0
         val w = sdk.width; val h = sdk.height
         val degC = FloatArray(tempMilliC.size) { MagDeviceWrapper.degC(tempMilliC[it]) }
 
@@ -1380,14 +1585,51 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             slo = scaleLo; shi = scaleHi
         }
-        // the readouts and the EDGES gate keep using [oriented]; only the picture changes
-        val shown = if (detailEnhance) detailFilter.apply(oriented, ow, oh, slo, shi)
-                    else oriented
+        // the readouts and the EDGES gate keep using the denoised field; only the picture
+        // changes. A copy: the temporal filter hands back its own buffer, and the render
+        // thread reads this one while the next frame is being prepared.
+        val dn = if (oriented === raw) raw else oriented.copyOf()
+        val shown = if (detailEnhance) detailFilter.apply(dn, ow, oh, slo, shi) else dn
         if (autoGamma) updateAutoGamma(shown, slo, shi)
 
-        t = lap(ST_RNG, t)
+        lap(ST_RNG, t)
+        return Prepared(
+            gen = gen, fc = fc, t0 = t0, prepMs = (System.nanoTime() - t0) / 1e6f,
+            raw = raw, dn = dn, shown = shown, history = pushHistory(shown, ow, oh),
+            ow = ow, oh = oh, lo = slo, hi = shi,
+            mn = mn, mx = mx, mnI = mnI, mxI = mxI,
+            fpa = sdk.sensorTemp()?.toLong(), emissivity = emissivity,
+        )
+    }
 
-        var img = render(shown, ow, oh, slo, shi)
+    // Multi-frame SR history (processing loop): the last frames' upscaler inputs, newest
+    // first. Every frame passes through here even when the render thread skips some, so a
+    // multi-frame model always gets consecutive frames. Each array is a frame's own copy
+    // and is never written again, so the render thread can read it while this goes on.
+    private val srHistory = ArrayDeque<FloatArray>()
+    private var srHistoryKey = 0
+    /** Set on a new stream and after the shutter: the next frame starts a fresh history. */
+    @Volatile private var srHistoryReset = true
+
+    /** The history before [shown] (newest first), then [shown] joins it. */
+    private fun pushHistory(shown: FloatArray, ow: Int, oh: Int): List<FloatArray> {
+        val key = ((ow * 31 + oh) * 31 + rotation) * 2 + (if (mirror) 1 else 0)
+        if (srHistoryReset || key != srHistoryKey) {
+            srHistoryReset = false
+            srHistoryKey = key
+            srHistory.clear()
+        }
+        val before = srHistory.toList()
+        srHistory.addFirst(shown)
+        while (srHistory.size > SR_HISTORY_MAX) srHistory.removeLast()
+        return before
+    }
+
+    /** Stage B (render thread): upscale + palette, fusion, the frame's Bitmap. */
+    private fun finish(p: Prepared): FrameResult {
+        var t = System.nanoTime()
+        val ow = p.ow; val oh = p.oh; val slo = p.lo; val shi = p.hi
+        var img = render(p.shown, ow, oh, slo, shi, p.history)
         t = lap(ST_UP, t)
         var inset: android.graphics.RectF? = null
         var afWindow: android.graphics.RectF? = null
@@ -1397,11 +1639,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             // only fills flat thermal areas (fusion is display-only; the readouts
             // came from the raw field above)
             val gate = if (fusionMode == Fusion.Mode.EDGES)
-                thermalGate(oriented, ow, oh, shi - slo) else null
+                thermalGate(p.dn, ow, oh, shi - slo) else null
             fuse(img, gate, ow, oh)?.let { (i, r) -> img = i; inset = r }
             afWindow = afBoxOut
             afHal = afHalBoxesOut
-            if (fusionDumpLeft > 0) dumpFusion(raw, oriented, ow, oh)
+            if (fusionDumpLeft > 0) dumpFusion(p.raw, p.dn, ow, oh)
         }
         t = lap(ST_FUSE, t)
         // the one copy of the frame: every stage above worked on reused pixel buffers
@@ -1411,12 +1653,12 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
         return FrameResult(
             bitmap = bitmap, w = ow, h = oh,
-            tempMin = mn, tempMax = mx,
-            minPos = mnI, maxPos = mxI,
-            fpa = sdk.sensorTemp()?.toLong(),
+            tempMin = p.mn, tempMax = p.mx,
+            minPos = p.mnI, maxPos = p.mxI,
+            fpa = p.fpa,
             scaleLoC = slo, scaleHiC = shi,
-            emissivity = emissivity,
-            temps = raw,
+            emissivity = p.emissivity,
+            temps = p.raw,
             inset = inset,
             afBox = afWindow,
             afHalBoxes = afHal,
@@ -1440,11 +1682,13 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Upscale the (still scalar) field, then palette-map into display pixels — all on
-     * the processing thread, so the UI only draws. Interpolating before colouring keeps
+     * the render thread, so the UI only draws. Interpolating before colouring keeps
      * edges clean instead of blending palette colours. The pixels live in a reused
-     * buffer (the upscaler's, or [pixBuf]); [process] turns them into the frame's Bitmap.
+     * buffer (the upscaler's, or [pixBuf]); [finish] turns them into the frame's Bitmap.
+     * [history]: the fields before this one, newest first, for a multi-frame model.
      */
-    private fun render(field: FloatArray, w: Int, h: Int, lo: Float, hi: Float): ArgbImage {
+    private fun render(field: FloatArray, w: Int, h: Int, lo: Float, hi: Float,
+                       history: List<FloatArray> = emptyList()): ArgbImage {
         if (ncnnReload) {                  // a model was imported/removed: reopen it
             ncnnReload = false
             runCatching { ncnn?.close() }
@@ -1462,7 +1706,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                                      (if (it.vulkan) "Vulkan" else "CPU") + " · " + str(srTierLabel(it.tier)))
                     }
                 if (u != null) {
-                    val img = u.render(field, w, h, lo, hi, displayLut())
+                    val img = u.render(field, w, h, lo, hi, displayLut(), history)
                     noteSrTimings(u)
                     srRendered = true
                     renderPath = "Thermal SR ${img.w}×${img.h}"
@@ -1510,20 +1754,20 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private var pixBuf = IntArray(0)
 
     // debug overlay: which path drew the frame, and the mean per-pixel change since the
-    // previous one (processing thread)
+    // previous one (the path: render thread; the change: processing loop)
     private var renderPath = ""
-    /** CPU / GPU load for the debug overlay (sampled ≤ 1/s, processing thread only). */
+    /** CPU / GPU load for the debug overlay (sampled ≤ 1/s, render thread only). */
     private val systemLoad = SystemLoad()
     private var prevRaw: FloatArray? = null
     private var frameDiffC = 0f
 
     // Thermal SR diagnostics for the status line: which backend/model ran this frame and
-    // where its time went (smoothed like the stage split; processing thread)
+    // where its time went (smoothed like the stage split; render thread)
     private var srFrame = false
     private var srLabel = ""
     private val srMs = FloatArray(3)
 
-    // Thermal SR speed guard (processing thread)
+    // Thermal SR speed guard (render thread)
     private var srRendered = false             // the last frame came out of Thermal SR
     private var srCheckFrames = 0
     private var srFrameMs = 0f
@@ -1571,7 +1815,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private fun noteSrTimings(u: NcnnUpscaler) {
         val t = u.lastTimings()
         for (i in 0..2) srMs[i] += STAGE_EMA * (t[i] - srMs[i])
-        srLabel = "SR ${if (u.vulkan) "Vulkan" else "CPU"} · ${u.tier.name.lowercase()} · ${u.inChannels}-ch " +
+        srLabel = "SR ${if (u.vulkan) "Vulkan" else "CPU"} · ${u.tier.name.lowercase()} · " +
+            (if (u.frames > 1) "${u.frames}-frame " else "${u.inChannels}-ch ") +
             (if (u.fromFiles) "imported" else "built-in")
         srFrame = true
     }
@@ -1738,7 +1983,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         return temporalFilter.apply(field, rotation * 2 + (if (mirror) 1 else 0))
     }
 
-    // ---- per-stage timing (processing thread) -----------------------------------
+    // ---- per-stage timing (both pipeline threads, each its own stages) -----------------------------------
 
     private val stageMs = FloatArray(STAGES.size)
     private var totalMs = 0f
@@ -1762,7 +2007,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      *  produced this frame. */
     private fun debugText(): String {
         val sb = StringBuilder()
-        sb.append("%.1f fps · %.1f ms/frame\n".format(fps, totalMs))
+        sb.append("%.1f fps · %.1f ms/frame · dropped %d\n".format(fps, totalMs, renderDropped))
         // what the bottom line no longer shows: camera, loop status, FPA
         sb.append("USB ${connectedUsb ?: "—"} · FPA ${lastFrame?.fpa}\n$status\n")
         STAGES.indices.forEach { i ->
@@ -1773,6 +2018,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             sb.append("\n").append(srLabel)
                 .append("\nnet %.1f · pre %.1f · post %.1f ms".format(srMs[1], srMs[0], srMs[2]))
         }
+        interpNote.takeIf { it.isNotEmpty() }?.let { sb.append("\n").append(it) }
         sb.append("\n").append(systemLoad.text())
         // this app's GPU share, from its own GPU stage time × frame rate: there whatever the
         // phone lets an app read (Vulkan SR: the net time; Anime4K: the upscale stage)
@@ -1798,7 +2044,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private var fpsWindowStart = 0L
     private var fpsWindowFrames = 0
 
-    /** Processing thread: count delivered frames, publish the rate once per second. */
+    /** Render thread: count delivered frames, publish the rate once per second. */
     private fun tickFps() {
         val now = System.nanoTime()
         if (fpsWindowFrames == 0 && fpsWindowStart == 0L) fpsWindowStart = now
@@ -1821,7 +2067,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         if (showCenter) centerCelsius(fr) else null)
 
     fun takeScreenshot() {
-        val fr = lastFrame ?: return
+        val fr = lastRealFrame ?: return
         val ctx = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
             val loc = captureLocation()
@@ -1905,7 +2151,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private val recExec = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val recBusy = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    /** Called on the processing thread right after a frame is built. */
+    /** Called on the render thread right after a frame is built. */
     private fun feedRecorder(fr: FrameResult) {
         synchronized(recLock) {
             val r = recorder ?: return

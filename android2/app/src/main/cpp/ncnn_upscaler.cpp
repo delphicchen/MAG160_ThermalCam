@@ -9,6 +9,11 @@
 // averaged on the way out. The v2 recipe is 1-channel and takes the field as-is. The
 // Kotlin side reads which from the .param and passes it in; the output side simply
 // averages however many channels come back.
+//
+// v6 models take N frames (input blob `frames` instead of `data`): the current field and
+// the ones before it, all normalised by the current display range. The caller passes as
+// many planes as it has; channels without one get plane 0 — the first release's RGB
+// (one plane, three channels) and a v6 model at the start of a stream alike.
 
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
@@ -17,6 +22,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <string>
 #include <vector>
 
 #include "net.h"
@@ -29,6 +35,7 @@ namespace {
 struct Session {
     ncnn::Net net;
     bool vulkan = false;
+    std::string input = "data";  // the model's input blob: data, or frames (v6)
     // last nativeRun split, ms: input fill, network (input + extract), palette + copy-out
     float prepMs = 0.f, netMs = 0.f, postMs = 0.f;
     std::vector<jint> argb;      // output staging, kept across frames (1.2 MB at 640x480)
@@ -62,7 +69,8 @@ Java_com_magnity_viewer_pipeline_NcnnUpscaler_nativeInit(
         s = nullptr;
     } else {
         s->vulkan = s->net.opt.use_vulkan_compute;
-        LOGI("model loaded (%s), vulkan=%d", param, (int)s->vulkan);
+        if (!s->net.input_names().empty()) s->input = s->net.input_names()[0];
+        LOGI("model loaded (%s), vulkan=%d, input %s", param, (int)s->vulkan, s->input.c_str());
     }
 
     env->ReleaseStringUTFChars(jparam, param);
@@ -101,7 +109,9 @@ Java_com_magnity_viewer_pipeline_NcnnUpscaler_nativeInitAsset(
         s = nullptr;
     } else {
         s->vulkan = s->net.opt.use_vulkan_compute;
-        LOGI("model loaded from assets (%s), vulkan=%d", param, (int)s->vulkan);
+        if (!s->net.input_names().empty()) s->input = s->net.input_names()[0];
+        LOGI("model loaded from assets (%s), vulkan=%d, input %s", param, (int)s->vulkan,
+             s->input.c_str());
     }
 
     env->ReleaseStringUTFChars(jparam, param);
@@ -120,15 +130,17 @@ Java_com_magnity_viewer_pipeline_NcnnUpscaler_nativeGpuAvailable(JNIEnv*, jobjec
 }
 
 /**
- * field  w*h scalars (°C)
- * lo/hi  display range; the network sees (v - lo) / (hi - lo) clamped to 0..1
- * lut    256 ARGB entries
- * inCh   1 or 3: copies of the field the network takes (read from the .param)
- * out    (w*4)*(h*4) ARGB, caller-allocated
+ * field   planes × w*h scalars (°C): the current field, then (v6) the ones before it
+ * planes  how many fields [field] holds (≥ 1)
+ * lo/hi   the current display range; the network sees (v - lo) / (hi - lo) clamped to 0..1
+ * lut     256 ARGB entries
+ * inCh    the network's input channels (read from the .param); a channel past [planes]
+ *         gets plane 0
+ * out     (w*4)*(h*4) ARGB, caller-allocated
  */
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_magnity_viewer_pipeline_NcnnUpscaler_nativeRun(
-        JNIEnv* env, jobject, jlong handle, jfloatArray jfield, jint w, jint h,
+        JNIEnv* env, jobject, jlong handle, jfloatArray jfield, jint planes, jint w, jint h,
         jfloat lo, jfloat hi, jintArray jlut, jint inCh, jintArray jout) {
     auto* s = reinterpret_cast<Session*>(handle);
     if (s == nullptr) return JNI_FALSE;
@@ -144,18 +156,28 @@ Java_com_magnity_viewer_pipeline_NcnnUpscaler_nativeRun(
         return std::chrono::duration<float, std::milli>(b - a).count();
     };
     const auto t0 = clock::now();
+    const int n = w * h;
+    const int ic = std::max(1, (int)inCh);
+    const int np = std::max(1, std::min((int)planes, ic));
+    if (env->GetArrayLength(jfield) < (jsize)(np * n)) {
+        LOGE("field array too small for %d planes", np);
+        return JNI_FALSE;
+    }
     jfloat* field = env->GetFloatArrayElements(jfield, nullptr);
 
-    const int ic = inCh == 1 ? 1 : 3;
     ncnn::Mat in(w, h, ic);
     const float inv = 1.0f / std::max(hi - lo, 1e-6f);
-    float* c0 = in.channel(0);
-    for (int i = 0; i < w * h; i++) {
-        float t = (field[i] - lo) * inv;
-        c0[i] = t < 0.f ? 0.f : (t > 1.f ? 1.f : t);
+    for (int c = 0; c < np; c++) {
+        const float* src = field + (size_t)c * n;
+        float* dst = in.channel(c);
+        for (int i = 0; i < n; i++) {
+            float t = (src[i] - lo) * inv;
+            dst[i] = t < 0.f ? 0.f : (t > 1.f ? 1.f : t);
+        }
     }
-    for (int c = 1; c < ic; c++) {        // first-release models: R = G = B
-        std::copy(c0, c0 + w * h, static_cast<float*>(in.channel(c)));
+    const float* c0 = in.channel(0);
+    for (int c = np; c < ic; c++) {       // first-release RGB: R = G = B; v6: no history yet
+        std::copy(c0, c0 + n, static_cast<float*>(in.channel(c)));
     }
     env->ReleaseFloatArrayElements(jfield, field, JNI_ABORT);
 
@@ -164,8 +186,8 @@ Java_com_magnity_viewer_pipeline_NcnnUpscaler_nativeRun(
     {
         ncnn::Extractor ex = s->net.create_extractor();
         ex.set_light_mode(true);
-        if (ex.input("data", in) != 0) {
-            LOGE("input blob 'data' not found");
+        if (ex.input(s->input.c_str(), in) != 0) {
+            LOGE("input blob '%s' not found", s->input.c_str());
             return JNI_FALSE;
         }
         if (ex.extract("output", out) != 0) {

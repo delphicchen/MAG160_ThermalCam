@@ -1001,6 +1001,13 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                 Text(stringResource(R.string.detail_enhance_hint), color = DIM, fontSize = 10.sp)
             }
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(vm.frameInterp, onCheckedChange = { vm.frameInterp = it })
+            Column {
+                Text(stringResource(R.string.frame_interp), color = FG)
+                Text(stringResource(R.string.frame_interp_hint), color = DIM, fontSize = 10.sp)
+            }
+        }
 
         HorizontalDivider(color = Color(0xFF30363D))
 
