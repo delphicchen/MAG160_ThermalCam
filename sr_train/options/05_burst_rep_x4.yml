@@ -1,0 +1,129 @@
+# v6 (sr_train/PLAN_V6.md): the app's SRVGGNetCompact 64/48/32 × 10 with a 3-frame input
+# (current, previous, the one before; the app's display fields after its temporal IIR),
+# trained re-parameterised (RepSRVGGBurst, folded back by `scripts/rep_fold.py --burst`)
+# on synthetic bursts built on the GPU from single HR crops (thermal_arch/thermal_v6.py).
+# Warm start: v5 as the app ships it, its first conv widened to 3 frames with the new
+# weights at zero, so the first step computes v5 on the current frame exactly.
+name: thermal_v6_full
+model_type: ThermalBurstModel
+scale: 4
+num_gpu: 1
+manual_seed: 0
+
+# ---- synthetic bursts (thermal_v6.synth_burst) ----------------------------------------
+# Motion in field (low-res) pixels per frame. A held camera drifts and shakes; a share of
+# samples is a tripod. The object is a patch of texture from elsewhere in the crop moving
+# on its own, so the network meets occlusion and learns to fall back on the current frame.
+burst:
+  frames: 3
+  warmup: 3                # older frames only fed to the IIR, so its history is settled
+  crop: 320                # HR px taken from the dataset's 400 crop
+  border_lr: 8             # cut from each side: older frames sampled outside the crop there
+  static_prob: 0.25
+  speed_px: [0.1, 5.0]     # log-uniform
+  jitter_px: [0.0, 0.5]
+  rot_deg: 0.3
+  object_prob: 0.3
+  object_speed_px: [0.3, 4.0]
+  iir_prob: 0.85           # the app's temporal denoise is on by default
+  iir_strength: [0.5, 0.95]  # the drawer slider's range (default 0.85)
+  iir_k: 3.0               # TemporalDenoise.k
+  dup_prob: 0.1            # history = the current frame repeated (stream start, after FFC)
+  cut_prob: 0.05           # history from another scene
+
+# ---- sensor view: v5's ranges, except the pixel noise ---------------------------------
+# v4/v5 drew the noise *after* the app's temporal filter (0.02-0.20 °C, log-uniform);
+# here every frame gets raw sensor noise and the IIR runs on top, as in the app. Raw
+# MAG160 frames measured ~0.1-0.2 °C; a Tiny2C is quieter.
+sensor_prob: 0.9
+sensor_span_c: [0.5, 40.0]      # log-uniform
+sensor_noise_c: [0.04, 0.25]    # raw, per frame, log-uniform
+sensor_stripe_c: [0.0, 0.10]    # fixed pattern: the same for every frame of a burst
+sensor_map_c: [0.0, 0.05]
+sensor_gain: [0.0, 0.004]       # relative
+
+datasets:
+  train:
+    name: thermal_hr
+    type: RealESRGANDataset      # only its HR crop and first blur kernel are used
+    dataroot_gt: datasets/thermal_hr
+    meta_info: datasets/meta_info/thermal_hr.txt
+    io_backend:
+      type: disk
+
+    blur_kernel_size: 15
+    kernel_list: ['iso', 'aniso', 'generalized_iso', 'generalized_aniso', 'plateau_iso', 'plateau_aniso']
+    kernel_prob: [0.50, 0.25, 0.10, 0.05, 0.07, 0.03]
+    sinc_prob: 0
+    blur_sigma: [0.2, 1.5]
+    betag_range: [0.5, 4]
+    betap_range: [1, 2]
+
+    blur_kernel_size2: 11
+    kernel_list2: ['iso', 'aniso', 'generalized_iso', 'generalized_aniso', 'plateau_iso', 'plateau_aniso']
+    kernel_prob2: [0.50, 0.25, 0.10, 0.05, 0.07, 0.03]
+    sinc_prob2: 0
+    blur_sigma2: [0.2, 1.0]
+    betag_range2: [0.5, 4]
+    betap_range2: [1, 2]
+
+    final_sinc_prob: 0
+
+    gt_size: 256
+    use_hflip: true
+    use_rot: false          # thermal scenes have a gravity direction; keep it
+
+    use_shuffle: true
+    num_worker_per_gpu: 5
+    batch_size_per_gpu: 12
+    dataset_enlarge_ratio: 1
+    prefetch_mode: ~
+
+network_g:
+  type: RepSRVGGBurst
+  num_in_ch: 3             # = burst.frames
+  num_out_ch: 1
+  num_feat: 64
+  num_conv: 10
+  upscale: 4
+  act_type: prelu
+
+path:
+  # scripts/rep_fold.py --burst --init --frames 3 of v5 (rebuilt from the app's ncnn model)
+  pretrain_network_g: experiments/pretrained_models/v6_rep_init_full.pth
+  param_key_g: params
+  strict_load_g: true
+  resume_state: ~
+
+train:
+  ema_decay: 0.999
+  optim_g:
+    type: Adam
+    lr: !!float 1e-4
+    weight_decay: 0
+    betas: [0.9, 0.99]
+
+  scheduler:
+    type: MultiStepLR
+    milestones: [36000]
+    gamma: 0.5
+
+  total_iter: 60000      # the notebook overrides it (ITER)
+  warmup_iter: -1
+
+  # v5's loss against the GT; no teacher (it saw one frame — see thermal_v6.py)
+  pixel_opt:
+    type: L1FFTLoss
+    loss_weight: 1.0
+    fft_weight: 1.0
+    grad_weight: 0.5
+    reduction: mean
+
+logger:
+  print_freq: 100
+  save_checkpoint_freq: !!float 2e3
+  use_tb_logger: true
+
+dist_params:
+  backend: nccl
+  port: 29500

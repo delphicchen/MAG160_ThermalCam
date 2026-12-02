@@ -106,7 +106,8 @@ def panel(lr, bicubic, sr, mask) -> np.ndarray:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--ckpt', required=True)
-    ap.add_argument('--arch', default='srvgg', choices=['srvgg', 'rrdb'])
+    # burst: a v6 multi-frame model, fed the frame repeated (a still scene / stream start)
+    ap.add_argument('--arch', default='srvgg', choices=['srvgg', 'burst', 'rrdb'])
     ap.add_argument('--key', default='params_ema')
     ap.add_argument('--lr', default='datasets/val_mag160')
     ap.add_argument('--out', default='results/val')
