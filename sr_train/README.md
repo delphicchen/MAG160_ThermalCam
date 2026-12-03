@@ -259,6 +259,11 @@ peaks) and a CSV with three numbers per frame:
   have no corresponding maximum in the input. This is the fake-hot-spot count; watch it
   across checkpoints and stop when it starts climbing.
 - **range inflation** — how far output min/max exceed the input's.
+- **heat above the ground truth** (`--hr <GT folder>`, when the LR frames were made by
+  downscaling frames you have) — output peaks brighter than anything in the GT within
+  ±2 px by >3/6/10 % of full scale. Unlike the invented-peaks count, real detail scores 0
+  here (the GT itself scores ~125 invented peaks per CIDIS frame), so with a GT this is the
+  number that decides.
 
 There is no ground truth at 4× for real frames, so these are comparisons *between
 checkpoints*, not absolute scores. Pick the checkpoint where perceived sharpness stops
@@ -385,8 +390,10 @@ range); the skip connection takes the current frame only. +0.3 % (full) to +1.2 
 frame on the phone. Trained on synthetic bursts built on the GPU from the same HR crops —
 camera drift and shake, an object moving on its own, per-frame sensor noise with a shared
 fixed pattern, and the app's temporal IIR run over the burst — warm-started from the bundled
-v5 of each size with the new frames' weights at zero. No teacher. Plan and acceptance rules:
-[`PLAN_V6.md`](PLAN_V6.md).
+v5 of each size with the new frames' weights at zero. v5's RRDB teacher sees the current frame
+at half the GT's weight: without it v6 puts heat where the scene has none. Short runs, one stop
+per size (`STOP` in the notebook). The notebook needs v5's teacher checkpoint (same Drive root as
+the v5 run, or `<root>/teacher_v5/`). Plan and acceptance rules: [`PLAN_V6.md`](PLAN_V6.md).
 
 Open [`colab/train_thermal_sr_v6.ipynb`](colab/train_thermal_sr_v6.ipynb) in Colab
 ([direct link](https://colab.research.google.com/github/delphicchen/MAG160_ThermalCam/blob/main/sr_train/colab/train_thermal_sr_v6.ipynb)),

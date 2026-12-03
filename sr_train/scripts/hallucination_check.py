@@ -26,6 +26,14 @@ Three measurements, cheap and blunt on purpose:
 3. **Range inflation.** How far the output's min/max exceed the input's. A network that
    pushes peaks 10 levels brighter will make every warm object look hotter than it is.
 
+4. **Heat above the ground truth** (`--hr`, only where one exists — e.g. CIDIS val frames
+   area-downscaled to make the LR set). Output local maxima brighter than everything in
+   the GT within ±2 px by more than 3 / 6 / 10 % of full scale (`gt_peaks_3/6/10`): heat
+   that is not in the scene. A perfect upscaler scores 0. Measure 2 cannot tell this from
+   real detail — the GT itself scores ~125 invented peaks per CIDIS frame on it — so where
+   a GT exists, this is the acceptance number (v6: `gt_peaks_6` and `gt_peaks_10` no
+   higher than v5 of the same size; sr_train/PLAN_V6.md).
+
 Outputs `<out>/<name>_check.png` (input, bicubic, model, marked spots) and a summary CSV.
 Treat the numbers as a *comparison between checkpoints*, not as an absolute pass mark.
 """
@@ -45,16 +53,38 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from export_onnx import load_generator  # noqa: E402  (sibling script, not a package)
 
 
-def load_lr(p: pathlib.Path) -> np.ndarray:
-    """Return HxW float 0..1 (percentile-stretched, as the viewer displays it)."""
+def _read_grey(p: pathlib.Path) -> np.ndarray:
     if p.suffix == '.npy':
-        img = np.load(p).astype(np.float32)
-    else:
-        img = cv2.imread(str(p), cv2.IMREAD_UNCHANGED).astype(np.float32)
-        if img.ndim == 3:
-            img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        return np.load(p).astype(np.float32)
+    img = cv2.imread(str(p), cv2.IMREAD_UNCHANGED).astype(np.float32)
+    return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
+
+
+def load_lr(p: pathlib.Path, with_range: bool = False):
+    """Return HxW float 0..1 (percentile-stretched, as the viewer displays it)
+    [and the (lo, hi) of the stretch, to put a ground truth on the same scale]."""
+    img = _read_grey(p)
     lo, hi = np.percentile(img, [1, 99])
-    return np.clip((img - lo) / max(hi - lo, 1e-6), 0, 1)
+    out = np.clip((img - lo) / max(hi - lo, 1e-6), 0, 1)
+    return (out, lo, hi) if with_range else out
+
+
+GT_DELTAS = (0.03, 0.06, 0.10)
+
+
+def gt_peaks(sr: np.ndarray, gt: np.ndarray, nbhd: int) -> dict:
+    """Heat that is not in the scene: output local maxima brighter than everything in the
+    ground truth within ±2 px by more than delta (per GT_DELTAS), counted as blobs, and the
+    mean overshoot above that local GT maximum. A perfect upscaler scores 0 — unlike the
+    bicubic-referenced count, which also counts real detail (the GT itself scores high)."""
+    gmax = maximum_filter(gt, size=5)
+    is_peak = sr == maximum_filter(sr, size=nbhd)
+    r = {}
+    for d in GT_DELTAS:
+        n, _ = cv2.connectedComponents((is_peak & (sr > gmax + d)).astype(np.uint8))
+        r[f'gt_peaks_{round(d * 100)}'] = int(n - 1)
+    r['gt_overshoot_levels'] = float(np.maximum(sr - gmax, 0).mean() * 255)
+    return r
 
 
 def analyse(lr: np.ndarray, sr: np.ndarray, delta: float, nbhd: int):
@@ -115,6 +145,10 @@ def main() -> int:
                     help='how far above bicubic counts as a new peak (fraction of FS)')
     ap.add_argument('--nbhd', type=int, default=7, help='local-max window in output pixels')
     ap.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
+    ap.add_argument('--hr', default=None,
+                    help='folder of ground-truth frames with the same stems (e.g. the CIDIS val '
+                         'set the LR frames were area-downscaled from): adds gt_peaks_* — the '
+                         'acceptance metric where a ground truth exists')
     args = ap.parse_args()
 
     net, in_ch = load_generator(args.ckpt, args.arch, args.key)   # 1- or 3-channel
@@ -130,17 +164,27 @@ def main() -> int:
 
     rows = []
     for f in files:
-        lr = load_lr(f)
+        lr, lo, hi = load_lr(f, with_range=True)
         x = torch.from_numpy(np.repeat(lr[None], in_ch, 0)[None]).float().to(args.device)
         with torch.no_grad():
             y = net(x)[0].clamp(0, 1).mean(0).cpu().numpy()   # back to one channel
         r = analyse(lr, y, args.delta, args.nbhd)
+        if args.hr:
+            g = next((q for q in pathlib.Path(args.hr).glob(f.stem + '.*')), None)
+            if g is None:
+                print(f'no ground truth for {f.name} in {args.hr}', file=sys.stderr)
+                return 1
+            h, w = lr.shape
+            gt = np.clip((_read_grey(g)[:h * 4, :w * 4] - lo) / max(hi - lo, 1e-6), 0, 1)
+            r.update(gt_peaks(y, gt, args.nbhd))
         cv2.imwrite(str(out / f'{f.stem}_check.png'), panel(lr, r['bicubic'], y, r['mask']))
         rows.append({'frame': f.name, **{k: v for k, v in r.items()
                                          if k not in ('bicubic', 'mask')}})
         print(f"{f.name:28s} spots={r['fake_spots']:3d} "
               f"energy(mean/max)={r['energy_mean_levels']:.2f}/{r['energy_max_levels']:.2f} "
-              f"range+{r['range_inflation_hi']:.1f}")
+              f"range+{r['range_inflation_hi']:.1f}"
+              + (f" gt_peaks(3/6/10%)={r['gt_peaks_3']}/{r['gt_peaks_6']}/{r['gt_peaks_10']}"
+                 if args.hr else ''))
 
     csv_path = out / 'summary.csv'
     with csv_path.open('w', newline='') as fh:
@@ -150,7 +194,10 @@ def main() -> int:
 
     n = len(rows)
     print('\n---- mean over %d frames ----' % n)
-    for k in ('fake_spots', 'energy_mean_levels', 'energy_max_levels', 'range_inflation_hi'):
+    keys = ['fake_spots', 'energy_mean_levels', 'energy_max_levels', 'range_inflation_hi']
+    if args.hr:
+        keys += [f'gt_peaks_{round(d * 100)}' for d in GT_DELTAS] + ['gt_overshoot_levels']
+    for k in keys:
         print(f'{k:24s} {sum(r[k] for r in rows) / n:.3f}')
     print(f'\npanels + {csv_path}')
     return 0

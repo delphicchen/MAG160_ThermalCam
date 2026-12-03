@@ -4,6 +4,9 @@
 # on synthetic bursts built on the GPU from single HR crops (thermal_arch/thermal_v6.py).
 # Warm start: v5 as the app ships it, its first conv widened to 3 frames with the new
 # weights at zero, so the first step computes v5 on the current frame exactly.
+# v5's RRDB teacher on the current frame keeps it from inventing heat (PLAN_V6.md, 2026-12-03):
+# without it the 60k run put 2–4× v5's heat above the ground truth; with it each size stops
+# where it still puts no more than v5 (the notebook's STOP).
 name: thermal_v6_full
 model_type: ThermalBurstModel
 scale: 4
@@ -88,11 +91,23 @@ network_g:
   upscale: 4
   act_type: prelu
 
+# v5's teacher (sr_train/colab/train_thermal_sr_v5.ipynb), frozen; it sees the current frame only
+network_t:
+  type: RRDBNet
+  num_in_ch: 1
+  num_out_ch: 1
+  num_feat: 64
+  num_block: 23
+  num_grow_ch: 32
+  scale: 4
+
 path:
   # scripts/rep_fold.py --burst --init --frames 3 of v5 (rebuilt from the app's ncnn model)
   pretrain_network_g: experiments/pretrained_models/v6_rep_init_full.pth
   param_key_g: params
   strict_load_g: true
+  pretrain_network_t: PLACEHOLDER — the notebook fills in v5's teacher checkpoint
+  param_key_t: params_ema
   resume_state: ~
 
 train:
@@ -105,16 +120,24 @@ train:
 
   scheduler:
     type: MultiStepLR
-    milestones: [36000]
+    milestones: [1000000]   # no decay: each size stops at ≤20k (the notebook's STOP)
     gamma: 0.5
 
-  total_iter: 60000      # the notebook overrides it (ITER)
+  total_iter: 4000       # the notebook overrides it (STOP: full 2k, medium/lite 4k)
   warmup_iter: -1
 
-  # v5's loss against the GT; no teacher (it saw one frame — see thermal_v6.py)
+  # v5's loss against the GT
   pixel_opt:
     type: L1FFTLoss
     loss_weight: 1.0
+    fft_weight: 1.0
+    grad_weight: 0.5
+    reduction: mean
+
+  # student vs v5's teacher on the current frame, half weight (1.0 scored no better)
+  distill_opt:
+    type: L1FFTLoss
+    loss_weight: 0.5
     fft_weight: 1.0
     grad_weight: 0.5
     reduction: mean

@@ -282,7 +282,12 @@ def synth_burst(hr: torch.Tensor, kernel: torch.Tensor, opt: dict, gen=None):
 # ---- training model (needs the training env) ------------------------------------------
 
 try:
+    from collections import OrderedDict
+
+    from basicsr.archs import build_network
+    from basicsr.losses import build_loss
     from basicsr.models.sr_model import SRModel
+    from basicsr.utils import get_root_logger
     from basicsr.utils.registry import MODEL_REGISTRY
 except ImportError:   # pragma: no cover — local tests import the archs and synth_burst only
     MODEL_REGISTRY = None
@@ -292,8 +297,48 @@ if MODEL_REGISTRY is not None:
     @MODEL_REGISTRY.register()
     class ThermalBurstModel(SRModel):
         """SRModel on synthetic bursts: `feed_data` builds (lq, gt) on the GPU from the
-        RealESRGANDataset's HR crop and first blur kernel; the loss is `pixel_opt` alone.
-        The crop is `burst.crop` HR px (GT `crop − 8·border_lr`)."""
+        RealESRGANDataset's HR crop and first blur kernel; the loss is `pixel_opt`.
+        The crop is `burst.crop` HR px (GT `crop − 8·border_lr`).
+
+        Optional, as v5's ThermalDistillModel: a frozen single-frame teacher (`network_t`,
+        `path.pretrain_network_t`, `param_key_t`) fed the *current* frame only, and
+        `train.distill_opt` between the student's output and the teacher's."""
+
+        def init_training_settings(self):
+            super().init_training_settings()
+            self.net_t = None
+            if not self.opt.get('network_t'):
+                return
+            self.net_t = build_network(self.opt['network_t']).to(self.device)
+            path = self.opt['path'].get('pretrain_network_t')
+            if not path:
+                raise ValueError('network_t needs path.pretrain_network_t')
+            self.load_network(self.net_t, path, True, self.opt['path'].get('param_key_t', 'params_ema'))
+            self.net_t.eval()
+            for p in self.net_t.parameters():
+                p.requires_grad_(False)
+            self.cri_kd = build_loss(self.opt['train']['distill_opt']).to(self.device)
+            get_root_logger().info(f'Distillation teacher (current frame): {path}')
+
+        def optimize_parameters(self, current_iter):
+            if self.net_t is None:
+                return super().optimize_parameters(current_iter)
+            self.optimizer_g.zero_grad()
+            self.output = self.net_g(self.lq)
+            cuda = self.device.type == 'cuda'
+            half = torch.bfloat16 if cuda and torch.cuda.get_device_capability()[0] >= 8 else torch.float16
+            with torch.no_grad(), torch.autocast('cuda', dtype=half, enabled=cuda):
+                target_t = self.net_t(self.lq[:, :1]).float()   # half: the teacher is most of the cost
+            loss_dict = OrderedDict()
+            l_pix = self.cri_pix(self.output, self.gt)
+            l_kd = self.cri_kd(self.output, target_t)
+            loss_dict['l_pix'] = l_pix
+            loss_dict['l_kd'] = l_kd
+            (l_pix + l_kd).backward()
+            self.optimizer_g.step()
+            self.log_dict = self.reduce_loss_dict(loss_dict)
+            if self.ema_decay > 0:
+                self.model_ema(decay=self.ema_decay)
 
         @torch.no_grad()
         def feed_data(self, data):
