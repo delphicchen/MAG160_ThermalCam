@@ -8,16 +8,18 @@ SRVGGNetCompact 32/10 with a 3-frame first conv: the current field and the two b
 The skip connection takes the current frame only. An imported lite model (`files/model-lite/`)
 overrides this one.
 
-Bundled 2026-12-03 (`sr_train/PLAN_V6.md`): warm start = v5 lite widened to 3 frames, trained
-on synthetic bursts against GT and v5's RRDB teacher (current frame, weight 0.5), 4k iterations
-— the last checkpoint that clearly puts less heat above the ground truth than v5. Package
-`thermal_ncnn_v6_lite32.zip`; sha256 fce497ff… (.param) / 0b69d462… (.bin).
+Bundled 2026-12-04, MagViewer 2.13.1 (`sr_train/PLAN_V6.md`, "v6b"): warm start = v5 lite
+widened to 3 frames, trained on synthetic bursts against GT and v5's RRDB teacher (current
+frame, weight 0.5); 75 % of the bursts go through v5's second-order degradation (second blur,
+resizes, two noise stages), the rest through the plain 4× down. 1k iterations.
+2.13's v6 had only the plain 4× down. It came out ~6 % softer than v5 at strong edges on real
+MAG160 frames, with ~20 % less fine detail. Package `thermal_ncnn_v6_lite32.zip`; sha256 fce497ff… (.param) /
+c7d4d514… (.bin).
 
 v5 → v6 on the 200 CIDIS val frames (PSNR on degraded bursts; heat above the ground truth =
-output peaks over the GT's ±2 px max by 6 % / 10 % of full scale, per frame):
+output peaks over the GT's ±2 px max by 6 % / 10 % of full scale, per frame), and on real
+MAG160 frames (edge contrast at v5's strongest 5 % gradients, fine detail; v5 = 1):
 
-| still | handheld | B@6 % | B@10 % |
-|---|---|---|---|
-| 28.00 → **29.38** dB | 27.35 → **28.43** dB | 5.48 → 4.97 | 0.59 → 0.42 |
-
-Not yet checked on real MAG160 / Tiny frames.
+| still | handheld | B@6 % | B@10 % | real edges | real detail |
+|---|---|---|---|---|---|
+| 28.00 → **28.41** dB | 27.35 → **27.68** dB | 5.49 → 4.68 | 0.59 → 0.49 | 0.994 | 0.99 |

@@ -59,7 +59,7 @@ SDK, and grew from there to other modules.
 | 🎯 **MIN / MAX / CTR / SPOT / ROI markers** | Find the hottest and coldest point instantly, read the centre crosshair, tap for a spot or drag a box for its mean, plus a live colour bar and a smoothly tracking auto range. |
 | 🔍 **Detail enhancement (DDE)** | Optional commercial-camera look: local contrast and edges brought out, flat areas quieter — display only, readouts untouched. |
 | 🎞️ **Frame interpolation ×2** | Optional: an in-between frame from optical flow on the thermal field doubles the picture rate — display only; readouts, snapshots and recordings use real frames. |
-| 🧠 **Multi-frame Thermal SR (v6)** | The built-in super-resolution reads the current frame and the two before it: about 1–1.4 dB closer to the ground truth than the single-frame v5 on held-out thermal frames, with fewer invented hot spots. v5 is saved in `sr_train/models/v5/`. |
+| 🧠 **Multi-frame Thermal SR (v6)** | The built-in super-resolution reads the current frame and the two before it: about 0.3–0.6 dB closer to the ground truth than the single-frame v5 on held-out thermal frames, with fewer invented hot spots and v5's edge sharpness on real MAG160 frames. v5 is saved in `sr_train/models/v5/`. |
 | 🎚️ **Adjustable emissivity** | Set ε from 0.10 to 1.00, with one-tap presets for skin, matte paint and wood. |
 | 🚀 **4× AI super-resolution** | A thermal-tuned Real-ESRGAN model on the GPU via **ncnn + Vulkan** turns 160×120 into a crisp 640×480. |
 | ✨ **Anime4K GPU upscaling** | Sharp, clean display with a real-time CNN shader. |
@@ -106,6 +106,12 @@ SDK, and grew from there to other modules.
 
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
+
+### 2.13.1 — 2026-12-04
+- **Sharper multi-frame Thermal SR** — 2.13's v6 was ~6 % softer than v5 at edges on real
+  MAG160 frames, with some blotchy mottling. All three sizes are retrained on bursts that also
+  include v5's heavier blur and noise chain. Edges and fine detail are now within ~1–2 % of v5,
+  with fewer invented hot spots than v5 and still 0.3–0.6 dB closer to the ground truth.
 
 ### 2.13 — 2026-12-03
 - **Multi-frame Thermal SR (v6)** — the built-in super-resolution (all three sizes) now reads the
