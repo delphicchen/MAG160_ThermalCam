@@ -107,6 +107,19 @@ SDK, and grew from there to other modules.
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
 
+### 2.13 — 2026-12-03
+- **Multi-frame Thermal SR (v6)** — the built-in super-resolution (all three sizes) now reads the
+  current frame and the two before it: consecutive frames add detail a single frame lacks and
+  average out noise. On held-out thermal frames it is about 1–1.4 dB closer to the ground truth
+  than v5, with fewer invented hot spots, for 0.3–1.2 % more work. A v5 package loaded with
+  **Load SR model (.zip)…** still works; the v5 models are kept in `sr_train/models/v5/`.
+- **Thermal SR on its own thread** — the super-resolution runs alongside the rest of the frame
+  processing instead of after it, so the frame rate is set by the slower of the two, not their
+  sum. Debug shows dropped frames.
+- **Frame interpolation ×2** (menu, off by default) — an in-between frame from optical flow on
+  the thermal field doubles the picture rate. Display only: readouts, snapshots and recordings
+  use real frames; the picture shows about half a frame later.
+
 ### 2.12.1 — 2026-11-27
 - **New palette: black hot** — gray reversed, hot is black (after gray in the list). The
   palette grid is now full 3×3; tap the palette button again to close it.
