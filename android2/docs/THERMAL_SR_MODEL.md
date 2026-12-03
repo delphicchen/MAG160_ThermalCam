@@ -49,6 +49,8 @@ Bundled: full (`assets/model/`), lite (`assets/model-lite/`, from 2.8-alpha4) an
 (`assets/model-medium/`, from 2.8) — one `thermal_160x120_fp16` pair per size for every
 camera; each README has the recipe and a comparison. Since 2026-12-03 all three are **v6**
 (3 frames, input blob `frames`); the v5 they replaced is saved in `sr_train/models/v5/`.
+Retrained 2026-12-04 for 2.13.1 ("v6b": v5's second-order degradation on 75 % of the bursts),
+because 2.13's v6 was softer than v5 on real MAG160 frames.
 
 ## Expected blob names
 

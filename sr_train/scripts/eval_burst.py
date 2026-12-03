@@ -19,6 +19,10 @@ Two regimes, each on every frame:
 
 srvgg models get the current frame (what the app feeds them today), burst models the
 current frame and the ones before it; bicubic of the current frame is the floor.
+
+`--chain plain` (default; the numbers in PLAN_V6.md and the asset READMEs): optics blur and
+the plain 4× down. `--chain second_order`: v5's heavier chain (`second_order` in the yml) on
+every burst — the v6b acceptance asks for both.
 """
 import argparse
 import csv
@@ -77,6 +81,8 @@ def main() -> int:
                     help='yml whose burst / sensor settings define the degradation')
     ap.add_argument('--limit', type=int, default=200)
     ap.add_argument('--seed', type=int, default=0)
+    ap.add_argument('--chain', choices=('plain', 'second_order'), default='plain',
+                    help='degradation after the optics blur (see the docstring)')
     ap.add_argument('--csv', default=None)
     a = ap.parse_args()
 
@@ -103,9 +109,14 @@ def main() -> int:
             g = torch.Generator(device=dev).manual_seed(a.seed * 1_000_003 + i * 7 + r)
             sigma = 0.3 + 0.9 * float(torch.rand((1,), generator=g, device=dev))
             opt = dict(base)
+            opt['second_order'] = ({'enabled': False} if a.chain == 'plain' else
+                                   dict(base.get('second_order') or {}, enabled=True, prob=1.0))
             opt['burst'] = dict(base.get('burst', {}), frames=frames, dup_prob=0.0,
                                 cut_prob=0.0, **over)
-            lq, gt = synth_burst(hr, gauss_kernel(sigma)[None].to(dev), opt, gen=g)
+            k2 = None
+            if a.chain == 'second_order':                           # the heavy chain's blur 2
+                k2 = gauss_kernel(0.2 + 0.8 * float(torch.rand((1,), generator=g, device=dev)), 11)[None].to(dev)
+            lq, gt = synth_burst(hr, gauss_kernel(sigma)[None].to(dev), opt, gen=g, kernel2=k2)
             cur = lq[:, :1]
             up = torch.nn.functional.interpolate(cur, scale_factor=4, mode='bicubic',
                                                  align_corners=False).clamp(0, 1)
@@ -115,7 +126,7 @@ def main() -> int:
                 y = net(x).clamp(0, 1).mean(1, keepdim=True)
                 scores[regime][name].append(psnr(y, gt))
 
-    print(f'{len(files)} frames from {a.hr}, degradation from {a.opt}')
+    print(f'{len(files)} frames from {a.hr}, degradation from {a.opt} ({a.chain} chain)')
     rows = []
     for regime, sc in scores.items():
         b = np.mean(sc['bicubic'])
