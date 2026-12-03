@@ -134,6 +134,63 @@ def _blur(x: torch.Tensor, kernel: torch.Tensor) -> torch.Tensor:
     return y.reshape(b, L, H, W)
 
 
+def _resize(x: torch.Tensor, size, mode: str) -> torch.Tensor:
+    b, L, H, W = x.shape
+    x = x.reshape(b * L, 1, H, W)
+    if mode == 'area':
+        y = F.interpolate(x, size=size, mode='area')
+    else:
+        y = F.interpolate(x, size=size, mode=mode, align_corners=False)
+    return y.reshape(b, L, *size)
+
+
+def _pick(probs, gen, dev) -> int:
+    r, c = float(_rand((1,), gen, dev)), 0.0
+    for i, p in enumerate(probs):
+        c += p
+        if r < c:
+            return i
+    return len(probs) - 1
+
+
+def _noise(x: torch.Tensor, so: dict, sfx: str, gen, dev) -> torch.Tensor:
+    """v5's noise stage (RealESRGAN): gaussian σ `noise_range`/255, else Poisson-like
+    (std √(x/256) × `poisson_scale_range`, as `torch.poisson(x·256)/256 − x`); per sample,
+    independent per frame (separate exposures). Clipped like upstream."""
+    b = x.shape[0]
+    gauss = (_rand((b,), gen, dev) < so.get('gaussian_noise_prob' + sfx, 0.3)).float()[:, None, None, None]
+    sig = _uni(b, so.get('noise_range' + sfx, [1, 25]), gen, dev)[:, None, None, None] / 255.0
+    scale = _uni(b, so.get('poisson_scale_range' + sfx, [0.05, 3.0]), gen, dev)[:, None, None, None]
+    std = gauss * sig + (1 - gauss) * torch.sqrt(x.clamp_min(0) / 256.0) * scale
+    return (x + std * _randn(x.shape, gen, dev)).clamp(0, 1)
+
+
+def _second_order(x: torch.Tensor, kernel2, so: dict, gen, dev) -> torch.Tensor:
+    """v5's degradation after the first blur — RealESRGAN's second-order chain without JPEG
+    (the thermal path has none): resize, noise, second blur, resize, noise, resize to ¼.
+    Scales, modes and kernels are shared by a burst's frames; the noise is not. x (b, L, H, W)
+    → (b, L, H/4, W/4)."""
+    b, L, H, W = x.shape
+    modes = ('area', 'bilinear', 'bicubic')
+
+    def scale(probs, rng):
+        k = _pick(probs, gen, dev)                                   # up, down, keep
+        if k == 0:
+            return float(_uni(1, [1.0, rng[1]], gen, dev))
+        return float(_uni(1, [rng[0], 1.0], gen, dev)) if k == 1 else 1.0
+
+    s1 = scale(so.get('resize_prob', [0.2, 0.7, 0.1]), so.get('resize_range', [0.3, 1.5]))
+    x = _resize(x, (max(16, int(H * s1)), max(16, int(W * s1))), modes[_pick([1 / 3] * 3, gen, dev)])
+    x = _noise(x, so, '', gen, dev)
+    if kernel2 is not None:
+        use = (_rand((b,), gen, dev) < so.get('second_blur_prob', 0.5)).float()[:, None, None, None]
+        x = use * _blur(x, kernel2) + (1 - use) * x
+    s2 = scale(so.get('resize_prob2', [0.3, 0.6, 0.1]), so.get('resize_range2', [0.5, 1.2]))
+    x = _resize(x, (max(8, int(H / 4 * s2)), max(8, int(W / 4 * s2))), modes[_pick([1 / 3] * 3, gen, dev)])
+    x = _noise(x, so, '2', gen, dev)
+    return _resize(x, (H // 4, W // 4), modes[_pick([1 / 3] * 3, gen, dev)])
+
+
 def _down4(x: torch.Tensor, mode: str) -> torch.Tensor:
     b, L, H, W = x.shape
     x = x.reshape(b * L, 1, H, W)
@@ -145,11 +202,12 @@ def _down4(x: torch.Tensor, mode: str) -> torch.Tensor:
     return y.reshape(b, L, H // 4, W // 4)
 
 
-def synth_burst(hr: torch.Tensor, kernel: torch.Tensor, opt: dict, gen=None):
+def synth_burst(hr: torch.Tensor, kernel: torch.Tensor, opt: dict, gen=None, kernel2=None):
     """Synthetic burst from HR crops.
 
     hr      (b, 1, H, W) in [0, 1], H and W multiples of 4, with room for the border crop
     kernel  (b, k, k) optics blur, one per sample (shared by the burst's frames)
+    kernel2 (b, k, k) the second-order chain's blur (`second_order.enabled`), or None
     opt     the yml: `burst` (motion, IIR, …) and the `sensor_*` ranges
     gen     a torch.Generator for repeatable bursts (evaluation); None = global RNG
 
@@ -219,9 +277,22 @@ def synth_burst(hr: torch.Tensor, kernel: torch.Tensor, opt: dict, gen=None):
 
     # -- optics, sensor sampling ----------------------------------------------------------
     lr = _blur(frames, kernel)
-    r = float(_rand((1,), gen, dev))
-    mode = 'area' if r < 0.6 else ('bicubic' if r < 0.8 else 'bilinear')
-    lr = _down4(lr, mode)                                                       # (b, L, h, w)
+    so = opt.get('second_order') or {}
+    heavy = None
+    if so.get('enabled', False):            # v5's heavier chain: v6 on the first blur alone
+        heavy = _second_order(lr, kernel2, so, gen, dev)   # came out softer on real frames
+    p = float(so.get('prob', 1.0))          # per sample; the rest get the plain 4× down
+    if heavy is not None and p >= 1.0:      # (the heavy chain alone raised fake heat)
+        lr = heavy
+    else:
+        r = float(_rand((1,), gen, dev))
+        mode = 'area' if r < 0.6 else ('bicubic' if r < 0.8 else 'bilinear')
+        light = _down4(lr, mode)                                                # (b, L, h, w)
+        if heavy is None:
+            lr = light
+        else:
+            use = (_rand((b,), gen, dev) < p).float()[:, None, None, None]
+            lr = use * heavy + (1 - use) * light
     h, w = lr.shape[-2:]
 
     # -- the °C sensor view: fixed pattern per burst, pixel noise per frame ---------------
@@ -302,7 +373,12 @@ if MODEL_REGISTRY is not None:
 
         Optional, as v5's ThermalDistillModel: a frozen single-frame teacher (`network_t`,
         `path.pretrain_network_t`, `param_key_t`) fed the *current* frame only, and
-        `train.distill_opt` between the student's output and the teacher's."""
+        `train.distill_opt` between the student's output and the teacher's.
+
+        Optional `train.overshoot_opt` {loss_weight, margin, size}: a hinge on output above
+        the GT's local maximum (size×size) + margin — the training form of the acceptance's
+        fake-heat count (hallucination_check.gt_peaks: 5×5, 6 / 10 %). Added 2026-12-04:
+        v5's heavier degradation fixed v6's soft edges on real frames but raised that count."""
 
         def init_training_settings(self):
             super().init_training_settings()
@@ -321,20 +397,31 @@ if MODEL_REGISTRY is not None:
             get_root_logger().info(f'Distillation teacher (current frame): {path}')
 
         def optimize_parameters(self, current_iter):
-            if self.net_t is None:
+            os_opt = self.opt['train'].get('overshoot_opt')
+            if self.net_t is None and not os_opt:
                 return super().optimize_parameters(current_iter)
             self.optimizer_g.zero_grad()
             self.output = self.net_g(self.lq)
-            cuda = self.device.type == 'cuda'
-            half = torch.bfloat16 if cuda and torch.cuda.get_device_capability()[0] >= 8 else torch.float16
-            with torch.no_grad(), torch.autocast('cuda', dtype=half, enabled=cuda):
-                target_t = self.net_t(self.lq[:, :1]).float()   # half: the teacher is most of the cost
             loss_dict = OrderedDict()
             l_pix = self.cri_pix(self.output, self.gt)
-            l_kd = self.cri_kd(self.output, target_t)
             loss_dict['l_pix'] = l_pix
-            loss_dict['l_kd'] = l_kd
-            (l_pix + l_kd).backward()
+            total = l_pix
+            if self.net_t is not None:
+                cuda = self.device.type == 'cuda'
+                half = torch.bfloat16 if cuda and torch.cuda.get_device_capability()[0] >= 8 else torch.float16
+                with torch.no_grad(), torch.autocast('cuda', dtype=half, enabled=cuda):
+                    target_t = self.net_t(self.lq[:, :1]).float()   # half: the teacher is most of the cost
+                l_kd = self.cri_kd(self.output, target_t)
+                loss_dict['l_kd'] = l_kd
+                total = total + l_kd
+            if os_opt:
+                k = int(os_opt.get('size', 5))
+                gmax = F.max_pool2d(self.gt, k, 1, k // 2)
+                l_os = float(os_opt.get('loss_weight', 1.0)) * F.relu(
+                    self.output - gmax - float(os_opt.get('margin', 0.02))).mean()
+                loss_dict['l_os'] = l_os
+                total = total + l_os
+            total.backward()
             self.optimizer_g.step()
             self.log_dict = self.reduce_loss_dict(loss_dict)
             if self.ema_decay > 0:
@@ -351,4 +438,6 @@ if MODEL_REGISTRY is not None:
                 y = int(torch.randint(0, H - crop + 1, (1,)))
                 x = int(torch.randint(0, W - crop + 1, (1,)))
                 hr = hr[..., y:y + crop, x:x + crop]
-            self.lq, self.gt = synth_burst(hr, data['kernel1'].to(self.device), self.opt)
+            k2 = data.get('kernel2')
+            self.lq, self.gt = synth_burst(hr, data['kernel1'].to(self.device), self.opt,
+                                           kernel2=None if k2 is None else k2.to(self.device))

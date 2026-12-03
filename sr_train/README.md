@@ -89,7 +89,8 @@ sr_train/
     ├── rep_fold.py                      v5/v6: fold RepSRVGG ↔ SRVGGNetCompact (self-checking)
     ├── grey_teacher_init.py             v5: RealESRNet_x4plus → 1-channel teacher start
     ├── eval_psnr.py                     v5: PSNR table of several checkpoints (clean input)
-    └── eval_burst.py                    v6: PSNR on degraded bursts, single- vs multi-frame
+    ├── eval_burst.py                    v6: PSNR on degraded bursts, single- vs multi-frame
+    └── real_sharpness.py                v6: edges / fine detail on real .mgt captures vs v5
 ```
 
 Work inside a clone of `xinntao/Real-ESRGAN`; these files sit beside it and are
@@ -389,7 +390,9 @@ the app has them (after its temporal filter and DDE, normalised by the current f
 range); the skip connection takes the current frame only. +0.3 % (full) to +1.2 % (lite) per
 frame on the phone. Trained on synthetic bursts built on the GPU from the same HR crops —
 camera drift and shake, an object moving on its own, per-frame sensor noise with a shared
-fixed pattern, and the app's temporal IIR run over the burst — warm-started from the bundled
+fixed pattern, and the app's temporal IIR run over the burst; 75 % of the bursts also get v5's
+second-order degradation (second blur, resizes, two noise stages: without it v6 came out softer
+than v5 on real MAG160 frames) — warm-started from the bundled
 v5 of each size (saved in `models/v5/` since v6 replaced it in the app) with the new frames' weights at zero. v5's RRDB teacher sees the current frame
 at half the GT's weight: without it v6 puts heat where the scene has none. Short runs, one stop
 per size (`STOP` in the notebook). The notebook needs v5's teacher checkpoint (same Drive root as
@@ -403,7 +406,8 @@ PSNR table on degraded bursts, still and handheld, against v5 (`scripts/eval_bur
 `eval_psnr.py`'s clean input, where every trained model loses to bicubic).
 
 New files: `thermal_arch/thermal_v6.py` (`RepSRVGGBurst`, `SRVGGBurst`, `synth_burst`,
-`ThermalBurstModel`), `options/05_burst_rep_x4.yml`, `scripts/eval_burst.py`; `rep_fold.py
+`ThermalBurstModel`), `options/05_burst_rep_x4.yml`, `scripts/eval_burst.py`,
+`scripts/real_sharpness.py`; `rep_fold.py
 --burst [--init --frames N]`, `export_onnx.py --arch burst`.
 
 ## Time estimates (single RTX 3090-class GPU)
