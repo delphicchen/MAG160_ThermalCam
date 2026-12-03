@@ -29,15 +29,21 @@ import java.util.zip.ZipInputStream
  * Models come in sizes ([SrTier]: full 64/10, medium 48/10, lite 32/10), each with its own
  * files dir; the user picks one, and a lighter one runs cooler on any phone.
  *
+ * v6 models take several frames ([frames] > 1): the current field and the ones before it
+ * (sr_train/PLAN_V6.md). They are told apart by their input blob, `frames` instead of
+ * `data` — the frame count alone would look like the first release's RGB input.
+ *
  * Like [Anime4kGpu], inference runs on whatever thread calls [render]; ncnn has no
- * per-thread context of its own, and the processing loop is the only caller.
+ * per-thread context of its own, and the ViewModel's render thread is the only caller.
  */
 class NcnnUpscaler private constructor() : AutoCloseable {
 
     private var handle = 0L
     var vulkan = false; private set
-    /** 1 or 3 — how many copies of the grey field the network takes. */
+    /** The network's input channels: 1, 3 (the first release's RGB), or the frame count. */
     var inChannels = 3; private set
+    /** Fields the network takes, current first: 1, or N for a v6 multi-frame model. */
+    var frames = 1; private set
     /** Loaded from the external files dir (an imported or pushed model), not the APK. */
     var fromFiles = false; private set
     /** The size of the loaded model, read from its `.param`. */
@@ -139,11 +145,13 @@ class NcnnUpscaler private constructor() : AutoCloseable {
                 if (asset == null) p.readText()
                 else ctx.assets.open(asset.first).use { it.readBytes().decodeToString() }
             }.getOrDefault("")
-            u.inChannels = ncnnParamInputChannels(param)
+            u.frames = ncnnParamFrames(param)
+            u.inChannels = if (u.frames > 1) u.frames else ncnnParamInputChannels(param)
             u.tier = SrTier.of(ncnnParamFeat(param))
             u.fromFiles = fromFiles
             Log.i(TAG, "ncnn model ${w}x$h (${asset?.first ?: p.name}): " +
-                "${u.inChannels}-channel input, ${u.tier.name}")
+                (if (u.frames > 1) "${u.frames}-frame" else "${u.inChannels}-channel") +
+                " input, ${u.tier.name}")
             return u
         }
     }
@@ -157,17 +165,38 @@ class NcnnUpscaler private constructor() : AutoCloseable {
     private external fun nativeTimings(handle: Long, out: FloatArray)
     private external fun nativeGpuAvailable(): Boolean
     private external fun nativeRun(
-        handle: Long, field: FloatArray, w: Int, h: Int, lo: Float, hi: Float,
+        handle: Long, field: FloatArray, planes: Int, w: Int, h: Int, lo: Float, hi: Float,
         lut: IntArray, inChannels: Int, out: IntArray,
     ): Boolean
 
-    /** Scalar field in, palette-mapped 4× pixels out — this object's own buffer, valid
-     *  until the next call (see [ArgbImage]). Throws if inference fails. */
-    fun render(field: FloatArray, w: Int, h: Int, lo: Float, hi: Float, lut: IntArray): ArgbImage {
+    /** The current field and its history, packed for a multi-frame model (reused). */
+    private var stack = FloatArray(0)
+
+    /**
+     * Scalar field in, palette-mapped 4× pixels out — this object's own buffer, valid
+     * until the next call (see [ArgbImage]). Throws if inference fails. [history] is the
+     * fields before this one, newest first (same size, °C); only a multi-frame model reads
+     * it, and with fewer than it takes the current field stands in for the missing ones.
+     */
+    fun render(
+        field: FloatArray, w: Int, h: Int, lo: Float, hi: Float, lut: IntArray,
+        history: List<FloatArray> = emptyList(),
+    ): ArgbImage {
         val ow = w * 4
         val oh = h * 4
         if (out.size != ow * oh) out = IntArray(ow * oh)
-        check(nativeRun(handle, field, w, h, lo, hi, lut, inChannels, out)) {
+        val n = w * h
+        val past = history.filter { it.size == n }.take(frames - 1)
+        val input: FloatArray
+        if (past.isEmpty()) {
+            input = field
+        } else {
+            if (stack.size != frames * n) stack = FloatArray(frames * n)
+            field.copyInto(stack, 0, 0, n)
+            past.forEachIndexed { i, f -> f.copyInto(stack, (i + 1) * n, 0, n) }
+            input = stack
+        }
+        check(nativeRun(handle, input, 1 + past.size, w, h, lo, hi, lut, inChannels, out)) {
             "ncnn inference failed"
         }
         return ArgbImage(out, ow, oh)
@@ -198,6 +227,22 @@ internal fun ncnnParamInputChannels(param: String): Int {
     val weights = kv["6"]?.toIntOrNull() ?: return 3
     val c = weights / (outCh * kw * kh)
     return if (c == 1 || c == 3) c else 3
+}
+
+/**
+ * Frames a model takes: its first Convolution's input channels when the input blob is
+ * `frames` (a v6 multi-frame model, sr_train/PLAN_V6.md), else 1. The name is what tells
+ * a 3-frame model from the first release's 3-channel RGB one.
+ */
+internal fun ncnnParamFrames(param: String): Int {
+    val input = param.lineSequence().firstOrNull { it.startsWith("Input") } ?: return 1
+    if (input.trim().split(Regex("\\s+")).lastOrNull() != "frames") return 1
+    val kv = firstConvolution(param) ?: return 1
+    val outCh = kv["0"]?.toIntOrNull()?.takeIf { it > 0 } ?: return 1
+    val kw = kv["1"]?.toIntOrNull()?.takeIf { it > 0 } ?: 1
+    val kh = kv["11"]?.toIntOrNull()?.takeIf { it > 0 } ?: kw
+    val weights = kv["6"]?.toIntOrNull() ?: return 1
+    return (weights / (outCh * kw * kh)).coerceIn(1, 8)
 }
 
 /** SRVGGNetCompact's width (num_feat): the first Convolution's output channels; null if

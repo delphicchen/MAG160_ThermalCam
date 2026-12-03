@@ -70,7 +70,8 @@ sr_train/
 │   ├── train_thermal_sr.ipynb           the Colab run (MODEL = 'full' / 'medium' / 'lite')
 │   ├── train_thermal_sr_lite.ipynb      same, preset to the lite 32/10 model — Run all
 │   ├── train_thermal_sr_medium.ipynb    same, preset to the medium 48/10 model — Run all
-│   └── train_thermal_sr_v5.ipynb        v5: teacher + distilled re-parameterised students
+│   ├── train_thermal_sr_v5.ipynb        v5: teacher + distilled re-parameterised students
+│   └── train_thermal_sr_v6.ipynb        v6: 3-frame input, synthetic bursts
 ├── options/
 │   ├── 01_thermal_srvgg_x4_net.yml      stage 1, L1 + spectrum + gradient — the model
 │   ├── 02_thermal_srvgg_x4_gan.yml      stage 2, + VGG + light GAN (optional, off)
@@ -85,9 +86,10 @@ sr_train/
     ├── convert_ncnn.sh                  pnnx (or onnx2ncnn) → .param/.bin → fp16
     ├── verify_ncnn.py                   PyTorch vs ncnn, with tolerance rationale
     ├── hallucination_check.py           fake-hot-spot / energy-preservation validation
-    ├── rep_fold.py                      v5: fold RepSRVGG ↔ SRVGGNetCompact (self-checking)
+    ├── rep_fold.py                      v5/v6: fold RepSRVGG ↔ SRVGGNetCompact (self-checking)
     ├── grey_teacher_init.py             v5: RealESRNet_x4plus → 1-channel teacher start
-    └── eval_psnr.py                     v5: PSNR table of several checkpoints
+    ├── eval_psnr.py                     v5: PSNR table of several checkpoints (clean input)
+    └── eval_burst.py                    v6: PSNR on degraded bursts, single- vs multi-frame
 ```
 
 Work inside a clone of `xinntao/Real-ESRGAN`; these files sit beside it and are
@@ -257,6 +259,11 @@ peaks) and a CSV with three numbers per frame:
   have no corresponding maximum in the input. This is the fake-hot-spot count; watch it
   across checkpoints and stop when it starts climbing.
 - **range inflation** — how far output min/max exceed the input's.
+- **heat above the ground truth** (`--hr <GT folder>`, when the LR frames were made by
+  downscaling frames you have) — output peaks brighter than anything in the GT within
+  ±2 px by >3/6/10 % of full scale. Unlike the invented-peaks count, real detail scores 0
+  here (the GT itself scores ~125 invented peaks per CIDIS frame), so with a GT this is the
+  number that decides.
 
 There is no ground truth at 4× for real frames, so these are comparisons *between
 checkpoints*, not absolute scores. Pick the checkpoint where perceived sharpness stops
@@ -374,6 +381,30 @@ and a PSNR / fake-hot-spot comparison against the bundled models.
 New files: `thermal_arch/thermal_v5.py` (`RepSRVGG`, `ThermalDistillModel`),
 `options/03_teacher_rrdb_x4.yml`, `options/04_distill_rep_x4.yml`, `scripts/rep_fold.py`,
 `scripts/grey_teacher_init.py`, `scripts/eval_psnr.py`.
+
+## v6 — multi-frame input (all three sizes)
+
+The same three graphs with a 3-frame first conv: the current frame and the two before it, as
+the app has them (after its temporal filter and DDE, normalised by the current frame's display
+range); the skip connection takes the current frame only. +0.3 % (full) to +1.2 % (lite) per
+frame on the phone. Trained on synthetic bursts built on the GPU from the same HR crops —
+camera drift and shake, an object moving on its own, per-frame sensor noise with a shared
+fixed pattern, and the app's temporal IIR run over the burst — warm-started from the bundled
+v5 of each size (saved in `models/v5/` since v6 replaced it in the app) with the new frames' weights at zero. v5's RRDB teacher sees the current frame
+at half the GT's weight: without it v6 puts heat where the scene has none. Short runs, one stop
+per size (`STOP` in the notebook). The notebook needs v5's teacher checkpoint (same Drive root as
+the v5 run, or `<root>/teacher_v5/`). Plan and acceptance rules: [`PLAN_V6.md`](PLAN_V6.md).
+
+Open [`colab/train_thermal_sr_v6.ipynb`](colab/train_thermal_sr_v6.ipynb) in Colab
+([direct link](https://colab.research.google.com/github/delphicchen/MAG160_ThermalCam/blob/main/sr_train/colab/train_thermal_sr_v6.ipynb)),
+`SMOKE = True` once, then *Run all*. It ends with `thermal_ncnn_v6.zip`, `…_v6_medium48.zip`,
+`…_v6_lite32.zip` (input blob `frames`: needs a MagViewer with multi-frame support) and a
+PSNR table on degraded bursts, still and handheld, against v5 (`scripts/eval_burst.py` — unlike
+`eval_psnr.py`'s clean input, where every trained model loses to bicubic).
+
+New files: `thermal_arch/thermal_v6.py` (`RepSRVGGBurst`, `SRVGGBurst`, `synth_burst`,
+`ThermalBurstModel`), `options/05_burst_rep_x4.yml`, `scripts/eval_burst.py`; `rep_fold.py
+--burst [--init --frames N]`, `export_onnx.py --arch burst`.
 
 ## Time estimates (single RTX 3090-class GPU)
 

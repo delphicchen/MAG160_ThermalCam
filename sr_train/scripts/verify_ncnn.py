@@ -45,6 +45,8 @@ def main() -> int:
     ap.add_argument('--param', required=True)
     ap.add_argument('--bin', required=True)
     ap.add_argument('--vulkan', action='store_true', help='run on the GPU backend')
+    ap.add_argument('--input', default=None,
+                    help="input blob; default: the .param's Input layer (data, or frames for v6)")
     ap.add_argument('--tol-max', type=float, default=6e-3)
     ap.add_argument('--tol-mean', type=float, default=1e-3)
     args = ap.parse_args()
@@ -62,7 +64,12 @@ def main() -> int:
     # would be read as 120 channels of 160x3
     mat_in = ncnn.Mat(np.ascontiguousarray(x))
     ex = net.create_extractor()                      # not a context manager in all builds
-    ex.input('data', mat_in)
+    in_name = args.input
+    if in_name is None:
+        with open(args.param) as fh:
+            line = next((ln for ln in fh if ln.startswith('Input')), 'Input data 0 1 data')
+        in_name = line.split()[-1]
+    ex.input(in_name, mat_in)
     ret, mat_out = ex.extract('output')
     if ret != 0:
         print(f'ncnn extract failed: {ret}', file=sys.stderr)

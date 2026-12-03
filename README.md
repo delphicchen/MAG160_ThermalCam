@@ -58,6 +58,8 @@ SDK, and grew from there to other modules.
 | 📷 **Several modules, one app** | Magnity MAG160 / MAG-Mx, InfiRay **Tiny2C**, **Tiny1C** / **Tiny1B** (256×192) and Hikvision **TB-4117** — plug one in and MagViewer recognises it. |
 | 🎯 **MIN / MAX / CTR / SPOT / ROI markers** | Find the hottest and coldest point instantly, read the centre crosshair, tap for a spot or drag a box for its mean, plus a live colour bar and a smoothly tracking auto range. |
 | 🔍 **Detail enhancement (DDE)** | Optional commercial-camera look: local contrast and edges brought out, flat areas quieter — display only, readouts untouched. |
+| 🎞️ **Frame interpolation ×2** | Optional: an in-between frame from optical flow on the thermal field doubles the picture rate — display only; readouts, snapshots and recordings use real frames. |
+| 🧠 **Multi-frame Thermal SR (v6)** | The built-in super-resolution reads the current frame and the two before it: about 1–1.4 dB closer to the ground truth than the single-frame v5 on held-out thermal frames, with fewer invented hot spots. v5 is saved in `sr_train/models/v5/`. |
 | 🎚️ **Adjustable emissivity** | Set ε from 0.10 to 1.00, with one-tap presets for skin, matte paint and wood. |
 | 🚀 **4× AI super-resolution** | A thermal-tuned Real-ESRGAN model on the GPU via **ncnn + Vulkan** turns 160×120 into a crisp 640×480. |
 | ✨ **Anime4K GPU upscaling** | Sharp, clean display with a real-time CNN shader. |
@@ -104,6 +106,19 @@ SDK, and grew from there to other modules.
 
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
+
+### 2.13 — 2026-12-03
+- **Multi-frame Thermal SR (v6)** — the built-in super-resolution (all three sizes) now reads the
+  current frame and the two before it: consecutive frames add detail a single frame lacks and
+  average out noise. On held-out thermal frames it is about 1–1.4 dB closer to the ground truth
+  than v5, with fewer invented hot spots, for 0.3–1.2 % more work. A v5 package loaded with
+  **Load SR model (.zip)…** still works; the v5 models are kept in `sr_train/models/v5/`.
+- **Thermal SR on its own thread** — the super-resolution runs alongside the rest of the frame
+  processing instead of after it, so the frame rate is set by the slower of the two, not their
+  sum. Debug shows dropped frames.
+- **Frame interpolation ×2** (menu, off by default) — an in-between frame from optical flow on
+  the thermal field doubles the picture rate. Display only: readouts, snapshots and recordings
+  use real frames; the picture shows about half a frame later.
 
 ### 2.12.1 — 2026-11-27
 - **New palette: black hot** — gray reversed, hot is black (after gray in the list). The

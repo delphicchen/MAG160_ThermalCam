@@ -12,6 +12,11 @@ pair export/thermal_x4_ref.pt, and export/thermal_x4_inputshape.txt for convert_
 The SRVGGNetCompact shape (num_conv, 1- or 3-channel) is read from the checkpoint, so the
 same command exports the first release's 3-channel 64/16 and the 1-channel 64/8.
 
+`--arch burst` exports a v6 multi-frame model (thermal_arch/thermal_v6.py, a folded
+checkpoint from `rep_fold.py --burst`): N frames in, current first, and the input blob is
+named `frames` instead of `data` — that name is how the app tells it from the first
+release's 3-channel RGB model. export/<base>_inputname.txt carries it to convert_ncnn.sh.
+
 Fixed input size on purpose: our frame is always 160x120 (or 120x160 rotated — export
 both with --size if you upscale after rotation), and a fixed shape gives ncnn the best
 chance of a clean, fully static graph. No custom ops are used: SRVGGNetCompact is
@@ -23,10 +28,14 @@ INT8 quantisation's range fixed.
 import argparse
 import inspect
 import pathlib
+import sys
 
 import torch
 from basicsr.archs.rrdbnet_arch import RRDBNet
 from realesrgan.archs.srvgg_arch import SRVGGNetCompact
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from thermal_arch.thermal_v6 import SRVGGBurst  # noqa: E402
 
 UPSCALE = 4
 
@@ -45,6 +54,8 @@ def build(arch: str, sd: dict | None = None):
         shape = srvgg_shape(sd) if sd is not None else \
             dict(num_in_ch=3, num_out_ch=3, num_feat=64, num_conv=16)
         return SRVGGNetCompact(**shape, upscale=UPSCALE, act_type='prelu')
+    if arch == 'burst':
+        return SRVGGBurst(**srvgg_shape(sd), upscale=UPSCALE, act_type='prelu')
     if arch == 'rrdb':
         return RRDBNet(num_in_ch=3, num_out_ch=3, scale=4, num_feat=32, num_block=12,
                        num_grow_ch=16)
@@ -57,7 +68,7 @@ def load_generator(ckpt: str, arch: str, key: str = 'params_ema'):
     sd = raw.get(key, raw.get('params', raw))
     net = build(arch, sd)
     net.load_state_dict(sd, strict=True)
-    in_ch = sd['body.0.weight'].shape[1] if arch == 'srvgg' else 3
+    in_ch = sd['body.0.weight'].shape[1] if arch in ('srvgg', 'burst') else 3
     return net.eval(), in_ch
 
 
@@ -97,7 +108,7 @@ def thermal_like(h: int, w: int, seed: int = 0, ch: int = 3) -> torch.Tensor:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--ckpt', required=True)
-    ap.add_argument('--arch', default='srvgg', choices=['srvgg', 'rrdb'])
+    ap.add_argument('--arch', default='srvgg', choices=['srvgg', 'burst', 'rrdb'])
     ap.add_argument('--out', default='export/thermal_x4')
     ap.add_argument('--size', default='160x120', help='WxH of the network input')
     ap.add_argument('--key', default='params_ema')
@@ -109,9 +120,16 @@ def main() -> None:
 
     out = pathlib.Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    x = thermal_like(h, w, ch=in_ch)
-    # convert_ncnn.sh reads this, so pnnx gets the right channel count
+    if args.arch == 'burst':
+        # a moving scene: frame k is the current one k px further along
+        cur = thermal_like(h, w, ch=1)
+        x = torch.cat([torch.roll(cur, k, dims=-1) for k in range(in_ch)], 1)
+    else:
+        x = thermal_like(h, w, ch=in_ch)
+    in_name = 'frames' if args.arch == 'burst' else 'data'
+    # convert_ncnn.sh reads these, so pnnx gets the right channel count and blob name
     pathlib.Path(f'{out}_inputshape.txt').write_text(f'[1,{in_ch},{h},{w}]\n')
+    pathlib.Path(f'{out}_inputname.txt').write_text(in_name + '\n')
 
     with torch.no_grad():
         traced = torch.jit.trace(net, x)
@@ -129,7 +147,7 @@ def main() -> None:
     try:
         torch.onnx.export(
             net, x, f'{out}.onnx',
-            input_names=['data'], output_names=['output'],
+            input_names=[in_name], output_names=['output'],
             opset_version=11,          # ncnn's onnx2ncnn is happiest at 11
             dynamic_axes=None,         # static shapes
             do_constant_folding=True,

@@ -28,14 +28,20 @@ else
   SHAPE="[1,3,$H,$W]"
 fi
 
+# the input blob's name: `data`, or `frames` for a v6 multi-frame model (export_onnx.py)
+IN_NAME=data
+if [ -f "${BASE}_inputname.txt" ]; then
+  IN_NAME="$(tr -d '[:space:]' < "${BASE}_inputname.txt")"
+fi
+
 if command -v pnnx >/dev/null 2>&1 && [ -f "$BASE.pt" ]; then
   echo "== pnnx route ($SHAPE) =="
   # inputshape drives shape inference; pnnx emits <base>.ncnn.param / .ncnn.bin
   pnnx "$BASE.pt" inputshape="$SHAPE" device=cpu fp16=1
   mv -f "$BASE.ncnn.bin" "$BIN"
-  # pnnx names the blobs in0 / out0; the app and verify_ncnn.py look up data / output
-  # (the names the ONNX route carries), so rename them as whole tokens.
-  sed 's/\<in0\>/data/g; s/\<out0\>/output/g' "$BASE.ncnn.param" > "$PARAM"
+  # pnnx names the blobs in0 / out0; the app and verify_ncnn.py look up data (or frames) /
+  # output (the names the ONNX route carries), so rename them as whole tokens.
+  sed "s/\\<in0\\>/$IN_NAME/g; s/\\<out0\\>/output/g" "$BASE.ncnn.param" > "$PARAM"
   rm -f "$BASE.ncnn.param"
 elif command -v onnx2ncnn >/dev/null 2>&1 && command -v ncnnoptimize >/dev/null 2>&1 \
      && [ -f "$BASE.onnx" ]; then
@@ -51,7 +57,7 @@ else
   exit 1
 fi
 
-for blob in data output; do
+for blob in "$IN_NAME" output; do
   grep -qw "$blob" "$PARAM" || { echo "blob '$blob' missing from $PARAM" >&2; exit 1; }
 done
 
