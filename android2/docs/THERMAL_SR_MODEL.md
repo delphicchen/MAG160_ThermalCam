@@ -47,11 +47,12 @@ The graph has no fixed shape, so a model exported at one frame size also runs on
 
 Bundled: full (`assets/model/`), lite (`assets/model-lite/`, from 2.8-alpha4) and medium
 (`assets/model-medium/`, from 2.8) — one `thermal_160x120_fp16` pair per size for every
-camera; each README has the recipe and a comparison.
+camera; each README has the recipe and a comparison. Since 2026-12-03 all three are **v6**
+(3 frames, input blob `frames`); the v5 they replaced is saved in `sr_train/models/v5/`.
 
 ## Expected blob names
 
-`data` in, `output` out — what `sr_train/scripts/export_onnx.py` produces. A model
+`data` in (`frames` for a v6 multi-frame model), `output` out — what `sr_train/scripts/export_onnx.py` produces. A model
 converted by other means must use the same names or `nativeRun` fails with "input blob
 'data' not found" in logcat.
 

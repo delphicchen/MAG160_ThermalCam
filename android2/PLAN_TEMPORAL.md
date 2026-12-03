@@ -58,7 +58,8 @@
 
 - [x] 訓練套件（見 sr_train/PLAN_V6.md；本機驗證了合成連拍、起點 = v5、匯出鏈 verify PASS）
 - [x] App 支援 + 編譯（`ncnnParamFrames`、原生多平面輸入、A 段 `pushHistory`、FFC / 新串流清空）
-- [ ] Colab 訓練（使用者）→ 評估過關才放進 App
+- [x] Colab 訓練 → 評估過關才放進 App（2026-12-03：v5 老師 + 每種大小 2k／4k／4k，200 張驗收過；
+  App 內建的三種大小都換成 v6（`assets/model{,-medium,-lite}/`）；原本的 v5 移到 `sr_train/models/v5/` 保存）
 - [ ] 手機：載入 v6 套件，Debug 顯示 `3-frame`；串流開頭 / 快門後無異常
 
 ## 驗證限制

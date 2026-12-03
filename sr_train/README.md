@@ -390,7 +390,7 @@ range); the skip connection takes the current frame only. +0.3 % (full) to +1.2 
 frame on the phone. Trained on synthetic bursts built on the GPU from the same HR crops —
 camera drift and shake, an object moving on its own, per-frame sensor noise with a shared
 fixed pattern, and the app's temporal IIR run over the burst — warm-started from the bundled
-v5 of each size with the new frames' weights at zero. v5's RRDB teacher sees the current frame
+v5 of each size (saved in `models/v5/` since v6 replaced it in the app) with the new frames' weights at zero. v5's RRDB teacher sees the current frame
 at half the GT's weight: without it v6 puts heat where the scene has none. Short runs, one stop
 per size (`STOP` in the notebook). The notebook needs v5's teacher checkpoint (same Drive root as
 the v5 run, or `<root>/teacher_v5/`). Plan and acceptance rules: [`PLAN_V6.md`](PLAN_V6.md).

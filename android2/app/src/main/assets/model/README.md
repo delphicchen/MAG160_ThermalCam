@@ -12,18 +12,26 @@ Colab export produces — and **Use built-in** removes it again. `adb push` into
 `Android/data/com.magnity.viewer/files/model/` still works too. The app reads from the
 `.param` whether a model is 1-channel (the v2 recipe) or 3-channel (this first release).
 
-Bundled now (2026-11-14): **v5** — the same SRVGGNetCompact 64/10 graph (the `.param` is
-byte-identical to v4's), new weights: trained re-parameterised (3×3 + 1×1 + identity, folded
-back) and distilled from an RRDBNet 64/23 teacher, 60k iterations from the v4 weights, L1 +
-FFT spectrum + gradient against GT and teacher, no GAN (`sr_train/PLAN_V5.md`,
-`train_thermal_sr_v5.ipynb`). Package `thermal_ncnn_v5.zip`.
+The bundled **full** thermal SR model, **v6** (3 frames). The v5 it replaced is saved in
+`sr_train/models/v5/model/`.
 
-v4 → v5, both rebuilt from their ncnn fp16 files (PyTorch CPU): PSNR 30.54 → **30.71 dB** on
-the 200 CIDIS val frames (clean 4× area-down — ranks models only); invented peaks / frame
-22.4 → **21.3** on 20 of them. Not yet checked on real MAG160 / Tiny frames.
+    thermal_160x120_fp16 / thermal_120x160_fp16 (byte-identical)
 
-The v4 model it replaces — 2026-09-25: SRVGGNetCompact 64/10, 1-channel (°C sensor view), Colab
-recipe v4 `thermal_srvgg_x4_net` net_g_80000 — single stage, L1 + FFT spectrum + gradient
-loss, log-uniform sensor noise, no GAN — converted with pnnx fp16. On the 38 held-out real
-MAG160 frames it invents ~5.0 hot spots per frame (v3 40k: 5.9) with a worst excess of 52
-levels (v3: 129).
+SRVGGNetCompact 64/10 with a 3-frame first conv: the current field and the two before it, input blob
+`frames` (the app reads the frame count from the `.param`; `NcnnUpscaler.ncnnParamFrames`).
+The skip connection takes the current frame only. An imported full model (`files/model/`)
+overrides this one.
+
+Bundled 2026-12-03 (`sr_train/PLAN_V6.md`): warm start = v5 full widened to 3 frames, trained
+on synthetic bursts against GT and v5's RRDB teacher (current frame, weight 0.5), 2k iterations
+— the last checkpoint that clearly puts less heat above the ground truth than v5. Package
+`thermal_ncnn_v6.zip`; sha256 944b21fe… (.param) / 46e0e9ee… (.bin).
+
+v5 → v6 on the 200 CIDIS val frames (PSNR on degraded bursts; heat above the ground truth =
+output peaks over the GT's ±2 px max by 6 % / 10 % of full scale, per frame):
+
+| still | handheld | B@6 % | B@10 % |
+|---|---|---|---|
+| 28.44 → **29.62** dB | 27.73 → **28.67** dB | 6.87 → 6.07 | 0.97 → 0.60 |
+
+Not yet checked on real MAG160 / Tiny frames.
