@@ -59,7 +59,7 @@ SDK, and grew from there to other modules.
 | 🎯 **MIN / MAX / CTR / SPOT / ROI markers** | Find the hottest and coldest point instantly, read the centre crosshair, tap for a spot or drag a box for its mean, plus a live colour bar and a smoothly tracking auto range. |
 | 🔍 **Detail enhancement (DDE)** | Optional commercial-camera look: local contrast and edges brought out, flat areas quieter — display only, readouts untouched. |
 | 🎞️ **Frame interpolation ×2** | Optional: an in-between frame from optical flow on the thermal field doubles the picture rate — display only; readouts, snapshots and recordings use real frames. |
-| 🧠 **Multi-frame Thermal SR (v6)** | The built-in super-resolution reads the current frame and the two before it: about 0.3–0.6 dB closer to the ground truth than the single-frame v5 on held-out thermal frames, with fewer invented hot spots and v5's edge sharpness on real MAG160 frames. v5 is saved in `sr_train/models/v5/`. |
+| 🧠 **Multi-frame Thermal SR (v6)** | The built-in super-resolution reads the current frame and the two before it: about 0.2 dB closer to the ground truth than the single-frame v5 on held-out thermal frames and ~2 % sharper at edges on real MAG160 frames. A range guard keeps it from drawing any spot hotter or colder than what the sensor read around it. v5 is saved in `sr_train/models/v5/`. |
 | 🎚️ **Adjustable emissivity** | Set ε from 0.10 to 1.00, with one-tap presets for skin, matte paint and wood. |
 | 🚀 **4× AI super-resolution** | A thermal-tuned Real-ESRGAN model on the GPU via **ncnn + Vulkan** turns 160×120 into a crisp 640×480. |
 | ✨ **Anime4K GPU upscaling** | Sharp, clean display with a real-time CNN shader. |
@@ -106,6 +106,16 @@ SDK, and grew from there to other modules.
 
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
+
+### 2.13.2 — 2026-12-04
+- **Range guard for Thermal SR** — every upscaled pixel is now kept within the temperatures the
+  sensor read in its 3×3 neighbourhood (±1 % of the colour bar). The network can still sharpen
+  an edge, but it can no longer draw a spot hotter or colder than anything around it: ~95 % fewer
+  invented hot spots on held-out thermal frames, at no cost in accuracy or sharpness (<1 ms per frame).
+- **Sharper multi-frame Thermal SR** — with fake heat handled by the guard, all three sizes switch to
+  the sharper v6b checkpoint (v5's heavier blur and noise on every training burst) that 2.13.1 had
+  to pass over: edges ~2 % and fine detail 5–7 % above v5 on real MAG160 frames, still ~0.2 dB
+  closer to the ground truth than v5.
 
 ### 2.13.1 — 2026-12-04
 - **Sharper multi-frame Thermal SR** — 2.13's v6 was ~6 % softer than v5 at edges on real
