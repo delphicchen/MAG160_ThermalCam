@@ -2,13 +2,15 @@ package com.magnity.viewer.usb
 
 import android.content.Context
 import android.hardware.usb.UsbDevice
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * A thermal camera on USB, as the viewer sees it: a stream of per-pixel temperature frames
  * in milli-Celsius ([getTemperatureData], row-major [width]×[height]) plus the few controls
  * the UI drives. [MagDeviceWrapper] (MAG160), [Tiny2cSource] (InfiRay AC020),
- * [Tiny1Source] (InfiRay Tiny1C / Tiny1B, IRUVC) and [Hik4117Source] (Hikvision TB-4117,
- * diagnostic) implement it; [ThermalSources] picks one
+ * [Tiny1Source] (InfiRay Tiny1C / Tiny1B, IRUVC), [MobirSource] (Guide MobIR 2S / 2T) and
+ * [Hik4117Source] (Hikvision TB-4117, diagnostic) implement it; [ThermalSources] picks one
  * for an attached device.
  *
  * Threading is the implementation's business — frames arrive on an SDK thread and
@@ -19,7 +21,8 @@ interface ThermalSource {
     val width: Int
     val height: Int
     val fps: Int
-    /** Short id keeping per-camera settings apart ("mag160", "tiny2c", "tiny1c", "tiny1b", "hik4117"). */
+    /** Short id keeping per-camera settings apart ("mag160", "tiny2c", "tiny1c", "tiny1b",
+     *  "hik4117", "mobir2s"). */
     val kind: String
     /** Thermal lens focal length in native pixels — fusion's starting zoom. */
     val focalPx: Float
@@ -51,6 +54,37 @@ interface ThermalSource {
 
     /** Camera-specific lines for the debug overlay (what the SDK delivers), if any. */
     fun diag(): String? = null
+
+    /** Posted when a frame (or a [videoSeq] picture) lands, so the viewer's loop wakes on
+     *  it instead of polling every few ms; null = the loop polls. */
+    val frameSignal: FrameSignal? get() = null
+
+    /** The °C span the camera measures at [g]; null for every gain = one fixed range. */
+    fun gainSpan(g: Gain): ClosedFloatingPointRange<Float>? = null
+
+    /** Switch the module to [g] (a USB command: call off the main thread); true when the
+     *  camera took it. Frames right after a switch may still be the old gain's. */
+    fun setGain(g: Gain): Boolean = false
+}
+
+/**
+ * InfiRay's two detector gains (Guide calls them measurement ranges): HIGH = finer
+ * steps up to ~150 °C, LOW = coarser steps up to ~400-550 °C.
+ */
+enum class Gain { HIGH, LOW }
+
+/**
+ * A source's "new frame" doorbell. Conflated: posts while nobody waits collapse into one,
+ * and a post that lands between the loop's check and its [await] is not lost.
+ */
+class FrameSignal {
+    private val ch = Channel<Unit>(Channel.CONFLATED)
+
+    /** From the SDK's thread, once the frame is readable. Never blocks. */
+    fun post() { ch.trySend(Unit) }
+
+    /** Until the next [post], at most [timeoutMs] (the loop's stall checks keep running). */
+    suspend fun await(timeoutMs: Long) { withTimeoutOrNull(timeoutMs) { ch.receive() } }
 }
 
 object ThermalSources {
@@ -61,7 +95,7 @@ object ThermalSources {
     /** A camera the viewer connects to without asking first (known VID/PID). */
     fun isKnown(device: UsbDevice): Boolean =
         MagDeviceWrapper.isMagnity(device) || Hik4117Source.isKnown(device) ||
-            Tiny1Source.isKnown(device) || Tiny2cSource.isKnown(device) || (device.vendorId to device.productId) in learned
+            MobirSource.isKnown(device) || Tiny1Source.isKnown(device) || Tiny2cSource.isKnown(device) || (device.vendorId to device.productId) in learned
 
     /** [isKnown], or a UVC device that may be a Tiny2C under another id — Android's USB
      *  permission dialog is the user's say before it is opened. */
@@ -74,6 +108,7 @@ object ThermalSources {
     fun label(device: UsbDevice): String? = when {
         MagDeviceWrapper.isMagnity(device) -> "MAG160"
         Hik4117Source.isKnown(device) -> "HIK 4117"
+        MobirSource.isKnown(device) -> "MobIR"
         Tiny1Source.isTiny1b(device) -> "Tiny1B"
         Tiny1Source.isKnown(device) -> "Tiny1C"
         isKnown(device) -> "Tiny2C"
@@ -86,6 +121,8 @@ object ThermalSources {
         MagDeviceWrapper.isMagnity(device) -> current as? MagDeviceWrapper ?: MagDeviceWrapper()
         Hik4117Source.isKnown(device) ->
             (current as? Hik4117Source)?.takeIf { it.device == device } ?: Hik4117Source(device)
+        MobirSource.isKnown(device) ->
+            (current as? MobirSource)?.takeIf { it.device == device } ?: MobirSource(device)
         Tiny1Source.isKnown(device) ->
             (current as? Tiny1Source)?.takeIf { it.device == device } ?: Tiny1Source(device)
         else -> (current as? Tiny2cSource)?.takeIf { it.device == device } ?: Tiny2cSource(device)

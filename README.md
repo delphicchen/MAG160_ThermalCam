@@ -33,6 +33,7 @@ fusion whichever module it is.
 | InfiRay **Tiny2C** (AC020) | 256×192 | ✅ Supported (vendor AC020 SDK) |
 | InfiRay **Tiny1C** / **Tiny1B** (USB) | 256×192 | ✅ Supported (2.9, vendor IRUVC SDK) |
 | Hikvision **TB-4117-3/S** (USB) | 160×120 | ✅ Supported (2.9) — ~23 fps on newer firmware, ~3 fps on older V5.x |
+| Guide Sensmart **MobIR 2S** / **2T** (USB) | 256×192 | 🧪 Untested (vendor ZM11A SDK) |
 
 ## 🤝 Help add more modules
 
@@ -55,7 +56,7 @@ SDK, and grew from there to other modules.
 |---|---|
 | 📱 **Works on Android 15+** | Runs where the factory MAG-Cx / MAG-Mx apps no longer do. |
 | 🌡️ **Real absolute temperature** | Straight from the factory SDK — fully corrected, no manual calibration. |
-| 📷 **Several modules, one app** | Magnity MAG160 / MAG-Mx, InfiRay **Tiny2C**, **Tiny1C** / **Tiny1B** (256×192) and Hikvision **TB-4117** — plug one in and MagViewer recognises it. |
+| 📷 **Several modules, one app** | Magnity MAG160 / MAG-Mx, InfiRay **Tiny2C**, **Tiny1C** / **Tiny1B**, Guide **MobIR 2S** (256×192) and Hikvision **TB-4117** — plug one in and MagViewer recognises it. |
 | 🎯 **MIN / MAX / CTR / SPOT / ROI markers** | Find the hottest and coldest point instantly, read the centre crosshair, tap for a spot or drag a box for its mean, plus a live colour bar and a smoothly tracking auto range. |
 | 🔍 **Detail enhancement (DDE)** | Optional commercial-camera look: local contrast and edges brought out, flat areas quieter — display only, readouts untouched. |
 | 🎞️ **Frame interpolation ×2** | Optional: an in-between frame from optical flow on the thermal field doubles the picture rate — display only; readouts, snapshots and recordings use real frames. |

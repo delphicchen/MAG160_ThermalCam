@@ -21,7 +21,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
+#include <functional>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -41,6 +44,71 @@ struct Plane {
     int w = 0, h = 0;
     std::vector<float> d;
     float at(int x, int y) const { return d[(size_t)y * w + x]; }
+    void resize(int nw, int nh) { w = nw; h = nh; d.resize((size_t)nw * nh); }
+};
+
+/**
+ * Every buffer one interpolation needs, kept between frames: resize() on a vector that is
+ * already big enough does not allocate, so a steady stream runs without malloc (it used
+ * to allocate ~25 vectors per frame). Only the present thread calls in, one frame at a time.
+ */
+struct Workspace {
+    std::vector<Plane> a, b;                       // pyramids of the two fields, [0] = full size
+    std::vector<float> fx, fy, nx, ny;             // flow, and its upsampled next level
+    std::vector<float> gx, gy, accX, accY, accW, sx, sy;   // refine()
+    std::vector<int> xs, ys;                       // patch starts
+    std::vector<float> wCur;                       // newer frame's blend weight
+    std::vector<int> cx0, cx1;                     // warp: field column of each output column
+    std::vector<float> cfx;
+};
+
+/**
+ * Fixed worker threads for the warp's row bands: starting and joining three std::threads
+ * per frame cost more than some of the bands they ran. [run] hands part 0 to the caller
+ * and parts 1.. to the workers, and returns when all are done.
+ */
+class RowPool {
+public:
+    explicit RowPool(int workers) {
+        for (int i = 0; i < workers; i++) std::thread([this] { loop(); }).detach();
+    }
+
+    void run(int parts, const std::function<void(int)>& fn) {
+        if (parts <= 1) { fn(0); return; }
+        {
+            std::lock_guard<std::mutex> lk(m_);
+            job_ = &fn; parts_ = parts; next_ = 1; pending_ = parts - 1; ++gen_;
+        }
+        wake_.notify_all();
+        fn(0);
+        std::unique_lock<std::mutex> lk(m_);
+        done_.wait(lk, [this] { return pending_ == 0; });
+        job_ = nullptr;
+    }
+
+private:
+    void loop() {
+        unsigned seen = 0;
+        std::unique_lock<std::mutex> lk(m_);
+        for (;;) {
+            wake_.wait(lk, [&] { return gen_ != seen; });
+            seen = gen_;
+            while (next_ < parts_) {
+                const int part = next_++;
+                const std::function<void(int)>* fn = job_;
+                lk.unlock();
+                (*fn)(part);
+                lk.lock();
+                if (--pending_ == 0) done_.notify_one();
+            }
+        }
+    }
+
+    std::mutex m_;
+    std::condition_variable wake_, done_;
+    const std::function<void(int)>* job_ = nullptr;
+    int parts_ = 0, next_ = 0, pending_ = 0;
+    unsigned gen_ = 0;
 };
 
 inline float bilinear(const float* p, int w, int h, float x, float y) {
@@ -79,23 +147,20 @@ void samplePatch(const Plane& img, int px, int py, float ux, float uy, float* ou
             out[y * PATCH + x] = bilinear(img.d.data(), img.w, img.h, px + x + ux, py + y + uy);
 }
 
-Plane half(const Plane& s) {
-    Plane o;
-    o.w = s.w / 2; o.h = s.h / 2;
-    o.d.resize((size_t)o.w * o.h);
+/** [o] = [s] at half size (2×2 means). */
+void half(const Plane& s, Plane& o) {
+    o.resize(s.w / 2, s.h / 2);
     for (int y = 0; y < o.h; y++)
         for (int x = 0; x < o.w; x++)
             o.d[(size_t)y * o.w + x] = 0.25f * (s.at(2 * x, 2 * y) + s.at(2 * x + 1, 2 * y) +
                                                 s.at(2 * x, 2 * y + 1) + s.at(2 * x + 1, 2 * y + 1));
-    return o;
 }
 
 /** Patch start positions along one axis: every STRIDE, plus one flush with the far edge. */
-std::vector<int> starts(int n) {
-    std::vector<int> v;
+void starts(int n, std::vector<int>& v) {
+    v.clear();
     for (int s = 0; s + PATCH <= n; s += STRIDE) v.push_back(s);
     if (v.empty() || v.back() != n - PATCH) v.push_back(std::max(0, n - PATCH));
-    return v;
 }
 
 /**
@@ -103,11 +168,14 @@ std::vector<int> starts(int n) {
  * in place. [i0] is the previous frame (the template), [i1] the current one.
  */
 void refine(const Plane& i0, const Plane& i1, std::vector<float>& fx, std::vector<float>& fy,
-            int iters) {
+            int iters, Workspace& ws) {
     const int w = i0.w, h = i0.h;
     if (w < PATCH || h < PATCH) return;
+    const size_t n = (size_t)w * h;
     // template gradients (central differences)
-    std::vector<float> gx((size_t)w * h), gy((size_t)w * h);
+    std::vector<float>& gx = ws.gx;
+    std::vector<float>& gy = ws.gy;
+    gx.resize(n); gy.resize(n);
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             const int xl = std::max(x - 1, 0), xr = std::min(x + 1, w - 1);
@@ -116,8 +184,13 @@ void refine(const Plane& i0, const Plane& i1, std::vector<float>& fx, std::vecto
             gy[(size_t)y * w + x] = 0.5f * (i0.at(x, yd) - i0.at(x, yu));
         }
 
-    const std::vector<int> xs = starts(w), ys = starts(h);
-    std::vector<float> accX((size_t)w * h, 0.f), accY((size_t)w * h, 0.f), accW((size_t)w * h, 0.f);
+    starts(w, ws.xs); starts(h, ws.ys);
+    const std::vector<int>& xs = ws.xs;
+    const std::vector<int>& ys = ws.ys;
+    std::vector<float>& accX = ws.accX;
+    std::vector<float>& accY = ws.accY;
+    std::vector<float>& accW = ws.accW;
+    accX.assign(n, 0.f); accY.assign(n, 0.f); accW.assign(n, 0.f);
     const float maxStep = 2.f * PATCH;
 
     for (int py : ys) {
@@ -170,38 +243,49 @@ void refine(const Plane& i0, const Plane& i1, std::vector<float>& fx, std::vecto
                 }
         }
     }
-    for (size_t k = 0; k < accW.size(); k++) {
+    for (size_t k = 0; k < n; k++) {
         if (accW[k] > 0.f) { fx[k] = accX[k] / accW[k]; fy[k] = accY[k] / accW[k]; }
     }
     // one 3×3 mean: patch seams and lone outliers
-    std::vector<float> sx(fx), sy(fy);
+    std::vector<float>& sx = ws.sx;
+    std::vector<float>& sy = ws.sy;
+    sx.assign(fx.begin(), fx.begin() + n); sy.assign(fy.begin(), fy.begin() + n);
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             float ax = 0.f, ay = 0.f;
-            int n = 0;
+            int cnt = 0;
             for (int yy = std::max(y - 1, 0); yy <= std::min(y + 1, h - 1); yy++)
                 for (int xx = std::max(x - 1, 0); xx <= std::min(x + 1, w - 1); xx++) {
-                    ax += sx[(size_t)yy * w + xx]; ay += sy[(size_t)yy * w + xx]; n++;
+                    ax += sx[(size_t)yy * w + xx]; ay += sy[(size_t)yy * w + xx]; cnt++;
                 }
-            fx[(size_t)y * w + x] = ax / n; fy[(size_t)y * w + x] = ay / n;
+            fx[(size_t)y * w + x] = ax / cnt; fy[(size_t)y * w + x] = ay / cnt;
         }
 }
 
-/** Dense flow prev → cur on the full-size field; [fx]/[fy] get w·h entries. */
-void flow(const Plane& p0, const Plane& p1, std::vector<float>& fx, std::vector<float>& fy) {
-    std::vector<Plane> a{p0}, b{p1};
-    while (std::min(a.back().w, a.back().h) / 2 >= MIN_LEVEL_SIDE) {
-        a.push_back(half(a.back()));
-        b.push_back(half(b.back()));
+/** Dense flow prev → cur between ws.a[0] and ws.b[0]; ws.fx / ws.fy get w·h entries. */
+void flow(Workspace& ws) {
+    std::vector<Plane>& a = ws.a;
+    std::vector<Plane>& b = ws.b;
+    // pyramid depth for this size; levels past it keep their buffers for later
+    int levels = 1;
+    for (int w = a[0].w, h = a[0].h; std::min(w, h) / 2 >= MIN_LEVEL_SIDE; w /= 2, h /= 2) levels++;
+    if ((int)a.size() < levels) { a.resize(levels); b.resize(levels); }
+    for (int l = 1; l < levels; l++) {
+        half(a[l - 1], a[l]);
+        half(b[l - 1], b[l]);
     }
-    const int top = (int)a.size() - 1;
+    const int top = levels - 1;
+    std::vector<float>& fx = ws.fx;
+    std::vector<float>& fy = ws.fy;
     fx.assign((size_t)a[top].w * a[top].h, 0.f);
     fy.assign(fx.size(), 0.f);
     for (int l = top; l >= 0; l--) {
         if (l < top) {     // upsample the coarser level's flow (×2 in value and size)
             const Plane& c = a[l + 1];
             const int w = a[l].w, h = a[l].h;
-            std::vector<float> nx((size_t)w * h), ny((size_t)w * h);
+            std::vector<float>& nx = ws.nx;
+            std::vector<float>& ny = ws.ny;
+            nx.resize((size_t)w * h); ny.resize((size_t)w * h);
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++) {
                     const float sx = (x + 0.5f) * 0.5f - 0.5f, sy = (y + 0.5f) * 0.5f - 0.5f;
@@ -210,7 +294,7 @@ void flow(const Plane& p0, const Plane& p1, std::vector<float>& fx, std::vector<
                 }
             fx.swap(nx); fy.swap(ny);
         }
-        refine(a[l], b[l], fx, fy, l == 0 ? 2 : 6);
+        refine(a[l], b[l], fx, fy, l == 0 ? 2 : 6, ws);
     }
 }
 
@@ -241,17 +325,21 @@ inline uint32_t sampleArgb(const uint32_t* px, int W, int H, float x, float y) {
  * frame disagrees — a scene cut, the shutter — where an in-between frame would only be a
  * cross-fade of two pictures.
  */
-bool interpolate(const Plane& p0, const Plane& p1, const int32_t* prevPx, const int32_t* curPx,
+bool interpolate(Workspace& ws, const int32_t* prevPx, const int32_t* curPx,
                  int W, int H, int32_t* out, float st[4]) {
     using clock = std::chrono::steady_clock;
     const auto t0 = clock::now();
+    flow(ws);       // first: it may grow the pyramid vectors, which moves ws.a[0] / ws.b[0]
+    const Plane& p0 = ws.a[0];
+    const Plane& p1 = ws.b[0];
     const int w = p0.w, h = p0.h;
     const size_t n = (size_t)w * h;
-    std::vector<float> fx, fy;
-    flow(p0, p1, fx, fy);
+    const std::vector<float>& fx = ws.fx;
+    const std::vector<float>& fy = ws.fy;
 
     // half-way agreement: weight of the newer frame per field pixel
-    std::vector<float> wCur(n);
+    std::vector<float>& wCur = ws.wCur;
+    wCur.resize(n);
     size_t occluded = 0;
     double mag = 0.0;
     for (int y = 0; y < h; y++)
@@ -278,8 +366,10 @@ bool interpolate(const Plane& p0, const Plane& p1, const int32_t* prevPx, const 
     const auto* cur = reinterpret_cast<const uint32_t*>(curPx);
     const float sx = (float)W / w, sy = (float)H / h;
     // field coordinates of each output column (separable, computed once)
-    std::vector<int> cx0(W), cx1(W);
-    std::vector<float> cfx(W);
+    std::vector<int>& cx0 = ws.cx0;
+    std::vector<int>& cx1 = ws.cx1;
+    std::vector<float>& cfx = ws.cfx;
+    cx0.resize(W); cx1.resize(W); cfx.resize(W);
     for (int X = 0; X < W; X++) {
         const float lx = std::min(std::max((X + 0.5f) / sx - 0.5f, 0.f), (float)(w - 1));
         cx0[X] = (int)lx; cx1[X] = std::min(cx0[X] + 1, w - 1); cfx[X] = lx - cx0[X];
@@ -287,7 +377,9 @@ bool interpolate(const Plane& p0, const Plane& p1, const int32_t* prevPx, const 
     auto rows = [&](int yBegin, int yEnd) {
         // per output row: the flow and blend weight interpolated between two field rows
         // once, in output pixels, so the per-pixel work is one horizontal lerp
-        std::vector<float> rdx(w), rdy(w), rwc(w);
+        // (per thread — each band runs on its own thread — and kept between frames)
+        thread_local std::vector<float> rdx, rdy, rwc;
+        rdx.resize(w); rdy.resize(w); rwc.resize(w);
         for (int Y = yBegin; Y < yEnd; Y++) {
             const float ly = std::min(std::max((Y + 0.5f) / sy - 0.5f, 0.f), (float)(h - 1));
             const int r0 = (int)ly, r1 = std::min(r0 + 1, h - 1);
@@ -311,13 +403,11 @@ bool interpolate(const Plane& p0, const Plane& p1, const int32_t* prevPx, const 
             }
         }
     };
-    // the CPU is mostly idle while the GPU runs the upscaler: split the rows
+    // the CPU is mostly idle while the GPU runs the upscaler: split the rows. The pool
+    // lives for the process (never destroyed: no join at exit while a band could run).
+    static RowPool* pool = new RowPool(WARP_THREADS - 1);
     const int nThreads = std::max(1, std::min(WARP_THREADS, H / 64));
-    std::vector<std::thread> pool;
-    for (int i = 1; i < nThreads; i++)
-        pool.emplace_back(rows, H * i / nThreads, H * (i + 1) / nThreads);
-    rows(0, H / nThreads);
-    for (auto& th : pool) th.join();
+    pool->run(nThreads, [&](int i) { rows(H * i / nThreads, H * (i + 1) / nThreads); });
     st[1] = std::chrono::duration<float, std::milli>(clock::now() - t1).count();
     return true;
 }
@@ -344,9 +434,12 @@ Java_com_magnity_viewer_pipeline_FrameInterp_nativeInterpolate(
     if (env->GetArrayLength(jprevPx) < (jsize)N || env->GetArrayLength(jcurPx) < (jsize)N ||
         env->GetArrayLength(jout) < (jsize)N || env->GetArrayLength(jstats) < 4) return JNI_FALSE;
 
-    Plane p0, p1;
-    p0.w = p1.w = w; p0.h = p1.h = h;
-    p0.d.resize(n); p1.d.resize(n);
+    // only the present thread calls in, one frame at a time
+    static Workspace ws;
+    if (ws.a.empty()) { ws.a.resize(1); ws.b.resize(1); }
+    Plane& p0 = ws.a[0];
+    Plane& p1 = ws.b[0];
+    p0.resize(w, h); p1.resize(w, h);
     {
         const float inv = 1.f / std::max(hi - lo, 1e-3f);
         jfloat* a = env->GetFloatArrayElements(jprevF, nullptr);
@@ -364,7 +457,7 @@ Java_com_magnity_viewer_pipeline_FrameInterp_nativeInterpolate(
     jint* curPx = env->GetIntArrayElements(jcurPx, nullptr);
     jint* out = env->GetIntArrayElements(jout, nullptr);
     float st[4];
-    const bool ok = interpolate(p0, p1, prevPx, curPx, W, H, out, st);
+    const bool ok = interpolate(ws, prevPx, curPx, W, H, out, st);
     env->ReleaseIntArrayElements(jprevPx, prevPx, JNI_ABORT);
     env->ReleaseIntArrayElements(jcurPx, curPx, JNI_ABORT);
     env->ReleaseIntArrayElements(jout, out, ok ? 0 : JNI_ABORT);

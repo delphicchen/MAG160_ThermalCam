@@ -55,6 +55,7 @@ import com.magnity.viewer.pipeline.Fusion
 import com.magnity.viewer.pipeline.FusionCalibration
 import com.magnity.viewer.pipeline.Palettes
 import com.magnity.viewer.pipeline.SrTier
+import com.magnity.viewer.usb.Gain
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
@@ -132,6 +133,58 @@ private fun WideZoomButtons(vm: ViewerViewModel, modifier: Modifier) {
     }
 }
 
+/**
+ * "High gain −20…150 °C ▾" (or "Auto · High …"): taps open the gain menu — high, low and
+ * auto, each with the span the camera measures in it.
+ */
+@Composable
+private fun GainChip(vm: ViewerViewModel) {
+    var open by remember { mutableStateOf(false) }
+    val now = vm.gainNow
+    val label = if (vm.gainMode == GainMode.AUTO)
+        stringResource(R.string.gain_auto_short, stringResource(
+            if (now == Gain.HIGH) R.string.gain_high_short else R.string.gain_low_short))
+    else stringResource(gainLabel(now))
+    Box {
+        Row(Modifier.height(28.dp).clip(RoundedCornerShape(14.dp))
+                .background(Color(0x1FFFFFFF))
+                .clickable { open = true }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, color = FG, fontSize = 12.sp, maxLines = 1)
+            Text(vm.gainSpanText(now), color = DIM, fontSize = 12.sp, maxLines = 1)
+            Text("▾", color = DIM, fontSize = 12.sp)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Text(stringResource(R.string.gain_title), color = DIM, fontSize = 11.sp,
+                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            GainMode.entries.forEach { m ->
+                val title = when (m) {
+                    GainMode.HIGH -> R.string.gain_high
+                    GainMode.LOW -> R.string.gain_low
+                    GainMode.AUTO -> R.string.gain_auto
+                }
+                val sub = when (m) {
+                    GainMode.HIGH -> vm.gainSpanText(Gain.HIGH)
+                    GainMode.LOW -> vm.gainSpanText(Gain.LOW)
+                    GainMode.AUTO -> stringResource(R.string.gain_auto_hint)
+                }
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(stringResource(title),
+                                 color = if (vm.gainMode == m) ACCENT else Color.Unspecified)
+                            Text(sub, color = DIM, fontSize = 11.sp)
+                        }
+                    },
+                    leadingIcon = { Text(if (vm.gainMode == m) "✓" else "", color = ACCENT) },
+                    onClick = { vm.chooseGain(m); open = false })
+            }
+        }
+    }
+}
+
 @Composable
 private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
     val fr = vm.lastFrame
@@ -144,6 +197,10 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
             .safeDrawingPadding().padding(horizontal = 10.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        // gain: in the strip between the status bar and the picture, only on a camera that
+        // switches gain (the picture is width-bound in portrait, so it keeps its size)
+        if (vm.gainSpans.isNotEmpty()) GainChip(vm)
+
         // image + colour bar take everything the controls below don't need
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f),
                            contentAlignment = Alignment.Center) {

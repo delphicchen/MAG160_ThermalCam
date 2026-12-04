@@ -173,6 +173,17 @@
     <string name="st_sdk_test">SDK smoke test…</string>
     <string name="st_sdk_test_done">SDK test finished — see log</string>
     <string name="n_emis_not_applied">Emissivity not applied</string>
+    <!-- gain chip (top of the main screen; Tiny1C/1B, Tiny2C, MobIR) -->
+    <string name="gain_title">Gain &amp; temperature range</string>
+    <string name="gain_high">High gain</string>
+    <string name="gain_low">Low gain</string>
+    <string name="gain_auto">Auto gain</string>
+    <string name="gain_auto_short">Auto · %1$s</string>
+    <string name="gain_high_short">High</string>
+    <string name="gain_low_short">Low</string>
+    <string name="gain_auto_hint">Low above 130 °C, back to high below 110 °C (5 s)</string>
+    <string name="n_gain_set">%1$s: %2$s</string>
+    <string name="n_gain_failed">Gain change failed</string>
     <string name="n_location_unavailable">Location unavailable: %1$s</string>
     <string name="n_visible_failed">Visible camera failed: %1$s</string>
     <string name="n_export_failed">Export failed: %1$s</string>

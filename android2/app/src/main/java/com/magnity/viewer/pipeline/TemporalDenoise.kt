@@ -30,6 +30,10 @@ class TemporalDenoise {
     private var sample = FloatArray(0)
     @Volatile private var resetPending = false
 
+    /** The last [apply] dropped its history at a scene cut (shutter / auto-FFC, a fast
+     *  pan): whatever else keeps past frames should drop them too. */
+    var lastSceneCut = false; private set
+
     private companion object {
         const val Q_MAX = 6f          // exp(-6) ≈ 0.0025 → treat as full motion beyond
         const val LUT_N = 1024
@@ -49,6 +53,7 @@ class TemporalDenoise {
      * @param key anything that invalidates history when it changes (orientation, source)
      */
     fun apply(f: FloatArray, key: Int): FloatArray {
+        lastSceneCut = false
         if (resetPending) { resetPending = false; avg = null }
         val a = avg
         if (a == null || a.size != f.size || key != this.key) {
@@ -67,6 +72,7 @@ class TemporalDenoise {
             }
             if (changed > n * CUT_FRACTION) {
                 f.copyInto(a)
+                lastSceneCut = true
                 return a
             }
         }

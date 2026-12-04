@@ -46,6 +46,7 @@ import com.magnity.viewer.pipeline.Palettes
 import com.magnity.viewer.pipeline.SrModelDownloader
 import com.magnity.viewer.pipeline.SrTier
 import com.magnity.viewer.pipeline.TemporalDenoise
+import com.magnity.viewer.usb.Gain
 import com.magnity.viewer.usb.Hik4117Source
 import com.magnity.viewer.usb.MagDeviceWrapper
 import com.magnity.viewer.usb.ThermalSource
@@ -62,6 +63,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** One processed display frame + measurement results. */
+/** The gain chip's choice: a fixed gain, or [AUTO] (switches by the scene, see
+ *  [ViewerViewModel.autoGainStep]). */
+enum class GainMode { HIGH, LOW, AUTO }
+
 data class FrameResult(
     val bitmap: android.graphics.Bitmap,  // palette-mapped, oriented, upscaled (w·k × h·k)
     val w: Int,                   // native oriented grid — stats, markers, SPOT live here
@@ -131,6 +136,17 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         private const val INTERP_MAX_GAP_MS = 200f
         /** Past fields kept for a multi-frame upscaler (v6 takes 2; room for up to 5 frames). */
         private const val SR_HISTORY_MAX = 4
+        /** AUTO gain (InfiRay's autoGainSwitch values): high → low when this share of the
+         *  pixels is above GAIN_UP_C, low → high when this share is below GAIN_DOWN_C, each
+         *  held for GAIN_TRIGGER_MS; no new switch within GAIN_HOLD_MS of the last one. */
+        private const val GAIN_UP_C = 130f
+        private const val GAIN_UP_SHARE = 0.10f
+        private const val GAIN_DOWN_C = 110f
+        private const val GAIN_DOWN_SHARE = 0.95f
+        private const val GAIN_TRIGGER_MS = 5000L
+        private const val GAIN_HOLD_MS = 7000L
+        /** .mgt frames waiting for the writer thread before new ones are dropped (~2 s). */
+        private const val THERMAL_BACKLOG_MAX = 50
         private const val ST_IN = 0; private const val ST_DN = 1; private const val ST_RNG = 2
         private const val ST_UP = 3; private const val ST_FUSE = 4; private const val ST_BMP = 5
         private const val ST_REC = 6
@@ -215,10 +231,10 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         // the auto range is kept in memory only; save it when it becomes the manual range
         if (!auto) prefs.edit().putFloat("scale_lo", scaleLo).putFloat("scale_hi", scaleHi).apply()
     }
-    // Module spec measurement range — the SDK's CameraInfo does not report one, so the
-    // manual scale slider spans this fixed domain.
-    val tempMinC = -20f
-    val tempMaxC = 150f
+    // Module measurement range the manual scale slider spans: the current gain's span on
+    // a camera that switches gain, else the MAG160 spec (its SDK does not report one).
+    val tempMinC: Float get() = gainSpans[gainNow]?.start ?: -20f
+    val tempMaxC: Float get() = gainSpans[gainNow]?.endInclusive ?: 150f
     var scaleLo: Float by pref("scale_lo", 0f, skipWrite = { autoScale })   // manual display range, °C
     var scaleHi: Float by pref("scale_hi", 100f, skipWrite = { autoScale })
     /** Auto range is never narrower than this (°C); see [ImageOps.autoRange]. */
@@ -370,7 +386,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     var lensSwitches by mutableStateOf(0); private set
     private val rgbCameraLazy = lazy { RgbCamera(getApplication()) }
     private val rgbCamera by rgbCameraLazy
-    private var appVisible = true
+    /** From the Activity's onStart / onStop; read by the processing loop too. */
+    @Volatile private var appVisible = true
 
     var spot: Pair<Int, Int>? by mutableStateOf(null)   // oriented (x,y), null = none
     /** Dragged area on the oriented grid (right/bottom exclusive); replaces [spot] and is
@@ -386,6 +403,13 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      *  (that frame carries this one's readouts anyway). */
     @Volatile var lastRealFrame: FrameResult? = null; private set
     var ffcBusy by mutableStateOf(false); private set
+    /** °C span per gain of the connected camera; empty = it has one fixed range (MAG160,
+     *  HIK) and the gain chip stays hidden. */
+    var gainSpans by mutableStateOf<Map<Gain, ClosedFloatingPointRange<Float>>>(emptyMap()); private set
+    /** The user's pick for this camera kind (saved as `gain_mode@<kind>`). */
+    var gainMode by mutableStateOf(GainMode.HIGH); private set
+    /** The gain the camera runs at now — [GainMode.AUTO] moves it. */
+    var gainNow by mutableStateOf(Gain.HIGH); private set
     var sdkBusy by mutableStateOf(false); private set
     var fps by mutableFloatStateOf(0f); private set     // processed (= displayed) frames/s
     var recording by mutableStateOf(false); private set
@@ -477,10 +501,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         // Mirror the RGB focus diagnostics into Compose state (~2 Hz) so the drawer
-        // line updates without the camera executor touching UI state itself.
+        // line updates without the camera executor touching UI state itself. Only while
+        // the phone camera runs: otherwise nothing there changes.
         viewModelScope.launch {
             while (isActive) {
-                if (rgbCameraLazy.isInitialized()) {
+                if (appVisible && rgbCameraLazy.isInitialized() && rgbCamera.running) {
                     focusCalibration = rgbCamera.focusCalibration
                     focusDiopters = rgbCamera.focusDiopters
                     afActive = rgbCamera.afActive
@@ -515,12 +540,14 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 sdk.open(ctx) { p -> status = str(R.string.st_cali_download, p) }
                 sdk.start()
                 if (!sdk.setEmissivity(emissivity)) Log.w(TAG, "emissivity not applied on connect")
+                initGain()
                 connected = true
                 lastDevId = devKey(device)
                 currentDevice = device
                 connectedUsb = ThermalSources.idText(device) + " · " + when (sdk) {
                     is MagDeviceWrapper -> "MAG160"
                     is Hik4117Source -> "HIK 4117"
+                    is com.magnity.viewer.usb.MobirSource -> "MobIR"
                     is com.magnity.viewer.usb.Tiny1Source -> if (sdk.kind == "tiny1b") "Tiny1B" else "Tiny1C"
                     else -> "Tiny2C"
                 }
@@ -556,6 +583,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         }
         connected = false
         connectedUsb = null
+        gainSpans = emptyMap()
         lastFrame = null
         lastRealFrame = null
         fps = 0f; fpsWindowStart = 0L; fpsWindowFrames = 0
@@ -570,6 +598,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { sdk.close() }
         connected = false
         connectedUsb = null
+        gainSpans = emptyMap()
         // an unknown UVC device that never streamed is not a Tiny2C — don't loop on it
         currentDevice?.takeIf { !ThermalSources.isKnown(it) }?.let {
             rejectedCandidate = devKey(it)
@@ -621,6 +650,89 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 ffcBusy = false
             }
+        }
+    }
+
+    // ---- gain (Tiny1C/1B, Tiny2C, MobIR) ------------------------------------------
+
+    private val gainBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** When the camera last changed gain (elapsedRealtime ms): AUTO waits after it. */
+    @Volatile private var gainSwitchedAt = 0L
+    /** Since when AUTO's switch condition has held (stage A thread); 0 = it does not. */
+    private var gainCondSince = 0L
+
+    /** Connect (IO thread): the camera's spans, this kind's saved mode, and the module set
+     *  to match — it may still be in the gain a previous session left it in. */
+    private fun initGain() {
+        val spans = Gain.entries.mapNotNull { g -> sdk.gainSpan(g)?.let { g to it } }.toMap()
+        gainSpans = spans
+        if (spans.isEmpty()) return
+        gainMode = runCatching {
+            GainMode.valueOf(prefs.getString("gain_mode@${sdk.kind}", null) ?: "HIGH")
+        }.getOrDefault(GainMode.HIGH)
+        val g = if (gainMode == GainMode.LOW) Gain.LOW else Gain.HIGH   // AUTO starts high
+        if (!sdk.setGain(g)) Log.w(TAG, "gain $g not applied on connect")
+        gainNow = g
+        gainSwitchedAt = android.os.SystemClock.elapsedRealtime()
+        gainCondSince = 0L
+    }
+
+    /** The gain chip's menu. */
+    fun chooseGain(m: GainMode) {
+        if (gainSpans.isEmpty()) return
+        gainMode = m
+        prefs.edit().putString("gain_mode@${sdk.kind}", m.name).apply()
+        gainCondSince = 0L
+        when (m) {
+            GainMode.HIGH -> applyGain(Gain.HIGH)
+            GainMode.LOW -> applyGain(Gain.LOW)
+            GainMode.AUTO -> {}          // from the current gain; the scene decides
+        }
+    }
+
+    private fun applyGain(g: Gain) {
+        if (!connected || g == gainNow || !gainBusy.compareAndSet(false, true)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                if (sdk.setGain(g)) {
+                    gainNow = g
+                    gainSwitchedAt = android.os.SystemClock.elapsedRealtime()
+                    // the new gain's frames are a different picture: start clean
+                    temporalFilter.requestReset()
+                    srHistoryReset = true
+                    rangeSnap = true
+                    notice = str(R.string.n_gain_set, str(gainLabel(g)), gainSpanText(g))
+                } else {
+                    notice = str(R.string.n_gain_failed)
+                }
+            } finally {
+                gainBusy.set(false)
+            }
+        }
+    }
+
+    /** "−20…150 °C" for [g] on the connected camera, "" when it has no such gain. */
+    fun gainSpanText(g: Gain): String =
+        gainSpans[g]?.let { "%.0f…%.0f °C".format(it.start, it.endInclusive) } ?: ""
+
+    /**
+     * AUTO, per frame on the stage A thread, with InfiRay's own `autoGainSwitch`
+     * parameters (IRUVC sample): high → low once ≥ 10 % of the pixels stay above 130 °C for
+     * 5 s; low → high once ≥ 95 % stay below 110 °C for 5 s; nothing within 7 s of a switch.
+     * [above] / [below] count the frame's pixels over [GAIN_UP_C] / under [GAIN_DOWN_C].
+     */
+    private fun autoGainStep(above: Int, below: Int, n: Int) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - gainSwitchedAt < GAIN_HOLD_MS || gainBusy.get()) { gainCondSince = 0L; return }
+        val want = when (gainNow) {
+            Gain.HIGH -> above >= n * GAIN_UP_SHARE
+            Gain.LOW -> below >= n * GAIN_DOWN_SHARE
+        }
+        if (!want) { gainCondSince = 0L; return }
+        if (gainCondSince == 0L) gainCondSince = now
+        if (now - gainCondSince >= GAIN_TRIGGER_MS) {
+            gainCondSince = 0L
+            applyGain(if (gainNow == Gain.HIGH) Gain.LOW else Gain.HIGH)
         }
     }
 
@@ -1269,11 +1381,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 ?.let { removeLocationUpdates(it) }
         }
         loop?.cancel()
-        synchronized(recLock) {
-            recorder?.also { recorder = null }?.stop()
-            thermalWriter?.also { thermalWriter = null }?.close()
-        }
+        // each closes behind the frames already queued for it; shutdown() lets them run
+        recorder?.let { r -> recorder = null; runCatching { recExec.execute { r.stop() } } }
+        thermalWriter?.let { t -> thermalWriter = null; runCatching { thermalExec.execute { t.close() } } }
         recExec.shutdown()
+        thermalExec.shutdown()
         playback?.close(); playback = null
         // ncnn and Anime4K belong to the render thread: close them there, after whatever
         // frame it is still finishing
@@ -1302,6 +1414,12 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             var learnChecked = false
             rangeSnap = true
             srHistoryReset = true
+            var hidden = false
+            // the next frame: the source's doorbell when it has one, else a short poll
+            suspend fun idle(pollMs: Long) {
+                val sig = sdk.frameSignal
+                if (sig != null) sig.await(1000) else delay(pollMs)
+            }
             while (isActive && connected) {
                 if (paused) { delay(50); continue }
 
@@ -1318,10 +1436,27 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 if (fc != lastSeen) { lastSeen = fc; lastSeenAt = now }
                 if (fc > 0L && !learnChecked) { learnChecked = true; learnTiny2c() }
 
+                // App in the background and not recording: nobody sees the picture, so no
+                // denoise / upscaling / interpolation (the phone used to stay warm). The
+                // camera keeps streaming, so the stall checks above still run.
+                if (!appVisible && !recording) {
+                    hidden = true
+                    lastProcessed = fc
+                    delay(250)
+                    continue
+                }
+                if (hidden) {
+                    // back on screen: start clean instead of gliding from a stale scene
+                    hidden = false
+                    rangeSnap = true
+                    srHistoryReset = true
+                    temporalFilter.requestReset()
+                }
+
                 // no temperatures from this camera: show its own picture instead
                 val vs = sdk.videoSeq
                 if (fc == 0L && vs > 0L) {
-                    if (vs == lastVideo) { delay(4); continue }
+                    if (vs == lastVideo) { idle(4); continue }
                     lastVideo = vs
                     val t0 = System.nanoTime()
                     val bmp = sdk.videoFrame()
@@ -1334,7 +1469,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                     continue
                 }
                 // process each SDK frame once, as soon as it lands (no fixed period)
-                if (fc == lastProcessed) { delay(4); continue }
+                if (fc == lastProcessed) { idle(4); continue }
                 val temp = sdk.getTemperatureData()
                 if (temp == null) { delay(20); continue }
                 lastProcessed = fc
@@ -1558,11 +1693,18 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
         var mn = Float.MAX_VALUE; var mx = -Float.MAX_VALUE
         var mnI = 0; var mxI = 0
+        val autoGain = gainMode == GainMode.AUTO && gainSpans.isNotEmpty()
+        var above = 0; var below = 0
         for (i in oriented.indices) {
             val v = oriented[i]
             if (v < mn) { mn = v; mnI = i }
             if (v > mx) { mx = v; mxI = i }
+            if (autoGain) {
+                if (v > GAIN_UP_C) above++
+                if (v < GAIN_DOWN_C) below++
+            }
         }
+        if (autoGain) autoGainStep(above, below, oriented.size)
         if (debugOsd) {
             // frame-to-frame change: ~0 means the camera keeps sending the same picture
             prevRaw?.takeIf { it.size == raw.size }?.let { p ->
@@ -1575,6 +1717,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         t = lap(ST_IN, t)
 
         oriented = temporal(oriented)
+        // the camera's own shutter (auto-FFC) or a jump of the whole scene: a multi-frame
+        // upscaler must not mix the frames before it in either
+        if (temporalDenoise && temporalFilter.lastSceneCut) srHistoryReset = true
         if (spatialDenoise && !thermalSrActive) {
             // sigmaColor is in °C — 80 counts of range tolerance would be 80 °C here
             // and would flatten the whole scene.
@@ -1627,12 +1772,15 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     // and is never written again, so the render thread can read it while this goes on.
     private val srHistory = ArrayDeque<FloatArray>()
     private var srHistoryKey = 0
-    /** Set on a new stream and after the shutter: the next frame starts a fresh history. */
+    /** Set on a new stream, after the shutter (ours or the camera's own, see [prepare]) and
+     *  a gain change: the next frame starts a fresh history. */
     @Volatile private var srHistoryReset = true
 
     /** The history before [shown] (newest first), then [shown] joins it. */
     private fun pushHistory(shown: FloatArray, ow: Int, oh: Int): List<FloatArray> {
-        val key = ((ow * 31 + oh) * 31 + rotation) * 2 + (if (mirror) 1 else 0)
+        // DDE on/off changes what the fields are (°C vs. a remapped picture): never mix them
+        val key = (((ow * 31 + oh) * 31 + rotation) * 2 + (if (mirror) 1 else 0)) * 2 +
+            (if (detailEnhance) 1 else 0)
         if (srHistoryReset || key != srHistoryKey) {
             srHistoryReset = false
             srHistoryKey = key
@@ -2077,9 +2225,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- screenshot / video ---------------------------------------------------
 
-    private val recLock = Any()
-    private var recorder: VideoRecorder? = null
-    private var thermalWriter: ThermalStream.Writer? = null
+    // Set and cleared from any thread; written to only from their own executor (recExec /
+    // thermalExec), which also runs their stop / close — so no lock, and the render thread
+    // never waits for an encoder or a file.
+    @Volatile private var recorder: VideoRecorder? = null
+    @Volatile private var thermalWriter: ThermalStream.Writer? = null
 
     private fun composite(fr: FrameResult) = FrameComposer.compose(
         fr, displayLut(), showMaxRoi, showMinRoi, spot, roiBox, roiCelsius(fr),
@@ -2119,15 +2269,14 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             val (w, h) = FrameComposer.outSize(fr)
             try {
                 val loc = captureLocation()
-                synchronized(recLock) {
-                    recorder = VideoRecorder(ctx, w, h, loc)
-                    // a failed temperature file must not cost the video
-                    thermalWriter = if (saveThermalData)
-                        runCatching { ThermalStream.Writer(ctx, fr.w, fr.h, emissivity) }
-                            .onFailure { Log.e(TAG, "thermal stream start failed", it) }
-                            .getOrNull()
-                    else null
-                }
+                val r = VideoRecorder(ctx, w, h, loc)
+                // a failed temperature file must not cost the video
+                thermalWriter = if (saveThermalData)
+                    runCatching { ThermalStream.Writer(ctx, fr.w, fr.h, emissivity) }
+                        .onFailure { Log.e(TAG, "thermal stream start failed", it) }
+                        .getOrNull()
+                else null
+                recorder = r                    // last: frames start flowing from here
                 if (geotag && loc == null) notice = str(R.string.n_rec_no_geotag)
                 recordStartMs = System.currentTimeMillis()
                 recording = true
@@ -2146,21 +2295,30 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopRecording() {
-        val (r, t) = synchronized(recLock) {
-            val pair = recorder to thermalWriter
-            recorder = null; thermalWriter = null
-            pair
+        val r = recorder; val t = thermalWriter
+        recorder = null; thermalWriter = null
+        // queued behind the frames already handed to each executor, so a stop / close never
+        // runs while a write is still in progress
+        val closed = t?.let { w ->
+            runCatching {
+                thermalExec.submit<String?> {
+                    closedWriter = w
+                    if (w.close() != null) w.displayName else null
+                }
+            }.getOrNull()
         }
-        if (r == null) { t?.close(); return }
+        if (r == null) return
         recording = false
-        viewModelScope.launch(Dispatchers.IO) {
-            val uri = r.stop()
-            val temps = t?.let { w -> if (w.close() != null) w.displayName else null }
-            notice = if (uri != null)
-                         plural(if (r.geoTagged) R.plurals.n_video_saved_geo
-                                else R.plurals.n_video_saved, r.frames, r.codecName, r.frames) +
-                             (temps?.let { " + $it" } ?: "")
-                     else str(R.string.n_rec_failed)
+        runCatching {
+            recExec.execute {
+                val uri = r.stop()
+                val temps = runCatching { closed?.get() }.getOrNull()
+                notice = if (uri != null)
+                             plural(if (r.geoTagged) R.plurals.n_video_saved_geo
+                                    else R.plurals.n_video_saved, r.frames, r.codecName, r.frames) +
+                                 (temps?.let { " + $it" } ?: "")
+                         else str(R.string.n_rec_failed)
+            }
         }
     }
 
@@ -2169,27 +2327,41 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      *  still encoding is skipped (the video gets fewer frames, the live view keeps its rate). */
     private val recExec = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val recBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** The .mgt writer's thread: every temperature frame, in order — the file write used to
+     *  run on the render thread. A backlog beyond [THERMAL_BACKLOG_MAX] frames (storage
+     *  stalled) drops frames instead of piling them up in memory. */
+    private val thermalExec = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val thermalBacklog = java.util.concurrent.atomic.AtomicInteger(0)
+    /** thermalExec only: the writer its close task already ran for (frames queued after
+     *  the close are dropped, the ones before it still land in the file). */
+    private var closedWriter: ThermalStream.Writer? = null
 
-    /** Called on the render thread right after a frame is built. */
+    /** Called on the render thread right after a frame is built; never blocks. */
     private fun feedRecorder(fr: FrameResult) {
-        synchronized(recLock) {
-            val r = recorder ?: return
-            val (w, h) = FrameComposer.outSize(fr)
-            if (w != r.width || h != r.height) return     // rotated mid-recording: skip
+        val r = recorder ?: return
+        val (w, h) = FrameComposer.outSize(fr)
+        if (w != r.width || h != r.height) return     // rotated mid-recording: skip
+        // fr.temps is this frame's own array and never written again
+        val t = thermalWriter?.takeIf { !fr.videoOnly && it.width == fr.w && it.height == fr.h }
+        if (t != null && thermalBacklog.get() < THERMAL_BACKLOG_MAX) {
+            thermalBacklog.incrementAndGet()
             runCatching {
-                thermalWriter?.takeIf { !fr.videoOnly && it.width == fr.w && it.height == fr.h }
-                    ?.addFrame(fr.temps)
-            }.onFailure { Log.e(TAG, "temperature frame failed", it) }
+                thermalExec.execute {
+                    try {
+                        if (closedWriter !== t) t.addFrame(fr.temps)
+                    } catch (e: Throwable) {
+                        Log.e(TAG, "temperature frame failed", e)
+                    } finally { thermalBacklog.decrementAndGet() }
+                }
+            }.onFailure { thermalBacklog.decrementAndGet() }
         }
         if (!recBusy.compareAndSet(false, true)) return
         recExec.execute {
             var broke = false
             try {
                 val bmp = composite(fr)
-                synchronized(recLock) {
-                    val r = recorder
-                    if (r != null && bmp.width == r.width && bmp.height == r.height) r.addFrame(bmp)
-                }
+                val cur = recorder
+                if (cur === r && bmp.width == r.width && bmp.height == r.height) r.addFrame(bmp)
             } catch (e: Throwable) {
                 Log.e(TAG, "video frame failed", e)
                 notice = str(R.string.n_rec_stopped, e.message ?: "")
@@ -2425,6 +2597,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
 /** The drawer's name for a Thermal SR model size. */
 @StringRes
+fun gainLabel(g: Gain): Int = when (g) {
+    Gain.HIGH -> R.string.gain_high
+    Gain.LOW -> R.string.gain_low
+}
+
 fun srTierLabel(t: SrTier): Int = when (t) {
     SrTier.FULL -> R.string.sr_tier_full
     SrTier.MEDIUM -> R.string.sr_tier_medium

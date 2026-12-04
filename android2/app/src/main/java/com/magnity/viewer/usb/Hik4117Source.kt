@@ -155,6 +155,7 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
     /** Snapshots are slow and pause for the stream test — not a dead camera. */
     override val stallRecovery = false
     @Volatile override var frameCount = 0L; private set
+    override val frameSignal = FrameSignal()
 
     private class UvcFrame(val index: Int, val w: Int, val h: Int, val interval: Int)
     private class UvcFormat(val index: Int, val kind: String) {
@@ -672,6 +673,7 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
                 snapMs = (System.nanoTime() - t0) / 1e6f
                 tempLock.withLock { latestTemp = m }
                 frameCount++
+                frameSignal.post()
                 fails = 0
                 if (frameCount == 1L) {
                     say("2046 first frame: %.0f ms · %.2f..%.2f °C".format(snapMs,
@@ -1032,12 +1034,13 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         lastFrameLen = n
         lastFrameHead = frame.copyOf(minOf(16, n))
         lastFrameKind = classify(frame, n)
-        if (lastFrameKind == "JPEG") { lastJpeg = frame.copyOf(n); jpegSeq++ }
+        if (lastFrameKind == "JPEG") { lastJpeg = frame.copyOf(n); jpegSeq++; frameSignal.post() }
         videoFrames++
         val now = System.nanoTime()
         if (lastFrameKind.startsWith("FRMI")) frmiTemps(frame, n, findFrmi(frame, n))?.let { m ->
             tempLock.withLock { latestTemp = m }
             frameCount++; streamTemps++
+            frameSignal.post()
             if (tfStart == 0L) tfStart = now
             tfFrames++
             if (now - tfStart >= 1_000_000_000L) {

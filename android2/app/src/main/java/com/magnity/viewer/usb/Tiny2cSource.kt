@@ -29,9 +29,11 @@ import kotlin.concurrent.withLock
  * YUYV picture (192 rows, unused here), 2 info rows, then 192 rows of per-pixel temperature
  * as little-endian u16 in 1/64 K — `LibIRTemp`'s default scale, °C = raw / 64 − 273.15.
  *
+ * Gain: `basicGainSet` (high −15…150 °C, the default; low up to 550 °C); the temperature
+ * rows stay in 1/64 K either way.
+ *
  * Not done (yet): the SDK demo's TC2C warm-up compensation (`TempCompensation`, a 30 s
- * shutter/VTEMP correction after start), high/low gain switching (default high gain,
- * −15…150 °C), and a sensor temperature for [sensorTemp].
+ * shutter/VTEMP correction after start), and a sensor temperature for [sensorTemp].
  *
  * USB permission is the caller's: [open] expects it granted, like the MAG path's
  * auto-connect. The SDK's [USBMonitor] is used only to open the device.
@@ -72,6 +74,7 @@ class Tiny2cSource(val device: UsbDevice) : ThermalSource {
     override val height = H
     override val fps = FPS
     @Volatile override var frameCount = 0L; private set
+    override val frameSignal = FrameSignal()
 
     private var monitor: USBMonitor? = null
     private var ctrl: USBMonitor.UsbControlBlock? = null
@@ -177,6 +180,7 @@ class Tiny2cSource(val device: UsbDevice) : ThermalSource {
         rawLo = lo; rawHi = hi; yLo = ylo; yHi = yhi
         lock.withLock { latestTemp = buf }
         frameCount++
+        frameSignal.post()
     }
 
     override fun getTemperatureData(): IntArray? = lock.withLock { latestTemp }
@@ -208,6 +212,18 @@ class Tiny2cSource(val device: UsbDevice) : ThermalSource {
         } catch (t: Throwable) {
             Log.e(TAG, "setEmissivity failed", t); false
         }
+    }
+
+    override fun gainSpan(g: Gain): ClosedFloatingPointRange<Float> = when (g) {
+        Gain.HIGH -> -15f..150f
+        Gain.LOW -> 0f..550f
+    }
+
+    override fun setGain(g: Gain): Boolean = try {
+        cmd?.basicGainSet(if (g == Gain.HIGH) CommonParams.GainStatus.HIGH_GAIN
+                          else CommonParams.GainStatus.LOW_GAIN) == IrcmdError.IRCMD_SUCCESS
+    } catch (t: Throwable) {
+        Log.e(TAG, "basicGainSet $g failed", t); false
     }
 
     override fun triggerFfc(): Boolean = try {

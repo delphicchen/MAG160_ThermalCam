@@ -32,8 +32,10 @@ import kotlin.concurrent.withLock
  * a Tiny1B on hardware (2.9-alpha5, rowΔ 256:1 192:24) has 256-pixel rows like the Tiny1C;
  * read as 192 wide it showed stripes. [diag] keeps the row-length check.
  *
- * Not done (yet): high/low gain switching (default high gain), the SDK's NUC-table
- * temperature correction, and [sensorTemp].
+ * Gain: TPD_PROP_GAIN_SEL, as the SDK sample's calibration popup; the temperatures stay in
+ * 1/64 K either way. Spans from the sample's over-exposure limits (high 150, low 550 °C).
+ *
+ * Not done (yet): the SDK's NUC-table temperature correction, and [sensorTemp].
  */
 class Tiny1Source(val device: UsbDevice) : ThermalSource {
 
@@ -66,6 +68,7 @@ class Tiny1Source(val device: UsbDevice) : ThermalSource {
     override val height = SENSOR_H
     override val fps = FPS
     @Volatile override var frameCount = 0L; private set
+    override val frameSignal = FrameSignal()
 
     private var monitor: USBMonitor? = null
     private var ctrl: USBMonitor.UsbControlBlock? = null
@@ -169,6 +172,7 @@ class Tiny1Source(val device: UsbDevice) : ThermalSource {
         rawLo = lo; rawHi = hi; shift = s
         lock.withLock { latestTemp = buf }
         frameCount++
+        frameSignal.post()
     }
 
     private fun rowDelta(a: IntArray, w: Int): Int {
@@ -198,6 +202,22 @@ class Tiny1Source(val device: UsbDevice) : ThermalSource {
                 CommonParams.PropTPDParamsValue.NumberType(ems.toString())) == 0
         } catch (t: Throwable) {
             Log.e(TAG, "setEmissivity failed", t); false
+        }
+    }
+
+    override fun gainSpan(g: Gain): ClosedFloatingPointRange<Float> = when (g) {
+        Gain.HIGH -> -20f..150f
+        Gain.LOW -> 0f..550f
+    }
+
+    override fun setGain(g: Gain): Boolean {
+        val c = cmd ?: return false
+        return try {
+            c.setPropTPDParams(CommonParams.PropTPDParams.TPD_PROP_GAIN_SEL,
+                if (g == Gain.HIGH) CommonParams.PropTPDParamsValue.GAINSELStatus.GAIN_SEL_HIGH
+                else CommonParams.PropTPDParamsValue.GAINSELStatus.GAIN_SEL_LOW) == 0
+        } catch (t: Throwable) {
+            Log.e(TAG, "setGain $g failed", t); false
         }
     }
 

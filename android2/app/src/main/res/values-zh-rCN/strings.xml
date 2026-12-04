@@ -173,6 +173,17 @@
     <string name="st_sdk_test">SDK 测试中…</string>
     <string name="st_sdk_test_done">SDK 测试完成 —— 请看日志</string>
     <string name="n_emis_not_applied">发射率未应用</string>
+    <!-- 增益芯片（主界面顶部；Tiny1C/1B、Tiny2C、MobIR） -->
+    <string name="gain_title">增益与温度范围</string>
+    <string name="gain_high">高增益</string>
+    <string name="gain_low">低增益</string>
+    <string name="gain_auto">自动增益</string>
+    <string name="gain_auto_short">自动·%1$s</string>
+    <string name="gain_high_short">高</string>
+    <string name="gain_low_short">低</string>
+    <string name="gain_auto_hint">超过 130 °C 切低增益，低于 110 °C 切回高增益（持续 5 秒）</string>
+    <string name="n_gain_set">%1$s：%2$s</string>
+    <string name="n_gain_failed">增益切换失败</string>
     <string name="n_location_unavailable">无法获取位置：%1$s</string>
     <string name="n_visible_failed">可见光相机失败：%1$s</string>
     <string name="n_export_failed">导出失败：%1$s</string>
