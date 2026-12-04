@@ -16,8 +16,8 @@ ships without them and the app just falls back to Anime4K.
 
 ## Testing a model without rebuilding
 
-    adb push thermal_120x160_fp16.param /sdcard/Android/data/com.magnity.viewer/files/model/
-    adb push thermal_120x160_fp16.bin   /sdcard/Android/data/com.magnity.viewer/files/model/
+    adb push thermal_120x160_fp16.param /sdcard/Android/data/io.github.delphicchen.openthermal/files/model/
+    adb push thermal_120x160_fp16.bin   /sdcard/Android/data/io.github.delphicchen.openthermal/files/model/
 
 The drawer prints the exact path on the device when no model is present. A file here
 **overrides a bundled asset**, so this is how you compare a new checkpoint against the

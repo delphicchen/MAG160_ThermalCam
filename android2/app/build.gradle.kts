@@ -9,7 +9,9 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.magnity.viewer"
+        // own domain (delphicchen.github.io), not the vendor's: com.magnity.viewer up to 2.13.3.
+        // Code keeps the com.magnity.viewer namespace — only the installed id changed.
+        applicationId = "io.github.delphicchen.openthermal"
         minSdk = 29
         targetSdk = 35
         versionCode = 46
@@ -35,9 +37,23 @@ android {
 
     defaultConfig.manifestPlaceholders["appLabel"] = "MagViewer"
 
+    // Release key: kept out of the repo. ~/.gradle/gradle.properties holds
+    //   OPENTHERMAL_STORE_FILE / OPENTHERMAL_STORE_PASSWORD / OPENTHERMAL_KEY_ALIAS /
+    //   OPENTHERMAL_KEY_PASSWORD; without them assembleRelease gives an unsigned APK.
+    val releaseKey = providers.gradleProperty("OPENTHERMAL_STORE_FILE").orNull
+    signingConfigs {
+        if (releaseKey != null) create("release") {
+            storeFile = file(releaseKey)
+            storePassword = providers.gradleProperty("OPENTHERMAL_STORE_PASSWORD").get()
+            keyAlias = providers.gradleProperty("OPENTHERMAL_KEY_ALIAS").get()
+            keyPassword = providers.gradleProperty("OPENTHERMAL_KEY_PASSWORD").get()
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (releaseKey != null) signingConfig = signingConfigs.getByName("release")
         }
         // Side-by-side test build: own application id, so it installs next to the stable
         // app (separate settings and model dir) and is labelled "MagViewer β".

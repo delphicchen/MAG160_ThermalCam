@@ -15,8 +15,8 @@ import java.util.zip.ZipInputStream
  * of `thermal_<w>x<h>_fp16.param/.bin` that sr_train's Colab export produces), or push
  * the files by hand:
  *
- *   adb push thermal_120x160_fp16.param /sdcard/Android/data/com.magnity.viewer/files/model/
- *   adb push thermal_120x160_fp16.bin   /sdcard/Android/data/com.magnity.viewer/files/model/
+ *   adb push thermal_120x160_fp16.param /sdcard/Android/data/io.github.delphicchen.openthermal/files/model/
+ *   adb push thermal_120x160_fp16.bin   /sdcard/Android/data/io.github.delphicchen.openthermal/files/model/
  *
  * Files are named per input size (the portrait default is 120×160, the unrotated frame
  * 160×120), but the exported SRVGG graph has no fixed shape (no input size, ×4 Interp), so
