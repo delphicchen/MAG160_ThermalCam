@@ -13,12 +13,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -101,6 +103,35 @@ fun ViewerScreen(vm: ViewerViewModel = viewModel()) {
     }
 }
 
+/**
+ * Wide-search fusion: see-through +/− over the picture, zooming in on the thermal
+ * footprint (up to where it fills the screen) — the two lenses' fields of view differ a
+ * lot, so the inset is small at 1×.
+ */
+@Composable
+private fun WideZoomButtons(vm: ViewerViewModel, modifier: Modifier) {
+    val canIn = vm.wideView < vm.wideViewMax - 1e-3f
+    val canOut = vm.wideView > 1f + 1e-3f
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally,
+           verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("+" to canIn, "−" to canOut).forEach { (label, on) ->
+            Box(Modifier.size(40.dp).clip(CircleShape)
+                    .background(Color(0x55000000))
+                    .border(1.dp, Color(if (on) 0x99FFFFFF else 0x33FFFFFF), CircleShape)
+                    .clickable(enabled = on) { if (label == "+") vm.wideZoomIn() else vm.wideZoomOut() },
+                contentAlignment = Alignment.Center) {
+                Text(label, color = Color(if (on) 0xDDFFFFFF else 0x55FFFFFF),
+                     fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (canOut) {
+            Text("×%.1f".format(vm.wideView), color = Color(0xCCFFFFFF), fontSize = 11.sp,
+                 modifier = Modifier.background(Color(0x55000000), RoundedCornerShape(4.dp))
+                     .padding(horizontal = 4.dp))
+        }
+    }
+}
+
 @Composable
 private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
     val fr = vm.lastFrame
@@ -133,6 +164,9 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(dispWdp, dispHdp)) {
                         ThermalImage(vm, fr, dispW, dispH, Modifier.fillMaxSize())
+                        if (fr.inset != null && !pickPalette) {
+                            WideZoomButtons(vm, Modifier.align(Alignment.BottomEnd).padding(8.dp))
+                        }
                         if (pickPalette) {
                             PaletteGrid(fr, vm.paletteName, vm.shownGamma, Modifier.fillMaxSize()) { n ->
                                 if (n != null) vm.paletteName = n

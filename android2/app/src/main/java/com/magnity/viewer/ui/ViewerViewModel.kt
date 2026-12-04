@@ -122,6 +122,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         /** Sensor pixels added around the sampled patch when computing EDGES, so a small
          *  registration drift stays inside what already has history. */
         private const val EDGE_ROI_MARGIN = 8
+        /** Wide search's on-screen zoom changes by this factor per +/− tap. */
+        private const val WIDE_VIEW_STEP = 1.25f
         /** Per-frame processing stages timed for the status line, in order. */
         private val STAGES = arrayOf("in", "dn", "rng", "up", "fuse", "bmp", "rec")
         /** Real frames further apart than this are not interpolated (a stall, or so slow
@@ -297,6 +299,14 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     var fusionDx by pref("fusion_dx", 0f)
     var fusionDy by pref("fusion_dy", 0f)
     var fusionRotation by pref("fusion_rotation", 90)   // visible sensor → portrait
+    /** Wide search's on-screen zoom around the thermal footprint (the +/− buttons over the
+     *  picture): 1 = the whole visible frame, up to [wideViewMax], where the footprint
+     *  fills the screen as in overlay. Session only: wide search opens on the whole frame. */
+    var wideView by mutableFloatStateOf(1f); private set
+    /** The registration zoom of the last wide-search frame: [wideView]'s upper limit. */
+    var wideViewMax by mutableFloatStateOf(1f); private set
+    fun wideZoomIn() { wideView = (wideView * WIDE_VIEW_STEP).coerceAtMost(wideViewMax) }
+    fun wideZoomOut() { wideView = (wideView / WIDE_VIEW_STEP).coerceAtLeast(1f) }
     /** Straight-line spacing between the phone's lens and the thermal lens, cm (ruler);
      *  0 = not entered. What the simple wizard turns an alignment into a distance with. */
     var fusionBaselineCm by pref("fusion_baseline_cm", 0f)
@@ -1137,14 +1147,15 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      * The visible camera's AF window in normalized coordinates of the composed frame.
      * Overlay modes map display → visible with n_vis = (n_disp − 0.5)/zoom + 0.5 + d, so
      * the lens centre comes back at 0.5 − d·zoom and the window's side scales with zoom;
-     * wide search IS the visible frame, so the window sits dead centre at its true size.
+     * wide search shows the visible frame through [win] ([Fusion.wideWindow]; the whole
+     * frame at view 1, where the AF window sits dead centre at its true size).
      */
-    private fun afBox(reg: Registration, wide: Boolean): android.graphics.RectF? {
+    private fun afBox(reg: Registration, win: FloatArray?): android.graphics.RectF? {
         if (!fusionCrosshair) return null
         val frac = RgbCamera.AF_CENTER_FRAC
-        val cx = if (wide) 0.5f else 0.5f - reg.dx * reg.zoom
-        val cy = if (wide) 0.5f else 0.5f - reg.dy * reg.zoom
-        val half = if (wide) frac / 2f else frac * reg.zoom / 2f
+        val cx = if (win != null) (0.5f - win[0]) / win[2] else 0.5f - reg.dx * reg.zoom
+        val cy = if (win != null) (0.5f - win[1]) / win[2] else 0.5f - reg.dy * reg.zoom
+        val half = if (win != null) frac / 2f / win[2] else frac * reg.zoom / 2f
         return android.graphics.RectF(cx - half, cy - half, cx + half, cy + half)
     }
 
@@ -1152,9 +1163,10 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      * The HAL-reported AF regions ([RgbCamera.halAfRegions], sensor-normalized) in the
      * composed frame's coordinates, for comparing with [afBox]. Sensor → upright by the
      * mounting rotation (the same mapping as Fusion's row/col parts), then the overlay
-     * projection n_disp = (n_vis − 0.5 − d)·zoom + 0.5; wide search is the upright frame.
+     * projection n_disp = (n_vis − 0.5 − d)·zoom + 0.5; wide search is the upright frame
+     * seen through [win].
      */
-    private fun afHalBoxes(reg: Registration, wide: Boolean): List<android.graphics.RectF>? {
+    private fun afHalBoxes(reg: Registration, win: FloatArray?): List<android.graphics.RectF>? {
         if (!fusionCrosshair) return null
         val regions = rgbCamera.halAfRegions ?: return null
         fun up(sx: Float, sy: Float): Pair<Float, Float> = when (fusionRotation) {
@@ -1163,12 +1175,14 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             270 -> sy to (1f - sx)
             else -> sx to sy
         }
-        fun disp(n: Float, d: Float) = if (wide) n else (n - 0.5f - d) * reg.zoom + 0.5f
+        fun disp(n: Float, d: Float, w0: Float) =
+            if (win != null) (n - w0) / win[2] else (n - 0.5f - d) * reg.zoom + 0.5f
+        val wl = win?.get(0) ?: 0f; val wt = win?.get(1) ?: 0f
         return regions.map { r ->
             val (ax, ay) = up(r.left, r.top)
             val (bx, by) = up(r.right, r.bottom)
-            android.graphics.RectF(disp(minOf(ax, bx), reg.dx), disp(minOf(ay, by), reg.dy),
-                                   disp(maxOf(ax, bx), reg.dx), disp(maxOf(ay, by), reg.dy))
+            android.graphics.RectF(disp(minOf(ax, bx), reg.dx, wl), disp(minOf(ay, by), reg.dy, wt),
+                                   disp(maxOf(ax, bx), reg.dx, wl), disp(maxOf(ay, by), reg.dy, wt))
         }
     }
 
@@ -1195,16 +1209,21 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val invZ = currentInvZ()
         val reg = registration(invZ)
         lastFuse = Triple(fr, reg, invZ)
-        afBoxOut = afBox(reg, fusionMode == Fusion.Mode.SEARCH)
-        afHalBoxesOut = afHalBoxes(reg, fusionMode == Fusion.Mode.SEARCH)
+        val wide = fusionMode == Fusion.Mode.SEARCH
+        val view = wideView
+        val win = if (wide) Fusion.wideWindow(reg.zoom, reg.dx, reg.dy, view) else null
+        afBoxOut = afBox(reg, win)
+        afHalBoxesOut = afHalBoxes(reg, win)
         fusionDistanceLabel = if (invZ <= 1e-4f) "∞" else "≈" + distanceText(invZ)
         val w = img.w; val h = img.h
-        if (fusionMode == Fusion.Mode.SEARCH) {
+        if (wide) {
+            val zmax = reg.zoom.coerceAtLeast(1f)
+            if (zmax != wideViewMax) wideViewMax = zmax
             val n = fr.width * fr.height
             if (wideBuf.size != n) wideBuf = IntArray(n)
             val r = Fusion.composeWide(img.px, w, h, fr.data, fr.width, fr.height,
                                        fusionStrength, reg.zoom, reg.dx, reg.dy,
-                                       fusionRotation, wideBuf)
+                                       fusionRotation, view, wideBuf)
             return ArgbImage(r.pixels, r.width, r.height) to
                 android.graphics.RectF(r.rectL, r.rectT, r.rectL + r.rectW, r.rectT + r.rectH)
         }
