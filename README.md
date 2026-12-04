@@ -66,7 +66,7 @@ SDK, and grew from there to other modules.
 | 📸 **Snapshots** | One tap saves a PNG. |
 | 🎬 **Video recording** | Hardware **HEVC/H.265** encoding with automatic H.264 fallback. |
 | 🌡️ **Temperature captures** | Snapshots and recordings can also save a `.mgt` file holding every pixel's °C — reopen it in the app and read any position, in any frame. |
-| 🔀 **Visible-light fusion (beta)** | Overlay the phone camera's edges on the thermal image (MSX-style), blend, or search in the wide visible view — with alignment calibrated at several distances, a calibration wizard (simple: enter the lens spacing from a ruler and align far and near, no distances to measure; advanced: a fit over several measured distances), auto distance from centre-weighted lens focus (with a crosshair showing the patch it measures), and calibration export/import. |
+| 🔀 **Visible-light fusion (beta)** | Overlay the phone camera's edges on the thermal image (MSX-style), blend, or search in the wide visible view (with see-through +/− buttons that zoom in around the thermal image) — with alignment calibrated at several distances, a calibration wizard (simple: enter the lens spacing from a ruler and align far and near, no distances to measure; advanced: a fit over several measured distances), auto distance from centre-weighted lens focus (with a crosshair showing the patch it measures), and calibration export/import. |
 | 📍 **Optional geo-tag** | Stamp precise GPS location into snapshots and videos — off until you turn it on. |
 | 🌐 **Interface language** | English, 繁體中文 or 简体中文, switched in the drawer (or follow the system). |
 | 💾 **Remembers your setup** | Palette, range, rotation, upscaler, emissivity and more survive restarts. |
@@ -106,6 +106,9 @@ SDK, and grew from there to other modules.
 
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
+
+### 2.13.3 — 2026-12-04
+- **Zoom in wide search** — see-through +/− buttons over the picture zoom in around the thermal image, up to where it fills the screen (the phone camera sees a much wider field than the thermal lens). The zoom crops the composition instead of enlarging the picture, so the thermal image is drawn with more pixels; tap readouts, markers and snapshots follow the zoomed view.
 
 ### 2.13.2 — 2026-12-04
 - **Range guard for Thermal SR** — every upscaled pixel is now kept within the temperatures the

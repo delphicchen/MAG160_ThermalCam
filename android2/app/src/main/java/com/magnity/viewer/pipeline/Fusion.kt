@@ -20,9 +20,9 @@ object Fusion {
     enum class Mode { EDGES, BLEND, SEARCH }
 
     /**
-     * Result of [composeWide]: the full-FOV visible frame with the thermal inset, plus
-     * the thermal footprint rect in normalized [0,1] coordinates of that frame (for
-     * marker/tap remapping in the UI).
+     * Result of [composeWide]: the full-FOV visible frame (or, zoomed in, the part of it
+     * around the footprint) with the thermal inset, plus the thermal footprint rect in
+     * normalized [0,1] coordinates of that frame (for marker/tap remapping in the UI).
      */
     class WideResult(
         val pixels: IntArray, val width: Int, val height: Int,
@@ -224,8 +224,13 @@ object Fusion {
      * rotation) calibrated in overlay mode, inverted. Better for locating a target:
      * scan with the wide visible context, then switch to overlay to inspect.
      *
+     * [view] > 1 zooms in on the thermal footprint ([wideWindow]): the output keeps the
+     * visible frame's size, the visible base is sampled bilinearly and the thermal image
+     * at the finer step, so zooming in shows more thermal pixels, not bigger ones.
+     *
      * @param thermal   palette-mapped thermal display pixels (tw x th)
      * @param strength  thermal opacity inside the footprint (0..1)
+     * @param view      on-screen zoom around the footprint, 1 = the whole visible frame
      * @param reuse     buffer to compose into when it is the right size (reused per frame)
      * @return the composed frame + the footprint rect (normalized) for marker mapping
      */
@@ -233,7 +238,7 @@ object Fusion {
         thermal: IntArray, tw: Int, th: Int,
         luma: ByteArray, lw: Int, lh: Int,
         strength: Float, zoom: Float, dx: Float, dy: Float, rotation: Int,
-        reuse: IntArray? = null,
+        view: Float = 1f, reuse: IntArray? = null,
     ): WideResult {
         val uw = if (rotation == 90 || rotation == 270) lh else lw
         val uh = if (rotation == 90 || rotation == 270) lw else lh
@@ -243,10 +248,13 @@ object Fusion {
         // thermal footprint in normalized upright-visible coords: the overlay mode maps
         // display-normalized n -> visible-normalized (n-0.5)/zoom + 0.5 + d, so the
         // thermal [0,1] square lands at centre (0.5+dx, 0.5+dy), half-size 0.5/zoom.
-        val rectL = 0.5f + dx - 0.5f / z
-        val rectT = 0.5f + dy - 0.5f / z
-        val rectW = 1f / z
-        val rectH = 1f / z
+        // Then into the output through the view window: n_out = (n_vis − winL) / winW.
+        val win = wideWindow(zoom, dx, dy, view)
+        val winL = win[0]; val winT = win[1]; val winS = win[2]
+        val rectL = (0.5f + dx - 0.5f / z - winL) / winS
+        val rectT = (0.5f + dy - 0.5f / z - winT) / winS
+        val rectW = 1f / z / winS
+        val rectH = 1f / z / winS
         // ceil the far edges: truncation would clip up to one row/col of valid thermal
         // coverage; the per-pixel txi/tyi bounds check below is the real clip.
         val x0 = (rectL * uw).toInt()
@@ -260,12 +268,22 @@ object Fusion {
         val xs = x0.coerceAtLeast(0)
         val xe = x1.coerceAtMost(uw)
 
-        // per-column tables: sensor-index column part, and the thermal column the
-        // footprint maps there (−1 outside it) — so the per-pixel loop only reads tables
-        val colOff = IntArray(uw) { colPart(it, rotation, lw, lh) }
+        // per-column tables: the two sensor-index column parts the output column blends
+        // and their weight (bilinear, the same pixel twice at view 1), and the thermal
+        // column the footprint maps there (−1 outside it) — so the per-pixel loop only
+        // reads tables
+        val col0 = IntArray(uw); val col1 = IntArray(uw); val colF = FloatArray(uw)
+        for (x in 0 until uw) {
+            val u = (winL + (x + 0.5f) / uw * winS) * uw - 0.5f
+            val u0 = u.toInt().coerceIn(0, uw - 1)
+            col0[x] = colPart(u0, rotation, lw, lh)
+            col1[x] = colPart((u0 + 1).coerceAtMost(uw - 1), rotation, lw, lh)
+            colF[x] = (u - u0).coerceIn(0f, 1f)
+        }
         val tCol = IntArray(uw) { x ->
             if (x < xs || x >= xe) -1 else {
-                val txi = ((((x + 0.5f) / uw - 0.5f - dx) * z + 0.5f) * tw).toInt()
+                val nx = winL + (x + 0.5f) / uw * winS
+                val txi = (((nx - 0.5f - dx) * z + 0.5f) * tw).toInt()
                 if (txi < 0 || txi >= tw) -1 else txi
             }
         }
@@ -274,12 +292,19 @@ object Fusion {
         // thermal inset blended in where its footprint lies; rows spread over cores
         java.util.stream.IntStream.range(0, uh).parallel().forEach { y ->
             val row = y * uw
-            val ro = rowPart(y, rotation, lw, lh)
+            val v = (winT + (y + 0.5f) / uh * winS) * uh - 0.5f
+            val v0 = v.toInt().coerceIn(0, uh - 1)
+            val r0 = rowPart(v0, rotation, lw, lh)
+            val r1 = rowPart((v0 + 1).coerceAtMost(uh - 1), rotation, lw, lh)
+            val fy = (v - v0).coerceIn(0f, 1f)
             val tyi = if (y < ys || y >= ye) -1
-                      else ((((y + 0.5f) / uh - 0.5f - dy) * z + 0.5f) * th).toInt()
+                      else ((((winT + (y + 0.5f) / uh * winS) - 0.5f - dy) * z + 0.5f) * th).toInt()
             val trow = if (tyi in 0 until th) tyi * tw else -1
             for (x in 0 until uw) {
-                val g = luma[ro + colOff[x]].toInt() and 0xFF
+                val c0 = col0[x]; val c1 = col1[x]; val fx = colF[x]
+                val top = (luma[r0 + c0].toInt() and 0xFF) * (1f - fx) + (luma[r0 + c1].toInt() and 0xFF) * fx
+                val bot = (luma[r1 + c0].toInt() and 0xFF) * (1f - fx) + (luma[r1 + c1].toInt() and 0xFF) * fx
+                val g = (top + (bot - top) * fy + 0.5f).toInt()
                 val txi = if (trow >= 0) tCol[x] else -1
                 out[row + x] = if (txi < 0) {
                     (0xFF shl 24) or (g shl 16) or (g shl 8) or g
@@ -306,5 +331,18 @@ object Fusion {
             }
         }
         return WideResult(out, uw, uh, rectL, rectT, rectW, rectH)
+    }
+
+    /**
+     * The part of the upright visible frame wide search shows at on-screen zoom [view]:
+     * (left, top, side) normalized, a square of side 1/view centred on the thermal
+     * footprint (0.5+dx, 0.5+dy) and kept inside the frame. [view] runs from 1 (the whole
+     * frame) to the registration zoom (the footprint fills the screen, as in overlay).
+     */
+    fun wideWindow(zoom: Float, dx: Float, dy: Float, view: Float): FloatArray {
+        val v = view.coerceIn(1f, zoom.coerceAtLeast(1f))
+        val side = 1f / v
+        return floatArrayOf((0.5f + dx - side / 2f).coerceIn(0f, 1f - side),
+                            (0.5f + dy - side / 2f).coerceIn(0f, 1f - side), side)
     }
 }
