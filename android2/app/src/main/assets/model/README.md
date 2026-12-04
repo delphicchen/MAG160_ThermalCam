@@ -9,7 +9,7 @@ and falls back to Anime4K. A model in the app's external files dir overrides a b
 one, which is how to test a new model without rebuilding: in the drawer, **Load SR model
 (.zip)…** imports a package — a zip of the `thermal_<w>x<h>_fp16.param/.bin` files, as the
 Colab export produces — and **Use built-in** removes it again. `adb push` into
-`Android/data/com.magnity.viewer/files/model/` still works too. The app reads from the
+`Android/data/io.github.delphicchen.openthermal/files/model/` still works too. The app reads from the
 `.param` whether a model is 1-channel (the v2 recipe) or 3-channel (this first release).
 
 The bundled **full** thermal SR model, **v6** (3 frames). The v5 it replaced is saved in

@@ -102,6 +102,9 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 完整说明与各版本 APK 都在
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases)。
 
+### 2.14 — 2026-12-04
+- **新的安装 ID** — App 改用 `io.github.delphicchen.openthermal` 安装（旧的 `com.magnity.viewer` 用的是模组厂商的域名）。Android 会把它当成另一个 App：和 2.13.3 以前的 MagViewer 并存、不会覆盖，设置也从头开始。换版前先在旧版菜单的校准区按“导出…”，到新版再导入；自行导入的 Thermal SR 模型要重新导入（文件夹改为 `Android/data/io.github.delphicchen.openthermal/files/model/`）。之后就可以卸载旧版。
+
 ### 2.13.3 — 2026-12-04
 - **大视野搜索可放大** — 画面右下角新增半透明 +/− 按钮，以热像为中心放大，最多到热像填满画面（手机相机的视野比热像镜头宽很多）。放大是在合成时裁切，不是把图拉大，热像会用更多像素画出来；点击测温、标记和拍照都跟着放大后的画面。
 
