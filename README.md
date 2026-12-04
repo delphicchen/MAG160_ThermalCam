@@ -107,6 +107,9 @@ SDK, and grew from there to other modules.
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
 
+### 2.14 — 2026-12-04
+- **New app id** — the app now installs as `io.github.delphicchen.openthermal`; the old `com.magnity.viewer` used the module vendor's domain. Android treats it as a different app: it installs next to MagViewer 2.13.3 and earlier instead of over it, with fresh settings. Before switching, export the fusion calibration in the old app (menu → calibration → Export…) and import it in the new one; imported Thermal SR models need importing again (their folder is now `Android/data/io.github.delphicchen.openthermal/files/model/`). Then uninstall the old app.
+
 ### 2.13.3 — 2026-12-04
 - **Zoom in wide search** — see-through +/− buttons over the picture zoom in around the thermal image, up to where it fills the screen (the phone camera sees a much wider field than the thermal lens). The zoom crops the composition instead of enlarging the picture, so the thermal image is drawn with more pixels; tap readouts, markers and snapshots follow the zoomed view.
 
