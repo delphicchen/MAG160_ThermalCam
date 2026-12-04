@@ -50,7 +50,13 @@ Bundled: full (`assets/model/`), lite (`assets/model-lite/`, from 2.8-alpha4) an
 camera; each README has the recipe and a comparison. Since 2026-12-03 all three are **v6**
 (3 frames, input blob `frames`); the v5 they replaced is saved in `sr_train/models/v5/`.
 Retrained 2026-12-04 for 2.13.1 ("v6b": v5's second-order degradation on 75 % of the bursts),
-because 2.13's v6 was softer than v5 on real MAG160 frames.
+because 2.13's v6 was softer than v5 on real MAG160 frames. Since 2.13.2 the bundled models are
+v6b round 1 (second-order degradation on every burst, 5k iterations — sharper than v5 on real
+frames), and `nativeRun` applies a **range guard**: each output pixel is clamped to the min / max
+of its 3×3 neighbourhood in the current input field (bilinearly upsampled, ± 1 % of the colour
+bar), so no model — bundled or imported — can draw a spot hotter or colder than the sensor read
+nearby. It removed ~95 % of the GT-referenced fake hot spots at no PSNR or sharpness cost
+(`sr_train/PLAN_V6.md`; Python reference `sr_train/scripts/guard_eval.py`, variant `b01`).
 
 ## Expected blob names
 

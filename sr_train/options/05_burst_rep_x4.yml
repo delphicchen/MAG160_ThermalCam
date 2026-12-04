@@ -7,8 +7,10 @@
 # v5's RRDB teacher on the current frame keeps it from inventing heat (PLAN_V6.md, 2026-12-03):
 # without it the 60k run put 2–4× v5's heat above the ground truth; with it each size stops
 # where it still puts no more than v5 (the notebook's STOP).
-# v6b (2026-12-04): 75 % of the bursts through v5's second-order degradation (`second_order`);
-# without it v6 was ~6 % softer than v5 at strong edges on real MAG160 frames.
+# v6b (2026-12-04): every burst through v5's second-order degradation (`second_order`), second
+# blur always on; without it v6 was ~6 % softer than v5 at strong edges on real MAG160 frames.
+# On its own that draws more heat above the GT than v5; the app's range guard (2.13.2,
+# scripts/guard_eval.py) removes it, so the acceptance numbers are taken with the guard on.
 name: thermal_v6_full
 model_type: ThermalBurstModel
 scale: 4
@@ -55,14 +57,14 @@ sensor_gain: [0.0, 0.004]       # relative
 # eval_burst.py ignores `prob`: `--chain plain` (default) or `--chain second_order` (all bursts).
 second_order:
   enabled: true
-  prob: 0.75                     # share of bursts; the rest the plain 4× down. 1.0: edges ≥ v5
-                                 # but more heat above the GT than v5; 0.5: edges 0.97–0.98 of v5
+  prob: 1.0                      # share of bursts; the rest the plain 4× down. 1.0: edges ≥ v5,
+                                 # heat above the GT > v5 until the range guard; 0.75: 2.13.1
   resize_prob: [0.2, 0.7, 0.1]   # up, down, keep
   resize_range: [0.3, 1.5]
   gaussian_noise_prob: 0.3
   noise_range: [1, 25]
   poisson_scale_range: [0.05, 3.0]
-  second_blur_prob: 0.5
+  second_blur_prob: 1.0          # 2.13.2 (v6b round 1 'b10'); 0.5 in 2.13.1
   resize_prob2: [0.3, 0.6, 0.1]
   resize_range2: [0.5, 1.2]
   gaussian_noise_prob2: 0.3
@@ -147,7 +149,7 @@ train:
     milestones: [1000000]   # no decay: each size stops at ≤20k (the notebook's STOP)
     gamma: 0.5
 
-  total_iter: 1500       # the notebook overrides it (STOP: full 1.5k, medium/lite 1k)
+  total_iter: 5000       # the notebook overrides it (STOP: 5k, every size)
   warmup_iter: -1
 
   # v5's loss against the GT
