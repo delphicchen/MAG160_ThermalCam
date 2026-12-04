@@ -90,7 +90,8 @@ sr_train/
     ├── grey_teacher_init.py             v5: RealESRNet_x4plus → 1-channel teacher start
     ├── eval_psnr.py                     v5: PSNR table of several checkpoints (clean input)
     ├── eval_burst.py                    v6: PSNR on degraded bursts, single- vs multi-frame
-    └── real_sharpness.py                v6: edges / fine detail on real .mgt captures vs v5
+    ├── real_sharpness.py                v6: edges / fine detail on real .mgt captures vs v5
+    └── guard_eval.py                    v6: every acceptance number with the app's range guard on
 ```
 
 Work inside a clone of `xinntao/Real-ESRGAN`; these files sit beside it and are
@@ -407,7 +408,7 @@ PSNR table on degraded bursts, still and handheld, against v5 (`scripts/eval_bur
 
 New files: `thermal_arch/thermal_v6.py` (`RepSRVGGBurst`, `SRVGGBurst`, `synth_burst`,
 `ThermalBurstModel`), `options/05_burst_rep_x4.yml`, `scripts/eval_burst.py`,
-`scripts/real_sharpness.py`; `rep_fold.py
+`scripts/real_sharpness.py`, `scripts/guard_eval.py`; `rep_fold.py
 --burst [--init --frames N]`, `export_onnx.py --arch burst`.
 
 ## Time estimates (single RTX 3090-class GPU)
