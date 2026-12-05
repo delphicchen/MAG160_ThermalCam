@@ -178,6 +178,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     enum class Upscaler { BICUBIC, ANIME4K, NCNN }
+    /** The SR button's choices: an [Upscaler] at 4×, or [NATIVE] = the sensor's own grid. */
+    enum class SrMode { THERMAL, ANIME4K, BICUBIC, NATIVE }
 
     /** The connected camera's source; swapped in [connect] when another kind is plugged in. */
     @Volatile var sdk: ThermalSource = MagDeviceWrapper(); private set
@@ -256,7 +258,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     var rotation by pref("rotation", 90)            // 0/90/180/270 clockwise
     var mirror by pref("mirror", true)
     var upscale by pref("upscale", 4)               // display upscale 1/2/4 (4 → 640×480)
-    var upscaler by Persisted(prefs, "upscaler", Upscaler.ANIME4K,
+    var upscaler by Persisted(prefs, "upscaler", Upscaler.NCNN,
         { k, d -> runCatching { Upscaler.valueOf(getString(k, d.name)!!) }.getOrDefault(d) },
         { k, v -> putString(k, v.name) },
         // picking Thermal SR again after the speed guard switched it off = keep it, slow or not
@@ -270,7 +272,24 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         { k, v -> putString(k, v.name) },
         onSet = { ncnnReload = true }); private set
 
-    /** The drawer's pick; after the speed guard stepped down a size, picking again = keep it. */
+    /** The SR button's current choice ([upscale] 1 = [SrMode.NATIVE]). */
+    val srMode: SrMode get() = if (upscale <= 1) SrMode.NATIVE else when (upscaler) {
+        Upscaler.NCNN -> SrMode.THERMAL
+        Upscaler.ANIME4K -> SrMode.ANIME4K
+        Upscaler.BICUBIC -> SrMode.BICUBIC
+    }
+
+    fun chooseSrMode(m: SrMode) {
+        when (m) {
+            SrMode.THERMAL -> upscaler = Upscaler.NCNN
+            SrMode.ANIME4K -> upscaler = Upscaler.ANIME4K
+            SrMode.BICUBIC -> upscaler = Upscaler.BICUBIC
+            SrMode.NATIVE -> {}
+        }
+        upscale = if (m == SrMode.NATIVE) 1 else 4
+    }
+
+    /** The SR menu's pick; after the speed guard stepped down a size, picking again = keep it. */
     fun chooseSrTier(t: SrTier) {
         if (srSteppedForSpeed) srKeepSlow = true
         srTier = t
@@ -291,6 +310,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     /** DDE on the display ([DetailEnhance]); palette no longer linear in °C while on. */
     var detailEnhance by pref("detail_enhance", false)
     var showMaxRoi by pref("show_max", true)
+    /** How often the on-screen MIN / MAX / CTR / ROI numbers change, per second; 0 = every
+     *  frame. The markers still move every frame and captures stay per frame ([readingsOf]). */
+    var readoutHz by pref("readout_hz", 0)
     var showMinRoi by pref("show_min", true)
     var showCenter by pref("show_center", true)
     /** Target emissivity handed to the SDK, (0, 1]; applied on connect and on change. */
@@ -394,14 +416,30 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      *  replaced by it — one ROI at a time. Cleared like SPOT: its readout or a long press. */
     var roiBox: android.graphics.Rect? by mutableStateOf(null)
 
-    fun setSpot(x: Int, y: Int) { roiBox = null; spot = x to y }
-    fun setBox(r: android.graphics.Rect) { spot = null; roiBox = r }
+    fun setSpot(x: Int, y: Int) { roiBox = null; spot = x to y; refreshReadings() }
+    fun setBox(r: android.graphics.Rect) { spot = null; roiBox = r; refreshReadings() }
     fun clearRoi() { spot = null; roiBox = null }
 
     var lastFrame by mutableStateOf<FrameResult?>(null); private set
     /** The last real frame on screen: what captures take while an in-between frame shows
      *  (that frame carries this one's readouts anyway). */
     @Volatile var lastRealFrame: FrameResult? = null; private set
+    /** The real frame the on-screen numbers come from, renewed at [readoutHz]. */
+    private var readFrame by mutableStateOf<FrameResult?>(null)
+    @Volatile private var readAtNs = 0L
+
+    /** What the readouts and the image's labels read for [fr]: [fr] itself, or with
+     *  [readoutHz] set the frame held since the last refresh — if it has [fr]'s grid. */
+    fun readingsOf(fr: FrameResult?): FrameResult? {
+        val held = readFrame
+        return if (fr != null && held != null && readoutHz > 0 && !fr.videoOnly &&
+                   !held.videoOnly && held.w == fr.w && held.h == fr.h) held else fr
+    }
+
+    /** A new SPOT / ROI reads the newest frame at once, not at the next refresh. */
+    private fun refreshReadings() {
+        lastRealFrame?.let { readFrame = it; readAtNs = System.nanoTime() }
+    }
     var ffcBusy by mutableStateOf(false); private set
     /** °C span per gain of the connected camera; empty = it has one fixed range (MAG160,
      *  HIK) and the gain chip stays hidden. */
@@ -586,6 +624,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         gainSpans = emptyMap()
         lastFrame = null
         lastRealFrame = null
+        readFrame = null
         fps = 0f; fpsWindowStart = 0L; fpsWindowFrames = 0
         status = str(R.string.st_disconnected)
     }
@@ -1574,8 +1613,16 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun show(fr: FrameResult, real: Boolean) {
         lastFrame = fr
-        if (real) lastRealFrame = fr
         val now = System.nanoTime()
+        if (real) {
+            lastRealFrame = fr
+            val held = readFrame
+            val hz = readoutHz
+            if (hz <= 0 || held == null || held.w != fr.w || held.h != fr.h ||
+                held.videoOnly != fr.videoOnly || now - readAtNs >= 1_000_000_000L / hz) {
+                readFrame = fr; readAtNs = now
+            }
+        }
         if (shownWindowStart == 0L) shownWindowStart = now
         shownWindowFrames++
         if (now - shownWindowStart >= 1_000_000_000L) {
@@ -2403,8 +2450,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- measurement ----------------------------------------------------------
 
-    fun spotCelsius(): Float? {
-        val fr = lastFrame ?: return null
+    fun spotCelsius(fr: FrameResult? = lastFrame): Float? {
+        fr ?: return null
         val (x, y) = spot ?: return null
         if (x < 0 || y < 0 || x >= fr.w || y >= fr.h) return null
         return fr.temps.getOrNull(y * fr.w + x)
@@ -2413,7 +2460,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     /** The ROI's reading: SPOT's pixel, or the mean of the dragged area. Raw °C. */
     fun roiCelsius(fr: FrameResult? = lastFrame): Float? {
         fr ?: return null
-        val r = roiBox ?: return if (spot != null) spotCelsius() else null
+        val r = roiBox ?: return if (spot != null) spotCelsius(fr) else null
         return ImageOps.boxMean(fr.temps, fr.w, fr.h, r)
     }
 

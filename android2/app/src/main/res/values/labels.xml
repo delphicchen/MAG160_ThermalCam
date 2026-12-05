@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- On-screen names of the palettes and upscalers. They stay English (the internal names)
+<!-- On-screen names of the palettes, upscalers and FFC. They stay English (the internal names)
      in every language except zh-CN, whose users asked for Chinese names
      (values-zh-rCN/labels.xml). zh-TW keeps English on purpose: there is no
      values-zh-rTW/labels.xml, so it falls back to these. -->
@@ -17,4 +17,6 @@
     <string name="upscaler_anime4k">Anime4K</string>
     <string name="upscaler_ncnn">Thermal SR</string>
     <string name="upscaler_bicubic">Bicubic</string>
+
+    <string name="ffc">FFC</string>
 </resources>

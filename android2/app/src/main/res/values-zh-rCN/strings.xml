@@ -2,7 +2,8 @@
 <!-- Keep values/, values-zh-rTW/ and values-zh-rCN/ in step: same names, same format args.
      Product and measurement terms (MIN/MAX/SPOT, FFC, ε, Anime4K, Thermal SR, Bicubic, MSX,
      ncnn, SDK) stay in English in every language — except here: zh-CN users asked for
-     Chinese palette / upscaler names (labels.xml), so the sentences below use those. -->
+     Chinese palette / upscaler names and 打档刷新 for FFC (labels.xml), so the sentences
+     below use those. -->
 <resources>
     <string name="language">语言</string>
     <string name="lang_system">跟随系统</string>
@@ -19,7 +20,8 @@
     <string name="snap">拍照</string>
     <string name="rec">录像</string>
     <string name="stop">停止</string>
-    <string name="upscaler">放大算法</string>
+    <string name="sr_mode_title">超分模式</string>
+    <string name="sr_mode_native">原始分辨率</string>
     <string name="sr_needs_model">热成像超分需要训练好的模型 —— 从下方加载模型包，或把 .param/.bin 放到\n%1$s</string>
     <string name="load_sr_model">加载超分模型（.zip）…</string>
     <string name="use_builtin">改用内置</string>
@@ -32,7 +34,9 @@
     <string name="sr_tier_hint">越轻的模型每帧运算越少：手机更不容易发烫、更省电，细节略少。</string>
     <string name="download_sr_model">下载 %1$s 的超分模型（%2$s MB）</string>
     <string name="sr_downloading">正在下载超分模型… %1$s / %2$s MB</string>
-    <string name="display_resolution">显示分辨率</string>
+    <string name="readout_rate">温度数值刷新频率</string>
+    <string name="readout_rate_live">实时</string>
+    <string name="readout_rate_hint">MIN / MAX / CTR / ROI 数字多久刷新一次。标记位置仍每帧移动；拍照和录像不受影响。</string>
     <string name="rotate">旋转</string>
     <string name="mirror">镜像 ↔</string>
     <string name="emissivity">发射率 ε</string>
@@ -165,8 +169,8 @@
     <string name="st_connect_failed">连接失败：%1$s</string>
     <string name="st_not_found">找不到相机 —— 请插上后再试</string>
     <string name="st_requesting_usb">正在请求 USB 权限…</string>
-    <string name="st_ffc_done">FFC 完成</string>
-    <string name="st_ffc_failed">FFC 失败</string>
+    <string name="st_ffc_done">打档刷新完成</string>
+    <string name="st_ffc_failed">打档刷新失败</string>
     <string name="st_cali_download">正在从相机下载校准文件… %1$d%%</string>
     <string name="fusion_dump">保存融合调试数据，连存 10 帧（已存 %1$d 组）</string>
     <string name="n_fusion_dumped">已保存融合调试数据第 %1$d 组</string>
