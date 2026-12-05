@@ -103,6 +103,14 @@ Magnity **MAG-Mx / MAG-Cx** USB 熱像儀（VID `0x833C`）硬體很好，但原
 完整說明與各版本 APK 都在
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases)。
 
+### 2.15 — 2026-12-05
+- **InfiRay Tiny1C / Tiny1B / Tiny2C 增益切換** — 影像上方的小晶片可選高增益（較細膩，約到 150 °C）、低增益（約到 550 °C）或自動。自動的切換方式與 InfiRay 自家 App 相同：畫面 10 % 持續 5 秒高於 130 °C 切低增益，95 % 持續 5 秒低於 110 °C 切回高增益。每台相機各自記住；手動範圍滑桿跟著目前增益的範圍。
+- **高德 MobIR 2S / 2T（實驗性）** — 透過原廠 SDK 支援，但還沒在實機上試過，歡迎回報。
+- **右下角超分按鈕** — Thermal SR（現在是預設）、Anime4K、雙三次或原始解析度，每項都標出輸出尺寸；Thermal SR 的模型大小也在這個選單。幀率移到讀數旁、ε 上方。
+- **溫度數值更新頻率**（選單）— MIN / MAX / CTR / ROI 的數字可設即時、4、2 或 1 Hz，不再一直跳動；標記位置仍每幀移動。
+- **更省資源** — 錄影不再拖慢即時畫面；退到背景時不做影像處理（錄影中除外）；補幀重用緩衝區與執行緒；快門（FFC）或場景突變後重設多幀 Thermal SR 的歷史，不再混入舊畫面。APK 移除重複的模型和用不到的函式庫。
+- 簡體中文介面的 FFC 改為「打档刷新」。
+
 ### 2.14 — 2026-12-04
 - **新的安裝 ID** — App 改用 `io.github.delphicchen.openthermal` 安裝（舊的 `com.magnity.viewer` 用的是模組廠商的網域）。Android 會把它當成另一個 App：和 2.13.3 以前的 MagViewer 並存、不會覆蓋，設定也從頭開始。換版前先在舊版選單的校正區按「匯出…」，到新版再匯入；自行匯入的 Thermal SR 模型要重新匯入（資料夾改為 `Android/data/io.github.delphicchen.openthermal/files/model/`）。之後就可以移除舊版。
 

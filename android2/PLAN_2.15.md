@@ -93,7 +93,8 @@ Y16 回呼的方向（SDK 的 rotate 參數；先用 270 = 範例預設）。
 
 ## 狀態（2026-12-05）
 
-A / B / C 全部完成，`assembleDebug` 通過（各段各編一次）。未發版、未 commit。
+A / B / C / D 全部完成，`assembleDebug` 通過。2.15 發版（versionCode 48，debug keystore 簽章，
+與 2.14 相同）；AAR 依使用者決定 commit，rar / docx 由 `.gitignore` 擋下。
 - APK 未壓縮內容 −3.3 MB（重複模型 + NPU 庫）；新增 Guide 庫 +1.6 MB。debug 增量打包
   檔案大小不會變，clean / release build 才看得到。
 - `app/libs/guide/` 的 AAR：SDK 包裡沒有授權檔；「未經書面許可不得摘錄、複製、散布」只寫在
