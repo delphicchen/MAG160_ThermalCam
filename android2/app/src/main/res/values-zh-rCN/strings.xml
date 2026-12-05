@@ -35,8 +35,7 @@
     <string name="download_sr_model">下载 %1$s 的超分模型（%2$s MB）</string>
     <string name="sr_downloading">正在下载超分模型… %1$s / %2$s MB</string>
     <string name="readout_rate">温度数值刷新频率</string>
-    <string name="readout_rate_live">实时</string>
-    <string name="readout_rate_hint">MIN / MAX / CTR / ROI 数字多久刷新一次。标记位置仍每帧移动；拍照和录像不受影响。</string>
+    <string name="readout_rate_hint">MIN / MAX / CTR / ROI 数字与最高 / 最低点标记多久刷新一次。拍照和录像不受影响。</string>
     <string name="auto_focus">自动对焦</string>
     <string name="auto_focus_hint">连接后、以及镜头转到新场景并停稳时自动对焦；打档刷新旁的 AF 可随时对焦，音量键手动对焦（上往远、下往近；按一下走一步，按住每 0.3 秒一步）。</string>
     <string name="rotate">旋转</string>
@@ -178,6 +177,8 @@
     <string name="n_focus_near">对焦往近</string>
     <string name="n_focus_far">对焦往远</string>
     <string name="n_focus_failed">手动对焦失败</string>
+    <string name="n_frozen_ffc">画面冻结，自动打档刷新</string>
+    <string name="st_frozen_reconnect">画面冻结，重新连接相机…</string>
     <string name="st_cali_download">正在从相机下载校准文件… %1$d%%</string>
     <string name="fusion_dump">保存融合调试数据，连存 10 帧（已存 %1$d 组）</string>
     <string name="n_fusion_dumped">已保存融合调试数据第 %1$d 组</string>

@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -87,6 +88,12 @@ private val ICON_W = 52.dp
 fun ViewerScreen(vm: ViewerViewModel = viewModel()) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    // the screen stays on while a camera is connected — measuring is mostly hands-off
+    val view = LocalView.current
+    DisposableEffect(view, vm.connected) {
+        view.keepScreenOn = vm.connected
+        onDispose { view.keepScreenOn = false }
+    }
     vm.playback?.let { pb ->
         PlaybackPane(vm, pb)
         return
@@ -578,6 +585,28 @@ private fun UsbDevicePanel(vm: ViewerViewModel) {
     }
 }
 
+/** How far to turn text on screen so it reads upright the way the phone is held (the UI
+ *  stays portrait): 0, 90, 180 or 270° clockwise. Snaps to a new side only well past the
+ *  45° mark, and keeps the last one while the phone lies flat. */
+@Composable
+private fun rememberUprightDegrees(): Int {
+    val ctx = LocalContext.current
+    var device by remember { mutableIntStateOf(0) }   // the listener's 0 / 90 / 180 / 270
+    DisposableEffect(ctx) {
+        val l = object : android.view.OrientationEventListener(ctx) {
+            override fun onOrientationChanged(o: Int) {
+                if (o == ORIENTATION_UNKNOWN) return
+                val d = kotlin.math.abs(o - device).let { minOf(it, 360 - it) }
+                if (d > 60) device = (o + 45) / 90 % 4 * 90
+            }
+        }
+        if (l.canDetectOrientation()) l.enable()
+        onDispose { l.disable() }
+    }
+    // the phone turned clockwise by [device]: the text turns back by as much
+    return (360 - device) % 360
+}
+
 @Composable
 private fun ThermalImage(
     vm: ViewerViewModel, fr: FrameResult, dispW: Int, dispH: Int,
@@ -595,8 +624,9 @@ private fun ThermalImage(
         }
     }
     fun grid(off: Offset) = ((off.x - left) / cellW).toInt() to ((off.y - top) / cellH).toInt()
-    // the labels' numbers at the readout refresh rate; the markers move every frame
+    // the numbers and the MAX / MIN markers at the readout refresh rate
     val rd = vm.readingsOf(fr) ?: fr
+    val textDeg = rememberUprightDegrees()
     // touches place SPOT / ROI only once SPOT is switched on from its readout
     Canvas(modifier.then(if (!vm.spotOn) Modifier else Modifier.pointerInput(fr.w, fr.h, dispW, dispH, r) {
         detectTapGestures(
@@ -628,17 +658,28 @@ private fun ThermalImage(
             val label = "%.1f°C".format(v)
             labelPaint.color = color.toArgb()
             val tw = labelPaint.measureText(label)
-            val tx = (c.x + 24f).coerceAtMost(size.width - tw - 4f)
-            val ty = (c.y - 20f).coerceAtLeast(38f)
-            drawIntoCanvas { it.nativeCanvas.drawText(label, tx, ty, labelPaint) }
+            val asc = -labelPaint.ascent(); val desc = labelPaint.descent()
+            drawIntoCanvas {
+                val nc = it.nativeCanvas
+                nc.save()
+                // upright for the way the phone is held, up and right of the marker as
+                // seen that way, kept on the picture
+                nc.rotate(textDeg.toFloat(), c.x, c.y)
+                val b = android.graphics.RectF(0f, 0f, size.width, size.height)
+                android.graphics.Matrix().apply { setRotate(-textDeg.toFloat(), c.x, c.y) }.mapRect(b)
+                val tx = (c.x + 24f).coerceAtMost(b.right - tw - 4f).coerceAtLeast(b.left + 4f)
+                val ty = (c.y - 20f).coerceAtLeast(b.top + asc + 4f).coerceAtMost(b.bottom - desc - 4f)
+                nc.drawText(label, tx, ty, labelPaint)
+                nc.restore()
+            }
         }
         fun marker(pos: Int, color: Color, v: Float) {
             val c = Offset(left + (pos % fr.w + 0.5f) * cellW, top + (pos / fr.w + 0.5f) * cellH)
             drawCircle(color, 18f, c, style = Stroke(4f, cap = StrokeCap.Round))
             label(c, color, v)
         }
-        if (vm.showMaxRoi && !fr.videoOnly) marker(fr.maxPos, HOT, rd.tempMax)
-        if (vm.showMinRoi && !fr.videoOnly) marker(fr.minPos, COLD, rd.tempMin)
+        if (vm.showMaxRoi && !fr.videoOnly) marker(rd.maxPos, HOT, rd.tempMax)
+        if (vm.showMinRoi && !fr.videoOnly) marker(rd.minPos, COLD, rd.tempMin)
         if (vm.showCenter) vm.centerCelsius(rd)?.let { v ->
             // gapped crosshair on the grid's geometric centre — the measured pixels stay visible
             val c = Offset(left + fr.w * cellW / 2f, top + fr.h * cellH / 2f)
@@ -955,13 +996,12 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
             Text(stringResource(R.string.mirror), color = FG)
         }
 
-        // how often the MIN / MAX / CTR / ROI numbers change (0 = every frame)
+        // how often the MIN / MAX / CTR / ROI numbers change: 2, 1 or 0.5 Hz
         Column {
             Text(stringResource(R.string.readout_rate), color = DIM, fontSize = 11.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(0, 4, 2, 1).forEach { hz ->
-                    Chip(if (hz == 0) stringResource(R.string.readout_rate_live) else "$hz Hz",
-                         vm.readoutHz == hz, Modifier.weight(1f)) { vm.readoutHz = hz }
+                listOf(500 to "2 Hz", 1000 to "1 Hz", 2000 to "0.5 Hz").forEach { (ms, label) ->
+                    Chip(label, vm.readoutMs == ms, Modifier.weight(1f)) { vm.readoutMs = ms }
                 }
             }
             Text(stringResource(R.string.readout_rate_hint), color = DIM, fontSize = 9.sp)

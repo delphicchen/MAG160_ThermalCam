@@ -108,6 +108,15 @@ SDK, and grew from there to other modules.
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
 
+### 2.15.7 — 2026-12-05
+- **MobIR 2S flat picture fixed** — high gain (−20…150 °C) sent the wrong range number and put the module in its 100…600 °C range, where a room-temperature scene reads as one flat value; that is why the picture went flat while Guide's own app still worked. High gain now sends range 0, low gain range 1 (the 2S never switched to 100…600 °C before — the SDK refused the number sent). Plugging the camera in sets the right range again. The 2T is no longer sent a range at all.
+- **Slower readout refresh** — the MIN / MAX / CTR / ROI numbers now refresh at 2, 1 (default) or 0.5 Hz; live and 4 Hz were too fast to read. The MAX / MIN markers now move at the same pace.
+- **Labels upright however you hold the phone** — the temperature labels on the picture turn with the phone (the app itself stays portrait), so they read upright in landscape or upside down too.
+- **Screen stays on while a camera is connected.**
+
+### 2.15.6 — 2026-12-05
+- **MobIR 2S frozen-picture watchdog** — after a while of use a 2S kept sending the same flat frame (unplugging did not bring it back; the cause is still open). Now the viewer notices (every frame identical, or one value everywhere): it runs an FFC after 4 s, and if the picture is still frozen it reconnects the camera after 10 s. Commands to the module (AF, focus, FFC, range) now go out one at a time, and the Debug overlay shows the module's raw Y16 range and how many frames in a row were identical.
+
 ### 2.15.5 — 2026-12-05
 - **MobIR 2S manual focus that you can stop on** — a volume key press now moves the lens one step (the 2S ignored the finer step 2.15.4 used for a press), and holding a key steps every 0.3 s instead of racing past the focus. The notice no longer shows a lens position (the module does not report one).
 
@@ -132,7 +141,7 @@ Full notes and the APK for each version are in
 - **Gain switch for the InfiRay Tiny1C / Tiny1B / Tiny2C** — a chip above the picture picks high gain (finer, up to ~150 °C), low gain (up to ~550 °C) or auto, which switches like InfiRay's own app: low gain when 10 % of the picture stays above 130 °C for 5 s, back to high when 95 % stays below 110 °C. Remembered per camera; the manual range slider follows the gain's span.
 - **Guide Sensmart MobIR 2S / 2T (experimental)** — supported through the vendor's SDK, but not yet tried on a real camera. Reports welcome.
 - **Upscaling button at the bottom right** — Thermal SR (now the default), Anime4K, bicubic or the sensor's own resolution, each with its output size; the Thermal SR model sizes are in the same menu. The frame rate moved next to ε, beside the readouts.
-- **Readout refresh rate** (menu) — live, 4, 2 or 1 Hz for the MIN / MAX / CTR / ROI numbers, so they stop flickering; the markers still move every frame.
+- **Readout refresh rate** (menu) — 2, 1 (default) or 0.5 Hz for the MIN / MAX / CTR / ROI numbers and the MAX / MIN markers, so they stay readable.
 - **Lighter on the phone** — recording no longer holds up the live picture; nothing is processed in the background unless recording; frame interpolation reuses its buffers and threads; the multi-frame Thermal SR history resets after a shutter (FFC) or a scene change, so it no longer blends in the old picture. A duplicate model and unused libraries are gone from the APK.
 - Simplified Chinese: FFC is now 打档刷新.
 

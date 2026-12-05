@@ -34,8 +34,7 @@
     <string name="download_sr_model">Download Thermal SR model for %1$s (%2$s MB)</string>
     <string name="sr_downloading">Downloading SR model… %1$s / %2$s MB</string>
     <string name="readout_rate">Readout refresh</string>
-    <string name="readout_rate_live">Live</string>
-    <string name="readout_rate_hint">How often the MIN / MAX / CTR / ROI numbers change. The markers still move every frame; snapshots and recordings are unaffected.</string>
+    <string name="readout_rate_hint">How often the MIN / MAX / CTR / ROI numbers and the MAX / MIN markers change. Snapshots and recordings are unaffected.</string>
     <string name="auto_focus">Autofocus</string>
     <string name="auto_focus_hint">Focuses after connecting and when the camera holds still on a new scene; AF next to FFC focuses at once, the volume keys by hand (up farther, down nearer; a press is one step, hold to keep stepping).</string>
     <string name="rotate">Rotate</string>
@@ -177,6 +176,8 @@
     <string name="n_focus_near">Focus nearer</string>
     <string name="n_focus_far">Focus farther</string>
     <string name="n_focus_failed">Focus step failed</string>
+    <string name="n_frozen_ffc">Picture frozen — FFC</string>
+    <string name="st_frozen_reconnect">Picture frozen — reconnecting the camera…</string>
     <string name="st_cali_download">Downloading calibration from the camera… %1$d%%</string>
     <string name="fusion_dump">Save fusion debug burst, 10 frames (%1$d saved)</string>
     <string name="n_fusion_dumped">Fusion debug burst #%1$d saved</string>
