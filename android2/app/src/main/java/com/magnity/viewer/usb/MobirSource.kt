@@ -112,6 +112,13 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
     @Volatile private var y16Max = 0
     @Volatile private var sameFrames = 0
     @Volatile override var frozenSince = 0L; private set
+    // module identity and the raw USB frame, for [diag]: tells a protocol mismatch (raw
+    // changing, Y16 frozen — e.g. firmware newer than this SDK) from a stuck module
+    @Volatile private var fwText = "?"
+    @Volatile private var snText = "?"
+    @Volatile private var rawLen = 0
+    @Volatile private var rawSame = 0
+    private var prevRawHash = 0L
 
     override fun open(context: Context, onCaliProgress: (Int) -> Unit) {
         val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -133,17 +140,28 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         }
         proxy = p
         handle = h
+        fwText = readText { p.getFirmwareVersion(h, it) }
+        snText = readText { p.getSerialNumber(h, it) }
         p.setImageParamsInt(h, EnumImgParamType.SET_ROTATION, 0)
         p.setRotate(0, W, H)
         Log.i(TAG, "open: %04x:%04x \"%s\" claimed=%s fdRet=%d".format(device.vendorId,
             device.productId, runCatching { device.productName }.getOrNull(), claimed, fdRet))
     }
 
+    /** A NUL-padded string the SDK fills in (the demo uses 20 bytes); "?" when it fails. */
+    private fun readText(read: (ByteArray) -> Int): String = runCatching {
+        val b = ByteArray(64)
+        val r = read(b)
+        val s = String(b, Charsets.ISO_8859_1).substringBefore('\u0000').trim()
+        if (r < 0 && s.isEmpty()) "? ($r)" else s.ifEmpty { "-" }
+    }.getOrElse { "? (${it::class.java.simpleName})" }
+
     override fun start() {
         val p = proxy ?: throw IllegalStateException("camera not open")
         running.set(true)
         configured = false
         frozenSince = 0L; sameFrames = 0; prevY16Hash = 0L; prevTempHash = 0L
+        rawSame = 0; prevRawHash = 0L
         p.registerImgCallBack(handle, callback, ByteArray(0), 1f)
         Log.i(TAG, "stream started")
     }
@@ -182,6 +200,15 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
             hy = hy * 31 + v
         }
         y16Min = mn; y16Max = mx
+        val raw = out.rawData
+        val rl = minOf(out.rawLength, raw?.size ?: 0)
+        rawLen = rl
+        if (raw != null && rl > 0) {
+            var hr = 1L
+            for (i in 0 until rl) hr = hr * 31 + raw[i]
+            rawSame = if (hr == prevRawHash) rawSame + 1 else 0
+            prevRawHash = hr
+        }
         // 192×256 (a rotated output after all): back to 256 wide, as the viewer expects
         val src = if (w == W) y16 else transpose(y16, w, h)
         if (tempF.size != n) tempF = FloatArray(n)
@@ -222,6 +249,7 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
     override fun diag(): String {
         val fz = frozenSince
         return "Guide ZX05A cb=$callbacks frame ${lastW}x$lastH y16=$lastY16Len claim=$claimed\n" +
+            "fw $fwText · sn $snText\nraw $rawLen B · same $rawSame\n" +
             "y16 $y16Min..$y16Max · same $sameFrames" +
             (if (fz == 0L) "" else " · frozen %.1f s".format((SystemClock.elapsedRealtime() - fz) / 1000f)) +
             "\nmatrix ret=$matrixRet %.1f ms · range ret=%s · af ret=%s"
