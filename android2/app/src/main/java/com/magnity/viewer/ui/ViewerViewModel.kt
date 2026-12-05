@@ -153,6 +153,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         private const val AF_STILL = 0.04f
         private const val AF_SCENE = 0.15f
         private const val AF_MIN_SPAN_C = 3f
+        /** Manual focus (volume keys): the shortest gap between two steps. */
+        private const val FOCUS_STEP_MS = 300L
         /** .mgt frames waiting for the writer thread before new ones are dropped (~2 s). */
         private const val THERMAL_BACKLOG_MAX = 50
         private const val ST_IN = 0; private const val ST_DN = 1; private const val ST_RNG = 2
@@ -740,21 +742,24 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      *  screen (not a capture in playback). */
     val volumeFocus: Boolean get() = connected && canFocus && playback == null
 
-    /** One manual focus step (volume keys); a step still under way drops the next press. */
-    fun focusStep(near: Boolean, fine: Boolean) {
-        if (!volumeFocus || !focusBusy.compareAndSet(false, true)) return
+    /** When the last manual focus step went out (elapsedRealtime ms). */
+    @Volatile private var focusStepAt = 0L
+
+    /** One manual focus step (volume keys): the coarse one — the fine one does not move a
+     *  2S. At most one per [FOCUS_STEP_MS], so holding a key steps at a pace one can stop
+     *  on instead of the key repeat's ~20/s, which ran past the focus. */
+    fun focusStep(near: Boolean) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!volumeFocus || now - focusStepAt < FOCUS_STEP_MS) return
+        if (!focusBusy.compareAndSet(false, true)) return
+        focusStepAt = now
         // counts as a focus: auto AF leaves the hand-set one alone until the scene changes
-        afAt = android.os.SystemClock.elapsedRealtime()
+        afAt = now
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val ok = sdk.focusStep(near, fine)
-                val dir = str(if (near) R.string.n_focus_near else R.string.n_focus_far)
-                val pos = if (ok) sdk.focusPosition() else null
-                notice = when {
-                    !ok -> str(R.string.n_focus_failed)
-                    pos != null -> str(R.string.n_focus_pos, dir, pos)
-                    else -> dir
-                }
+                val ok = sdk.focusStep(near, fine = false)
+                notice = str(if (!ok) R.string.n_focus_failed
+                             else if (near) R.string.n_focus_near else R.string.n_focus_far)
             } finally {
                 focusBusy.set(false)
             }

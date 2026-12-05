@@ -105,6 +105,10 @@ Y16 回呼的方向（SDK 的 rotate 參數；先用 270 = 範例預設）。
       AF_NEAR/FAR；通知顯示 GET_AF_CURRENT_POS。原生 `setAFOperation(type)` 只在 MODE_TYPE == 4
       （MODE_ASIC_Y16_2，我們用的）時送 USB 指令，值被忽略（方向寫死在指令裡）。手動對焦也更新
       `afAt`，自動 AF 要等場景改變才會蓋掉。
+- [x] D11（2.15.5）朋友實測 2.15.4：單按（AF_FINE_*，USB cmd 53）2S 不動；按住（AF_NEAR/FAR，
+      cmd 52，按鍵重複 ~20 次/s）會動但衝過頭；位置永遠 0（原生 AF 指令表沒有讀位置）。
+      → 音量鍵一律送大步，最快每 300 ms 一步；拿掉位置顯示。SUB/ADD_STEP（cmd 54）可能是更細
+      的一格，也可能是改步距設定 — 使用者決定先不試。
 
 ## 驗證
 
