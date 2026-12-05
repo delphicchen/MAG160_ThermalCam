@@ -242,6 +242,30 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         Log.e(TAG, "AUTO_FOCUS failed", t); false
     }
 
+    /** AF_NEAR / AF_FAR (coarse) and AF_FINE_NEAR / AF_FINE_FAR: the library sends each as
+     *  its own USB command with the direction built in, and ignores the value. */
+    override fun focusStep(near: Boolean, fine: Boolean): Boolean = try {
+        val p = proxy
+        val t = when {
+            fine && near -> EnumImgParamType.AF_FINE_NEAR
+            fine -> EnumImgParamType.AF_FINE_FAR
+            near -> EnumImgParamType.AF_NEAR
+            else -> EnumImgParamType.AF_FAR
+        }
+        if (p == null || !configured) false
+        else p.setImageParamsInt(handle, t, 0).also { afRet = it } >= 0
+    } catch (t: Throwable) {
+        Log.e(TAG, "focus step failed", t); false
+    }
+
+    override fun focusPosition(): Int? = try {
+        val p = proxy
+        if (p == null || !configured) null
+        else p.getImageParamsInt(handle, EnumImgParamType.GET_AF_CURRENT_POS).takeIf { it >= 0 }
+    } catch (t: Throwable) {
+        Log.e(TAG, "GET_AF_CURRENT_POS failed", t); null
+    }
+
     override fun stop() {
         running.set(false)
         val p = proxy ?: return

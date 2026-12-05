@@ -72,6 +72,13 @@ interface ThermalSource {
     /** One autofocus pass (a USB command: call off the main thread); true when the camera
      *  took the command — the lens may still be moving when it returns. */
     fun autoFocus(): Boolean = false
+
+    /** Move the focus one step nearer or farther ([fine]: the small step); a USB command,
+     *  call off the main thread. True when the camera took it. */
+    fun focusStep(near: Boolean, fine: Boolean): Boolean = false
+
+    /** The focus motor's position as the camera reports it; null = not reported. */
+    fun focusPosition(): Int? = null
 }
 
 /**

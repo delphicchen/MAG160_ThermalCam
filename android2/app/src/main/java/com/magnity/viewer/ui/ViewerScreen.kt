@@ -368,9 +368,10 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
             Readout("MIN", rd?.tempMin, COLD, vm.showMinRoi) { vm.showMinRoi = !vm.showMinRoi }
             Readout("MAX", rd?.tempMax, HOT, vm.showMaxRoi) { vm.showMaxRoi = !vm.showMaxRoi }
             Readout("CTR", vm.centerCelsius(rd), ACCENT, vm.showCenter) { vm.showCenter = !vm.showCenter }
-            // tap the image: SPOT (one pixel); drag: ROI (mean of the box); tap here: clear
+            // tap here to switch SPOT on, then tap the image: SPOT (one pixel), drag: ROI
+            // (mean of the box); tap here again: off and cleared
             Readout(if (vm.roiBox != null) "ROI" else "SPOT", vm.roiCelsius(rd), Color.White,
-                    vm.spot != null || vm.roiBox != null) { vm.clearRoi() }
+                    vm.spotOn) { vm.toggleSpot() }
             Spacer(Modifier.weight(1f))
             // stacked so four readouts still fit one row on a ~390 dp phone
             // no wrapping: a wide readout used to push ε onto a second line, the row grew
@@ -596,7 +597,8 @@ private fun ThermalImage(
     fun grid(off: Offset) = ((off.x - left) / cellW).toInt() to ((off.y - top) / cellH).toInt()
     // the labels' numbers at the readout refresh rate; the markers move every frame
     val rd = vm.readingsOf(fr) ?: fr
-    Canvas(modifier.pointerInput(fr.w, fr.h, dispW, dispH, r) {
+    // touches place SPOT / ROI only once SPOT is switched on from its readout
+    Canvas(modifier.then(if (!vm.spotOn) Modifier else Modifier.pointerInput(fr.w, fr.h, dispW, dispH, r) {
         detectTapGestures(
             onTap = { off ->
                 val (gx, gy) = grid(off)
@@ -620,7 +622,7 @@ private fun ThermalImage(
             vm.setBox(android.graphics.Rect(minOf(x0, x1), minOf(y0, y1),
                                             maxOf(x0, x1) + 1, maxOf(y0, y1) + 1))
         }
-    }) {
+    })) {
         drawImage(image, dstSize = IntSize(dispW, dispH), filterQuality = FilterQuality.Low)
         fun label(c: Offset, color: Color, v: Float) {
             val label = "%.1f°C".format(v)

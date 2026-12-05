@@ -46,9 +46,11 @@ import kotlin.math.roundToInt
 @Composable
 fun PlaybackPane(vm: ViewerViewModel, pb: ThermalPlayback) {
     val palette = vm.paletteName
-    // decoding and palette-mapping happen in show(); this only asks for a frame
-    LaunchedEffect(pb, pb.index, palette, vm.displayGamma, vm.minSpan) {
-        pb.show(pb.index, palette, vm.displayGamma, vm.minSpan)
+    // decoding, denoise and upscaling happen in show(); this only asks for a frame, again
+    // whenever a setting that changes the picture does
+    LaunchedEffect(pb, pb.index, palette, vm.displayGamma, vm.minSpan, vm.upscale, vm.upscaler,
+                   vm.srTier, vm.temporalDenoise, vm.temporalStrength) {
+        pb.show(pb.index, vm)
     }
     BackHandler { vm.closePlayback() }      // back returns to the live view, not out
 

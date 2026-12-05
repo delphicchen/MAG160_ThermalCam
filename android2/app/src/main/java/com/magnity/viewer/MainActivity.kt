@@ -120,6 +120,20 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    /** Volume keys focus by hand while a camera with a focus motor is on screen (MobIR 2S /
+     *  2T): up = farther, down = nearer; a press is a fine step, holding repeats coarse
+     *  steps. Otherwise they change the volume as usual. */
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val k = event.keyCode
+        if ((k == android.view.KeyEvent.KEYCODE_VOLUME_UP || k == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) &&
+            vm.volumeFocus) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN)
+                vm.focusStep(near = k == android.view.KeyEvent.KEYCODE_VOLUME_DOWN, fine = event.repeatCount == 0)
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     private fun requestPermission(usb: UsbManager, device: UsbDevice) {
         if (Tiny2cSource.isUvc(device) && checkSelfPermission(Manifest.permission.CAMERA) !=
             PackageManager.PERMISSION_GRANTED) {
