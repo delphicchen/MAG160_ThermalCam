@@ -91,6 +91,7 @@ class MagDeviceWrapper : ThermalSource {
     var caliDownloaded = false; private set
 
     @Volatile override var frameCount = 0L; private set
+    override val frameSignal = FrameSignal()
 
     @Volatile private var device: MagDevice? = null
     private val running = AtomicBoolean(false)
@@ -304,6 +305,7 @@ class MagDeviceWrapper : ThermalSource {
             ok = magDev.startProcessImage({ _, _ ->
                 frameCount++
                 pullFrameData()
+                frameSignal.post()
             }, 0, 0)
             if (ok) break
         }

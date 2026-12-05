@@ -55,6 +55,7 @@ import com.magnity.viewer.pipeline.Fusion
 import com.magnity.viewer.pipeline.FusionCalibration
 import com.magnity.viewer.pipeline.Palettes
 import com.magnity.viewer.pipeline.SrTier
+import com.magnity.viewer.usb.Gain
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
@@ -132,6 +133,120 @@ private fun WideZoomButtons(vm: ViewerViewModel, modifier: Modifier) {
     }
 }
 
+/**
+ * "High gain −20…150 °C ▾" (or "Auto · High …"): taps open the gain menu — high, low and
+ * auto, each with the span the camera measures in it.
+ */
+@Composable
+private fun GainChip(vm: ViewerViewModel) {
+    var open by remember { mutableStateOf(false) }
+    val now = vm.gainNow
+    val label = if (vm.gainMode == GainMode.AUTO)
+        stringResource(R.string.gain_auto_short, stringResource(
+            if (now == Gain.HIGH) R.string.gain_high_short else R.string.gain_low_short))
+    else stringResource(gainLabel(now))
+    Box {
+        Row(Modifier.height(28.dp).clip(RoundedCornerShape(14.dp))
+                .background(Color(0x1FFFFFFF))
+                .clickable { open = true }
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, color = FG, fontSize = 12.sp, maxLines = 1)
+            Text(vm.gainSpanText(now), color = DIM, fontSize = 12.sp, maxLines = 1)
+            Text("▾", color = DIM, fontSize = 12.sp)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Text(stringResource(R.string.gain_title), color = DIM, fontSize = 11.sp,
+                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            GainMode.entries.forEach { m ->
+                val title = when (m) {
+                    GainMode.HIGH -> R.string.gain_high
+                    GainMode.LOW -> R.string.gain_low
+                    GainMode.AUTO -> R.string.gain_auto
+                }
+                val sub = when (m) {
+                    GainMode.HIGH -> vm.gainSpanText(Gain.HIGH)
+                    GainMode.LOW -> vm.gainSpanText(Gain.LOW)
+                    GainMode.AUTO -> stringResource(R.string.gain_auto_hint)
+                }
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(stringResource(title),
+                                 color = if (vm.gainMode == m) ACCENT else Color.Unspecified)
+                            Text(sub, color = DIM, fontSize = 11.sp)
+                        }
+                    },
+                    leadingIcon = { Text(if (vm.gainMode == m) "✓" else "", color = ACCENT) },
+                    onClick = { vm.chooseGain(m); open = false })
+            }
+        }
+    }
+}
+
+@Composable
+private fun srModeLabel(m: ViewerViewModel.SrMode): String = stringResource(when (m) {
+    ViewerViewModel.SrMode.THERMAL -> R.string.upscaler_ncnn
+    ViewerViewModel.SrMode.ANIME4K -> R.string.upscaler_anime4k
+    ViewerViewModel.SrMode.BICUBIC -> R.string.upscaler_bicubic
+    ViewerViewModel.SrMode.NATIVE -> R.string.sr_mode_native
+})
+
+/**
+ * "Thermal SR ▾" at the bottom right: how the picture is upscaled — Thermal SR (the
+ * default), Anime4K, bicubic, or not at all — each with the size it shows. Thermal SR's
+ * model sizes sit under it when more than one is installed.
+ */
+@Composable
+private fun SrModeButton(vm: ViewerViewModel, fr: FrameResult) {
+    var open by remember { mutableStateOf(false) }
+    val cur = vm.srMode
+    Box {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.height(ACTION_H),
+                       contentPadding = PaddingValues(horizontal = 10.dp)) {
+            Text(srModeLabel(cur) + " ▾", fontSize = 12.sp, maxLines = 1,
+                 overflow = TextOverflow.Ellipsis)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Text(stringResource(R.string.sr_mode_title), color = DIM, fontSize = 11.sp,
+                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            ViewerViewModel.SrMode.entries.forEach { m ->
+                val k = if (m == ViewerViewModel.SrMode.NATIVE) 1 else 4
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(srModeLabel(m), color = if (cur == m) ACCENT else Color.Unspecified)
+                            Text("${fr.w * k}×${fr.h * k}", color = DIM, fontSize = 11.sp)
+                        }
+                    },
+                    leadingIcon = { Text(if (cur == m) "✓" else "", color = ACCENT) },
+                    onClick = { vm.chooseSrMode(m); open = false })
+                // model size: lighter = less work per frame, cooler; only installed sizes
+                // show (a greyed-out size read as broken). Picking one picks Thermal SR.
+                if (m == ViewerViewModel.SrMode.THERMAL && vm.srTiers.size > 1) {
+                    Column(Modifier.padding(start = 48.dp, end = 12.dp, bottom = 6.dp)
+                                .widthIn(max = 260.dp)) {
+                        Text(stringResource(R.string.sr_tier), color = DIM, fontSize = 10.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SrTier.entries.filter { it in vm.srTiers }.forEach { t ->
+                                Chip(stringResource(srTierLabel(t)),
+                                     cur == ViewerViewModel.SrMode.THERMAL && vm.srTier == t) {
+                                    vm.chooseSrMode(ViewerViewModel.SrMode.THERMAL)
+                                    vm.chooseSrTier(t)
+                                    open = false
+                                }
+                            }
+                        }
+                        Text(stringResource(R.string.sr_tier_hint), color = DIM, fontSize = 9.sp,
+                             lineHeight = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
     val fr = vm.lastFrame
@@ -144,6 +259,10 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
             .safeDrawingPadding().padding(horizontal = 10.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        // gain: in the strip between the status bar and the picture, only on a camera that
+        // switches gain (the picture is width-bound in portrait, so it keeps its size)
+        if (vm.gainSpans.isNotEmpty()) GainChip(vm)
+
         // image + colour bar take everything the controls below don't need
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f),
                            contentAlignment = Alignment.Center) {
@@ -173,6 +292,17 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
                                 pickPalette = false
                             }
                         }
+                        // notices over the picture's foot (the bottom row holds the SR
+                        // button), clear of the wide-search zoom buttons
+                        vm.notice?.let { n ->
+                            Text(n, color = Color(0xFFD6A93D), fontSize = 13.sp, maxLines = 2,
+                                 overflow = TextOverflow.Ellipsis,
+                                 modifier = Modifier.align(Alignment.BottomCenter)
+                                     .padding(horizontal = if (fr.inset != null) 56.dp else 8.dp,
+                                              vertical = 8.dp)
+                                     .background(Color(0xB3000000), RoundedCornerShape(6.dp))
+                                     .padding(horizontal = 8.dp, vertical = 4.dp))
+                        }
                         // on-screen timing: over the image, so it never shrinks it
                         if (vm.debugOsd && vm.debugInfo.isNotEmpty()) {
                             Text(vm.debugInfo, color = Color.White, fontSize = 10.sp,
@@ -199,22 +329,26 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
         // readouts; each one is also its marker's on/off switch
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.Bottom, modifier = Modifier.fillMaxWidth()) {
-            val measured = fr?.takeUnless { it.videoOnly }
-            Readout("MIN", measured?.tempMin, COLD, vm.showMinRoi) { vm.showMinRoi = !vm.showMinRoi }
-            Readout("MAX", measured?.tempMax, HOT, vm.showMaxRoi) { vm.showMaxRoi = !vm.showMaxRoi }
-            Readout("CTR", vm.centerCelsius(fr), ACCENT, vm.showCenter) { vm.showCenter = !vm.showCenter }
+            // the numbers at the chosen refresh rate (drawer); markers follow every frame
+            val rd = vm.readingsOf(fr?.takeUnless { it.videoOnly })
+            Readout("MIN", rd?.tempMin, COLD, vm.showMinRoi) { vm.showMinRoi = !vm.showMinRoi }
+            Readout("MAX", rd?.tempMax, HOT, vm.showMaxRoi) { vm.showMaxRoi = !vm.showMaxRoi }
+            Readout("CTR", vm.centerCelsius(rd), ACCENT, vm.showCenter) { vm.showCenter = !vm.showCenter }
             // tap the image: SPOT (one pixel); drag: ROI (mean of the box); tap here: clear
-            Readout(if (vm.roiBox != null) "ROI" else "SPOT", vm.roiCelsius(measured), Color.White,
+            Readout(if (vm.roiBox != null) "ROI" else "SPOT", vm.roiCelsius(rd), Color.White,
                     vm.spot != null || vm.roiBox != null) { vm.clearRoi() }
             Spacer(Modifier.weight(1f))
             // stacked so four readouts still fit one row on a ~390 dp phone
             // no wrapping: a wide readout used to push ε onto a second line, the row grew
-            // and the image shrank and grew with it (issue #5)
+            // and the image shrank and grew with it (issue #5). Three lines at most
+            // (distance, fps, ε), tight enough to stay within the readouts' height.
             Column(horizontalAlignment = Alignment.End) {
                 if (vm.fusionOn) Text(vm.fusionDistanceLabel, color = DIM, fontSize = 12.sp,
-                                      maxLines = 1, softWrap = false)
+                                      lineHeight = 16.sp, maxLines = 1, softWrap = false)
+                if (fr != null) Text("%.1f fps".format(vm.fps), color = ACCENT, fontSize = 12.sp,
+                                     lineHeight = 16.sp, maxLines = 1, softWrap = false)
                 Text("ε %.2f".format(vm.emissivity), color = DIM, fontSize = 12.sp,
-                     maxLines = 1, softWrap = false)
+                     lineHeight = 16.sp, maxLines = 1, softWrap = false)
             }
         }
 
@@ -253,7 +387,8 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { vm.doFfc() }, enabled = vm.connected && !vm.ffcBusy,
                        modifier = Modifier.weight(1f).height(ACTION_H), contentPadding = PaddingValues(4.dp)) {
-                    Text(if (vm.ffcBusy) "FFC…" else "FFC") }
+                    Text(stringResource(R.string.ffc) + if (vm.ffcBusy) "…" else "",
+                         maxLines = 1, softWrap = false) }
                 Button(onClick = { vm.paused = !vm.paused }, enabled = vm.connected,
                        modifier = Modifier.weight(1f).height(ACTION_H), contentPadding = PaddingValues(4.dp)) {
                     Text(stringResource(if (vm.paused) R.string.resume else R.string.pause)) }
@@ -329,22 +464,15 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
             }
             val notice = vm.notice
             LaunchedEffect(notice) { if (notice != null) { delay(3000); vm.notice = null } }
-            // while a picture is shown: one line only (resolution · fps, or a notice in its
-            // place), so the image above never changes size; camera id, FPA and the loop's
-            // status are in the Debug overlay
-            Column(Modifier.weight(1f)) {
-                if (fr != null) {
-                    if (notice != null) {
-                        Text(notice, color = Color(0xFFD6A93D), fontSize = 13.sp, maxLines = 1,
-                             overflow = TextOverflow.Ellipsis)
-                    } else {
-                        // sensor grid → displayed size, when upscaling changes it (issue #4)
-                        val out = if (fr.bitmap.width != fr.w || fr.bitmap.height != fr.h)
-                            " → ${fr.bitmap.width}×${fr.bitmap.height}" else ""
-                        Text("${fr.w}×${fr.h}$out · " + "%.1f fps".format(vm.fps), color = ACCENT,
-                             fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                } else {
+            // while a picture is shown: the SR button at the bottom right (its menu lists the
+            // output sizes; fps is by the readouts, notices over the picture, camera id, FPA
+            // and the loop's status in the Debug overlay); before that, the status
+            if (fr != null) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    SrModeButton(vm, fr)
+                }
+            } else {
+                Column(Modifier.weight(1f)) {
                     Text(notice ?: vm.status,
                          color = if (notice != null) Color(0xFFD6A93D) else DIM,
                          fontSize = 10.sp, maxLines = 2)
@@ -409,6 +537,8 @@ private fun ThermalImage(
         }
     }
     fun grid(off: Offset) = ((off.x - left) / cellW).toInt() to ((off.y - top) / cellH).toInt()
+    // the labels' numbers at the readout refresh rate; the markers move every frame
+    val rd = vm.readingsOf(fr) ?: fr
     Canvas(modifier.pointerInput(fr.w, fr.h, dispW, dispH, r) {
         detectTapGestures(
             onTap = { off ->
@@ -448,9 +578,9 @@ private fun ThermalImage(
             drawCircle(color, 18f, c, style = Stroke(4f, cap = StrokeCap.Round))
             label(c, color, v)
         }
-        if (vm.showMaxRoi && !fr.videoOnly) marker(fr.maxPos, HOT, fr.tempMax)
-        if (vm.showMinRoi && !fr.videoOnly) marker(fr.minPos, COLD, fr.tempMin)
-        if (vm.showCenter) vm.centerCelsius(fr)?.let { v ->
+        if (vm.showMaxRoi && !fr.videoOnly) marker(fr.maxPos, HOT, rd.tempMax)
+        if (vm.showMinRoi && !fr.videoOnly) marker(fr.minPos, COLD, rd.tempMin)
+        if (vm.showCenter) vm.centerCelsius(rd)?.let { v ->
             // gapped crosshair on the grid's geometric centre — the measured pixels stay visible
             val c = Offset(left + fr.w * cellW / 2f, top + fr.h * cellH / 2f)
             drawLine(ACCENT, c - Offset(24f, 0f), c - Offset(8f, 0f), 4f)
@@ -463,7 +593,7 @@ private fun ThermalImage(
             val c = Offset(left + (sx + 0.5f) * cellW, top + (sy + 0.5f) * cellH)
             drawLine(Color.White, c - Offset(18f, 0f), c + Offset(18f, 0f), 3f)
             drawLine(Color.White, c - Offset(0f, 18f), c + Offset(0f, 18f), 3f)
-            if (!fr.videoOnly) vm.roiCelsius(fr)?.let { label(c, Color.White, it) }
+            if (!fr.videoOnly) vm.roiCelsius(rd)?.let { label(c, Color.White, it) }
         }
         vm.roiBox?.let { b ->
             val tl = Offset(left + b.left * cellW, top + b.top * cellH)
@@ -471,7 +601,7 @@ private fun ThermalImage(
             drawRect(Color.Black, tl, sz, style = Stroke(6f))
             drawRect(Color.White, tl, sz, style = Stroke(3f))
             // the mean, above the box's top-right corner
-            if (!fr.videoOnly) vm.roiCelsius(fr)?.let { label(Offset(tl.x + sz.width - 24f, tl.y), Color.White, it) }
+            if (!fr.videoOnly) vm.roiCelsius(rd)?.let { label(Offset(tl.x + sz.width - 24f, tl.y), Color.White, it) }
         }
         // AF regions the HAL reports — dashed cyan, compare with the requested window
         fr.afHalBoxes?.forEach { b ->
@@ -692,36 +822,11 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
             }
         }
 
+        // Thermal SR models: which upscaler and model size runs is the SR button's menu
+        // (bottom right); getting and replacing the models stays here
         Column {
-            Text(stringResource(R.string.upscaler), color = DIM, fontSize = 11.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()) {
-                Chip(stringResource(R.string.upscaler_anime4k),
-                     vm.upscaler == ViewerViewModel.Upscaler.ANIME4K,
-                     Modifier.weight(1f)) { vm.upscaler = ViewerViewModel.Upscaler.ANIME4K }
-                Chip(stringResource(R.string.upscaler_ncnn),
-                     vm.upscaler == ViewerViewModel.Upscaler.NCNN,
-                     Modifier.weight(1f)) { vm.upscaler = ViewerViewModel.Upscaler.NCNN }
-                Chip(stringResource(R.string.upscaler_bicubic),
-                     vm.upscaler == ViewerViewModel.Upscaler.BICUBIC,
-                     Modifier.weight(1f)) { vm.upscaler = ViewerViewModel.Upscaler.BICUBIC }
-            }
+            Text(stringResource(R.string.upscaler_ncnn), color = DIM, fontSize = 11.sp)
             val tierNames = SrTier.entries.associateWith { stringResource(srTierLabel(it)) }
-            // model size: lighter = less work per frame, cooler; only installed sizes
-            // show (a greyed-out size read as broken)
-            if (vm.upscaler == ViewerViewModel.Upscaler.NCNN && vm.srTiers.size > 1) {
-                Text(stringResource(R.string.sr_tier), color = DIM, fontSize = 11.sp,
-                     modifier = Modifier.padding(top = 4.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth()) {
-                    SrTier.entries.filter { it in vm.srTiers }.forEach { t ->
-                        Chip(tierNames.getValue(t), vm.srTier == t, Modifier.weight(1f)) {
-                            vm.chooseSrTier(t)
-                        }
-                    }
-                }
-                Text(stringResource(R.string.sr_tier_hint), color = DIM, fontSize = 9.sp)
-            }
             if (!vm.ncnnModelInstalled()) {
                 Text(stringResource(R.string.sr_needs_model, vm.ncnnModelDir()),
                      color = DIM, fontSize = 9.sp)
@@ -779,16 +884,6 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
         }
 
         Column {
-            Text(stringResource(R.string.display_resolution), color = DIM, fontSize = 11.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(1, 4).forEach { k ->
-                    val label = vm.lastFrame?.let { "${it.w * k}×${it.h * k}" } ?: "${k}×"
-                    Chip(label, vm.upscale == k, Modifier.weight(1f)) { vm.upscale = k }
-                }
-            }
-        }
-
-        Column {
             Text(stringResource(R.string.rotate), color = DIM, fontSize = 11.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf(0, 90, 180, 270).forEach { deg ->
@@ -799,6 +894,18 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(vm.mirror, onCheckedChange = { vm.mirror = it })
             Text(stringResource(R.string.mirror), color = FG)
+        }
+
+        // how often the MIN / MAX / CTR / ROI numbers change (0 = every frame)
+        Column {
+            Text(stringResource(R.string.readout_rate), color = DIM, fontSize = 11.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(0, 4, 2, 1).forEach { hz ->
+                    Chip(if (hz == 0) stringResource(R.string.readout_rate_live) else "$hz Hz",
+                         vm.readoutHz == hz, Modifier.weight(1f)) { vm.readoutHz = hz }
+                }
+            }
+            Text(stringResource(R.string.readout_rate_hint), color = DIM, fontSize = 9.sp)
         }
 
         HorizontalDivider(color = Color(0xFF30363D))

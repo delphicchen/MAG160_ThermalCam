@@ -1,7 +1,10 @@
 Drop a trained thermal SR model here to ship it inside the APK:
 
-    thermal_120x160_fp16.param   thermal_120x160_fp16.bin    (portrait, rotate 90/270)
-    thermal_160x120_fp16.param   thermal_160x120_fp16.bin    (rotate 0/180)
+    thermal_160x120_fp16.param   thermal_160x120_fp16.bin
+
+One copy is enough: the exported graph has no fixed input size, and `NcnnUpscaler.assetFor`
+runs the 160×120 file for every frame size and orientation (120×160 portrait, 256×192, …).
+A size-specific `thermal_<w>x<h>_fp16` here still takes precedence for that size.
 
 Produced by sr_train/ (see sr_train/README.md and docs/THERMAL_SR_MODEL.md). The app
 works without them — the Thermal SR upscaler simply reports that no model is installed
@@ -15,7 +18,7 @@ Colab export produces — and **Use built-in** removes it again. `adb push` into
 The bundled **full** thermal SR model, **v6** (3 frames). The v5 it replaced is saved in
 `sr_train/models/v5/model/`.
 
-    thermal_160x120_fp16 / thermal_120x160_fp16 (byte-identical)
+    thermal_160x120_fp16 (the byte-identical 120x160 copy was dropped in 2.15)
 
 SRVGGNetCompact 64/10 with a 3-frame first conv: the current field and the two before it, input blob
 `frames` (the app reads the frame count from the `.param`; `NcnnUpscaler.ncnnParamFrames`).

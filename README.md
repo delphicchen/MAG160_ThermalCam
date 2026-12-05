@@ -33,6 +33,7 @@ fusion whichever module it is.
 | InfiRay **Tiny2C** (AC020) | 256×192 | ✅ Supported (vendor AC020 SDK) |
 | InfiRay **Tiny1C** / **Tiny1B** (USB) | 256×192 | ✅ Supported (2.9, vendor IRUVC SDK) |
 | Hikvision **TB-4117-3/S** (USB) | 160×120 | ✅ Supported (2.9) — ~23 fps on newer firmware, ~3 fps on older V5.x |
+| Guide Sensmart **MobIR 2S** / **2T** (USB) | 256×192 | 🧪 Untested (vendor ZM11A SDK) |
 
 ## 🤝 Help add more modules
 
@@ -55,7 +56,7 @@ SDK, and grew from there to other modules.
 |---|---|
 | 📱 **Works on Android 15+** | Runs where the factory MAG-Cx / MAG-Mx apps no longer do. |
 | 🌡️ **Real absolute temperature** | Straight from the factory SDK — fully corrected, no manual calibration. |
-| 📷 **Several modules, one app** | Magnity MAG160 / MAG-Mx, InfiRay **Tiny2C**, **Tiny1C** / **Tiny1B** (256×192) and Hikvision **TB-4117** — plug one in and MagViewer recognises it. |
+| 📷 **Several modules, one app** | Magnity MAG160 / MAG-Mx, InfiRay **Tiny2C**, **Tiny1C** / **Tiny1B**, Guide **MobIR 2S** (256×192) and Hikvision **TB-4117** — plug one in and MagViewer recognises it. |
 | 🎯 **MIN / MAX / CTR / SPOT / ROI markers** | Find the hottest and coldest point instantly, read the centre crosshair, tap for a spot or drag a box for its mean, plus a live colour bar and a smoothly tracking auto range. |
 | 🔍 **Detail enhancement (DDE)** | Optional commercial-camera look: local contrast and edges brought out, flat areas quieter — display only, readouts untouched. |
 | 🎞️ **Frame interpolation ×2** | Optional: an in-between frame from optical flow on the thermal field doubles the picture rate — display only; readouts, snapshots and recordings use real frames. |
@@ -106,6 +107,14 @@ SDK, and grew from there to other modules.
 
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
+
+### 2.15 — 2026-12-05
+- **Gain switch for the InfiRay Tiny1C / Tiny1B / Tiny2C** — a chip above the picture picks high gain (finer, up to ~150 °C), low gain (up to ~550 °C) or auto, which switches like InfiRay's own app: low gain when 10 % of the picture stays above 130 °C for 5 s, back to high when 95 % stays below 110 °C. Remembered per camera; the manual range slider follows the gain's span.
+- **Guide Sensmart MobIR 2S / 2T (experimental)** — supported through the vendor's SDK, but not yet tried on a real camera. Reports welcome.
+- **Upscaling button at the bottom right** — Thermal SR (now the default), Anime4K, bicubic or the sensor's own resolution, each with its output size; the Thermal SR model sizes are in the same menu. The frame rate moved next to ε, beside the readouts.
+- **Readout refresh rate** (menu) — live, 4, 2 or 1 Hz for the MIN / MAX / CTR / ROI numbers, so they stop flickering; the markers still move every frame.
+- **Lighter on the phone** — recording no longer holds up the live picture; nothing is processed in the background unless recording; frame interpolation reuses its buffers and threads; the multi-frame Thermal SR history resets after a shutter (FFC) or a scene change, so it no longer blends in the old picture. A duplicate model and unused libraries are gone from the APK.
+- Simplified Chinese: FFC is now 打档刷新.
 
 ### 2.14 — 2026-12-04
 - **New app id** — the app now installs as `io.github.delphicchen.openthermal`; the old `com.magnity.viewer` used the module vendor's domain. Android treats it as a different app: it installs next to MagViewer 2.13.3 and earlier instead of over it, with fresh settings. Before switching, export the fusion calibration in the old app (menu → calibration → Export…) and import it in the new one; imported Thermal SR models need importing again (their folder is now `Android/data/io.github.delphicchen.openthermal/files/model/`). Then uninstall the old app.

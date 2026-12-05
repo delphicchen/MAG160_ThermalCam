@@ -53,3 +53,8 @@ sr_train/checkpoints/
 
 # built / vendor APKs — never commit (vendor apps are proprietary)
 *.apk
+
+# vendor SDK archives and their docs — proprietary, never commit (the Guide SDK's
+# docx forbids copying it); only the AARs the app links go in android2/app/libs/
+*.rar
+*.docx

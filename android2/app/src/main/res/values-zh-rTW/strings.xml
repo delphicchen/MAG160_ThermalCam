@@ -18,7 +18,8 @@
     <string name="snap">拍照</string>
     <string name="rec">錄影</string>
     <string name="stop">停止</string>
-    <string name="upscaler">放大演算法</string>
+    <string name="sr_mode_title">超分模式</string>
+    <string name="sr_mode_native">原始解析度</string>
     <string name="sr_needs_model">Thermal SR 需要訓練好的模型 —— 從下方載入模型包，或把 .param/.bin 放到\n%1$s</string>
     <string name="load_sr_model">載入 SR 模型（.zip）…</string>
     <string name="use_builtin">改用內建</string>
@@ -31,7 +32,9 @@
     <string name="sr_tier_hint">越輕的模型每幀運算越少：手機比較不燙、比較省電，細節略少。</string>
     <string name="download_sr_model">下載 %1$s 的 Thermal SR 模型（%2$s MB）</string>
     <string name="sr_downloading">正在下載 SR 模型… %1$s / %2$s MB</string>
-    <string name="display_resolution">顯示解析度</string>
+    <string name="readout_rate">溫度數值更新頻率</string>
+    <string name="readout_rate_live">即時</string>
+    <string name="readout_rate_hint">MIN / MAX / CTR / ROI 數字多久更新一次。標記位置仍每幀移動；拍照與錄影不受影響。</string>
     <string name="rotate">旋轉</string>
     <string name="mirror">鏡像 ↔</string>
     <string name="emissivity">發射率 ε</string>
@@ -172,6 +175,17 @@
     <string name="st_sdk_test">SDK 測試中…</string>
     <string name="st_sdk_test_done">SDK 測試完成 —— 請看紀錄</string>
     <string name="n_emis_not_applied">發射率未套用</string>
+    <!-- 增益晶片（主畫面頂端；Tiny1C/1B、Tiny2C、MobIR） -->
+    <string name="gain_title">增益與溫度範圍</string>
+    <string name="gain_high">高增益</string>
+    <string name="gain_low">低增益</string>
+    <string name="gain_auto">自動增益</string>
+    <string name="gain_auto_short">自動·%1$s</string>
+    <string name="gain_high_short">高</string>
+    <string name="gain_low_short">低</string>
+    <string name="gain_auto_hint">超過 130 °C 切低增益，低於 110 °C 切回高增益（持續 5 秒）</string>
+    <string name="n_gain_set">%1$s：%2$s</string>
+    <string name="n_gain_failed">增益切換失敗</string>
     <string name="n_location_unavailable">無法取得位置：%1$s</string>
     <string name="n_visible_failed">可見光相機失敗：%1$s</string>
     <string name="n_export_failed">匯出失敗：%1$s</string>

@@ -31,6 +31,13 @@
 - Use: `usb/Tiny1Source.kt` streams and controls the Tiny1C / Tiny1B through it. No
   licence to the SDK is granted or implied here.
 
+## Guide Sensmart ZM11A SDK, zm04c module (MobIR 2S / 2T) — proprietary, not covered by this repository's licence
+- Files: `app/libs/guide/zm04c_v2.0.24_20251114_release.aar` (from the ZM11A Android SDK
+  1.5.0.6, 2025-11-14), as supplied by the module vendor; it bundles libusb and libyuv builds.
+- Owner: Wuhan Guide Sensmart Technology Co., Ltd. (高德智感). All rights reserved by them.
+- Use: `usb/MobirSource.kt` streams and controls the MobIR 2S / 2T (ZX05A) through it. No
+  licence to the SDK is granted or implied here.
+
 ## ncnn
 - Source: https://github.com/Tencent/ncnn (release 20260526, android-vulkan prebuilt)
 - Copyright (c) THL A29 Limited, a Tencent company — BSD 3-Clause (see

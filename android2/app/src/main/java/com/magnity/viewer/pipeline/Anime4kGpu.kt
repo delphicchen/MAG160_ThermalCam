@@ -11,8 +11,6 @@ import android.opengl.GLES30
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 /**
@@ -27,8 +25,10 @@ import kotlin.math.roundToInt
  * last GPU pass and the result read back as ARGB pixels. That keeps fusion, screenshots,
  * video and ROI overlays on the existing CPU-side path.
  *
- * All GL work runs on one private thread — an EGL context is bound to a thread, while the
- * caller's coroutine may hop between pool threads.
+ * Single-threaded: the viewer creates, calls and closes it on its render thread only, and
+ * the EGL context is bound to that thread (an EGL context belongs to one thread at a time).
+ * It used to run every call on a private thread of its own; one handoff + Future per
+ * frame for nothing, since the caller is one fixed thread anyway.
  */
 class Anime4kGpu(context: Context) : AutoCloseable {
 
@@ -44,7 +44,6 @@ class Anime4kGpu(context: Context) : AutoCloseable {
 
     private class Tex(val id: Int, val fbo: Int, val w: Int, val h: Int)
 
-    private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "anime4k-gl") }
     private val passes: List<Pass> =
         context.assets.open(SHADER).bufferedReader().use { parse(it.readText()) }
 
@@ -125,18 +124,16 @@ void main() {
     }
 
     init {
-        try {
-            onGl { initGl() }
-        } catch (e: Throwable) {
-            exec.shutdown()
-            throw e
-        }
+        initGl()
     }
 
-    private fun <T> onGl(block: () -> T): T = try {
-        exec.submit(block).get()
-    } catch (e: ExecutionException) {
-        throw e.cause ?: e
+    /** GL work on the calling thread; re-binds the context should anything else have taken
+     *  this thread's current context since. */
+    private fun <T> onGl(block: () -> T): T {
+        if (eglCtx != EGL14.EGL_NO_CONTEXT && EGL14.eglGetCurrentContext() != eglCtx) {
+            check(EGL14.eglMakeCurrent(display, surface, surface, eglCtx)) { "eglMakeCurrent failed" }
+        }
+        return block()
     }
 
     // ---- setup ----------------------------------------------------------------------
@@ -371,6 +368,5 @@ void main() {
                 EGL14.eglTerminate(display)
             }
         }
-        exec.shutdown()
     }
 }

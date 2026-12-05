@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.delphicchen.openthermal"
         minSdk = 29
         targetSdk = 35
-        versionCode = 47
-        versionName = "2.14"
+        versionCode = 48
+        versionName = "2.15"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
             cmake { arguments += listOf("-DANDROID_STL=c++_shared") }
@@ -76,6 +76,13 @@ android {
         jniLibs.pickFirsts += "**/libc++_shared.so"
         // both InfiRay SDKs (AC020, IRUVC) ship an LLVM OpenMP runtime; one copy is packaged
         jniLibs.pickFirsts += "**/libomp.so"
+        // Huawei NPU runtime inside the AC020 AAR: no other library links or names it
+        // (readelf DT_NEEDED + strings) — 2.5 MB. libopencv_java4 / libMNN* must stay:
+        // libAC020sdk.so lists them as DT_NEEDED.
+        jniLibs.excludes += listOf("**/libcpucl.so", "**/libhcl.so")
+        // the Guide (MobIR) and AC020 AARs both ship a libyuv.so; either copy exports what
+        // the other's users import (checked with nm), so one is packaged
+        jniLibs.pickFirsts += "**/libyuv.so"
     }
 }
 
@@ -98,4 +105,6 @@ dependencies {
                          "libs/ac020/libirutils_1.2.1.aar"))
     // InfiRay Tiny1C / Tiny1B (IRUVC) — vendor SDK 1.4.2 from Tiny1C-SDK.zip
     implementation(files("libs/iruvc/libusbirsdk_1.4.2_2407111936_standard.aar"))
+    // Guide Sensmart MobIR 2S / 2T (ZX05A) — zm04c AAR from the ZM11A Android SDK 1.5.0.6
+    implementation(files("libs/guide/zm04c_v2.0.24_20251114_release.aar"))
 }

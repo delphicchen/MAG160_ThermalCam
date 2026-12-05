@@ -19,7 +19,8 @@
     <string name="snap">Snap</string>
     <string name="rec">Rec</string>
     <string name="stop">Stop</string>
-    <string name="upscaler">Upscaler</string>
+    <string name="sr_mode_title">Upscaling</string>
+    <string name="sr_mode_native">Native</string>
     <string name="sr_needs_model">Thermal SR needs a trained model — load a package below, or push the .param/.bin into\n%1$s</string>
     <string name="load_sr_model">Load SR model (.zip)…</string>
     <string name="use_builtin">Use built-in</string>
@@ -32,7 +33,9 @@
     <string name="sr_tier_hint">A lighter model does less work per frame: the phone stays cooler and the battery lasts longer, with a little less detail.</string>
     <string name="download_sr_model">Download Thermal SR model for %1$s (%2$s MB)</string>
     <string name="sr_downloading">Downloading SR model… %1$s / %2$s MB</string>
-    <string name="display_resolution">Display resolution</string>
+    <string name="readout_rate">Readout refresh</string>
+    <string name="readout_rate_live">Live</string>
+    <string name="readout_rate_hint">How often the MIN / MAX / CTR / ROI numbers change. The markers still move every frame; snapshots and recordings are unaffected.</string>
     <string name="rotate">Rotate</string>
     <string name="mirror">Mirror ↔</string>
     <string name="emissivity">Emissivity ε</string>
@@ -173,6 +176,17 @@
     <string name="st_sdk_test">SDK smoke test…</string>
     <string name="st_sdk_test_done">SDK test finished — see log</string>
     <string name="n_emis_not_applied">Emissivity not applied</string>
+    <!-- gain chip (top of the main screen; Tiny1C/1B, Tiny2C, MobIR) -->
+    <string name="gain_title">Gain &amp; temperature range</string>
+    <string name="gain_high">High gain</string>
+    <string name="gain_low">Low gain</string>
+    <string name="gain_auto">Auto gain</string>
+    <string name="gain_auto_short">Auto · %1$s</string>
+    <string name="gain_high_short">High</string>
+    <string name="gain_low_short">Low</string>
+    <string name="gain_auto_hint">Low above 130 °C, back to high below 110 °C (5 s)</string>
+    <string name="n_gain_set">%1$s: %2$s</string>
+    <string name="n_gain_failed">Gain change failed</string>
     <string name="n_location_unavailable">Location unavailable: %1$s</string>
     <string name="n_visible_failed">Visible camera failed: %1$s</string>
     <string name="n_export_failed">Export failed: %1$s</string>

@@ -13,4 +13,10 @@
     <usb-device vendor-id="11231" product-id="257" />
     <!-- other AC020 modules: 0x0A0A:0x2602 from the vendor demo's filter, unconfirmed -->
     <usb-device vendor-id="2570" product-id="9730" />
+    <!-- Guide Sensmart MobIR 2S / 2T (ZX05A): USB id unknown, matched by product name
+         ("MoblR" is the SDK's own spelling) -->
+    <usb-device product-name="MoblR 2S" />
+    <usb-device product-name="MoblR 2T" />
+    <usb-device product-name="MobIR 2S" />
+    <usb-device product-name="MobIR 2T" />
 </resources>
