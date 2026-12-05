@@ -108,6 +108,9 @@ SDK, and grew from there to other modules.
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
 
+### 2.15.3 — 2026-12-05
+- **MobIR 2S ranges as in Guide's own app** — high gain −20…150 °C, low gain 100…600 °C (it showed −20…400 °C), or auto. The MobIR 2T has a single range, so its gain chip is gone.
+
 ### 2.15.2 — 2026-12-05
 - **Autofocus for the Guide MobIR 2S / 2T** — the 2S has a motorised lens, which MagViewer never drove, so its picture stayed blurry. Now it focuses after connecting and whenever the camera holds still on a new scene (menu: Autofocus), and the **AF** button next to FFC focuses at once.
 - **Pause, snapshot and record are icons**, making room for AF.
