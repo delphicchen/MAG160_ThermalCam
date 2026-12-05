@@ -65,6 +65,13 @@ interface ThermalSource {
     /** Switch the module to [g] (a USB command: call off the main thread); true when the
      *  camera took it. Frames right after a switch may still be the old gain's. */
     fun setGain(g: Gain): Boolean = false
+
+    /** The module has a focus motor (Guide MobIR 2S / 2T); [autoFocus] drives it. */
+    val canFocus: Boolean get() = false
+
+    /** One autofocus pass (a USB command: call off the main thread); true when the camera
+     *  took the command — the lens may still be moving when it returns. */
+    fun autoFocus(): Boolean = false
 }
 
 /**

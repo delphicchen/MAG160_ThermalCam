@@ -22,10 +22,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -44,6 +46,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -77,6 +81,7 @@ internal val HAL_AF = Color(0xFF39C5CF)
 
 /** Height of the action and bottom-row buttons (Material's default is 40). */
 private val ACTION_H = 36.dp
+private val ICON_W = 52.dp
 
 @Composable
 fun ViewerScreen(vm: ViewerViewModel = viewModel()) {
@@ -181,6 +186,35 @@ private fun GainChip(vm: ViewerViewModel) {
                     leadingIcon = { Text(if (vm.gainMode == m) "✓" else "", color = ACCENT) },
                     onClick = { vm.chooseGain(m); open = false })
             }
+        }
+    }
+}
+
+private enum class Glyph { PAUSE, PLAY, CAMERA, RECORD, STOP }
+
+/** The action row's icons, drawn (the app carries no icon library); [desc] is what a
+ *  screen reader says. */
+@Composable
+private fun ActionGlyph(g: Glyph, tint: Color, desc: String) {
+    Canvas(Modifier.size(18.dp).semantics { contentDescription = desc }) {
+        val s = size.minDimension
+        when (g) {
+            Glyph.PAUSE -> {
+                drawRect(tint, Offset(s * 0.18f, s * 0.1f), Size(s * 0.24f, s * 0.8f))
+                drawRect(tint, Offset(s * 0.58f, s * 0.1f), Size(s * 0.24f, s * 0.8f))
+            }
+            Glyph.PLAY -> drawPath(Path().apply {
+                moveTo(s * 0.22f, s * 0.08f); lineTo(s * 0.9f, s * 0.5f); lineTo(s * 0.22f, s * 0.92f); close()
+            }, tint)
+            Glyph.CAMERA -> {
+                drawRect(tint, Offset(s * 0.32f, s * 0.12f), Size(s * 0.36f, s * 0.16f))
+                drawRoundRect(tint, Offset(s * 0.05f, s * 0.26f), Size(s * 0.9f, s * 0.62f),
+                              CornerRadius(s * 0.1f), style = Stroke(s * 0.1f))
+                drawCircle(tint, s * 0.17f, Offset(s * 0.5f, s * 0.57f))
+            }
+            Glyph.RECORD -> drawCircle(tint, s * 0.4f, Offset(s * 0.5f, s * 0.5f))
+            Glyph.STOP -> drawRoundRect(tint, Offset(s * 0.15f, s * 0.15f), Size(s * 0.7f, s * 0.7f),
+                                        CornerRadius(s * 0.08f))
         }
     }
 }
@@ -395,24 +429,35 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
                 }
             }
 
-            // actions
+            // actions: FFC (and AF on a camera with a focus motor) share the width; pause,
+            // snapshot and record are icons
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { vm.doFfc() }, enabled = vm.connected && !vm.ffcBusy,
                        modifier = Modifier.weight(1f).height(ACTION_H), contentPadding = PaddingValues(4.dp)) {
                     Text(stringResource(R.string.ffc) + if (vm.ffcBusy) "…" else "",
                          maxLines = 1, softWrap = false) }
+                if (vm.canFocus) {
+                    Button(onClick = { vm.doAutoFocus() }, enabled = vm.connected && !vm.afBusy,
+                           modifier = Modifier.weight(1f).height(ACTION_H), contentPadding = PaddingValues(4.dp)) {
+                        Text("AF" + if (vm.afBusy) "…" else "", maxLines = 1, softWrap = false) }
+                }
                 Button(onClick = { vm.paused = !vm.paused }, enabled = vm.connected,
-                       modifier = Modifier.weight(1f).height(ACTION_H), contentPadding = PaddingValues(4.dp)) {
-                    Text(stringResource(if (vm.paused) R.string.resume else R.string.pause)) }
+                       modifier = Modifier.width(ICON_W).height(ACTION_H), contentPadding = PaddingValues(0.dp)) {
+                    ActionGlyph(if (vm.paused) Glyph.PLAY else Glyph.PAUSE, LocalContentColor.current,
+                                stringResource(if (vm.paused) R.string.resume else R.string.pause)) }
                 FilledTonalButton(onClick = { vm.takeScreenshot() }, enabled = fr != null,
-                                  modifier = Modifier.weight(1f).height(ACTION_H),
-                                  contentPadding = PaddingValues(4.dp)) { Text(stringResource(R.string.snap)) }
-                Button(onClick = { vm.toggleRecording() }, enabled = fr != null || vm.recording,
+                                  modifier = Modifier.width(ICON_W).height(ACTION_H),
+                                  contentPadding = PaddingValues(0.dp)) {
+                    ActionGlyph(Glyph.CAMERA, LocalContentColor.current, stringResource(R.string.snap)) }
+                val canRec = fr != null || vm.recording
+                Button(onClick = { vm.toggleRecording() }, enabled = canRec,
                        colors = ButtonDefaults.buttonColors(
                            containerColor = if (vm.recording) Color(0xFFDA3633) else Color(0xFF5A2E2E),
                            contentColor = Color.White),
-                       modifier = Modifier.weight(1f).height(ACTION_H), contentPadding = PaddingValues(4.dp)) {
-                    Text(stringResource(if (vm.recording) R.string.stop else R.string.rec)) }
+                       modifier = Modifier.width(ICON_W).height(ACTION_H), contentPadding = PaddingValues(0.dp)) {
+                    if (vm.recording) ActionGlyph(Glyph.STOP, LocalContentColor.current, stringResource(R.string.stop))
+                    else ActionGlyph(Glyph.RECORD, if (canRec) HOT else LocalContentColor.current,
+                                     stringResource(R.string.rec)) }
             }
 
         }
@@ -918,6 +963,13 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                 }
             }
             Text(stringResource(R.string.readout_rate_hint), color = DIM, fontSize = 9.sp)
+        }
+        if (vm.canFocus) Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(vm.autoFocus, onCheckedChange = { vm.autoFocus = it })
+                Text(stringResource(R.string.auto_focus), color = FG)
+            }
+            Text(stringResource(R.string.auto_focus_hint), color = DIM, fontSize = 9.sp)
         }
 
         HorizontalDivider(color = Color(0xFF30363D))

@@ -35,6 +35,8 @@
     <string name="readout_rate">溫度數值更新頻率</string>
     <string name="readout_rate_live">即時</string>
     <string name="readout_rate_hint">MIN / MAX / CTR / ROI 數字多久更新一次。標記位置仍每幀移動；拍照與錄影不受影響。</string>
+    <string name="auto_focus">自動對焦</string>
+    <string name="auto_focus_hint">連線後、以及鏡頭轉到新場景並停穩時自動對焦；FFC 旁的 AF 可隨時手動對焦。</string>
     <string name="rotate">旋轉</string>
     <string name="mirror">鏡像 ↔</string>
     <string name="emissivity">發射率 ε</string>
@@ -169,6 +171,8 @@
     <string name="st_requesting_usb">正在要求 USB 權限…</string>
     <string name="st_ffc_done">FFC 完成</string>
     <string name="st_ffc_failed">FFC 失敗</string>
+    <string name="st_af_done">自動對焦完成</string>
+    <string name="st_af_failed">自動對焦失敗</string>
     <string name="st_cali_download">正在從相機下載校正檔… %1$d%%</string>
     <string name="fusion_dump">存融合除錯資料，連存 10 幀（已存 %1$d 組）</string>
     <string name="n_fusion_dumped">已存融合除錯資料第 %1$d 組</string>
