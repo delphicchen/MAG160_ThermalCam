@@ -35,9 +35,13 @@
     <string name="download_sr_model">下载 %1$s 的超分模型（%2$s MB）</string>
     <string name="sr_downloading">正在下载超分模型… %1$s / %2$s MB</string>
     <string name="readout_rate">温度数值刷新频率</string>
-    <string name="readout_rate_hint">MIN / MAX / CTR / ROI 数字与最高 / 最低点标记多久刷新一次。拍照和录像不受影响。</string>
+    <string name="readout_rate_hint">0.1 – 10 Hz：MIN / MAX / CTR / ROI 数字与最高 / 最低点标记多久刷新一次（0.5 = 每 2 秒）。拍照和录像不受影响。</string>
     <string name="auto_focus">自动对焦</string>
     <string name="auto_focus_hint">连接后、以及镜头转到新场景并停稳时自动对焦；打档刷新旁的 AF 可随时对焦，音量键手动对焦（上往远、下往近；按一下走一步，按住每 0.3 秒一步）。</string>
+    <string name="module_shutter">模组快门（测试）</string>
+    <string name="shutter_open">快门开</string>
+    <string name="shutter_close">快门关</string>
+    <string name="module_shutter_hint">Debug 测试用：只动快门片，不改模组设置。结果显示在 Debug 画面（shutter ret）。</string>
     <string name="rotate">旋转</string>
     <string name="mirror">镜像 ↔</string>
     <string name="emissivity">发射率 ε</string>
@@ -174,6 +178,7 @@
     <string name="st_ffc_failed">打档刷新失败</string>
     <string name="st_af_done">自动对焦完成</string>
     <string name="st_af_failed">自动对焦失败</string>
+    <string name="st_shutter">快门指令：%1$s</string>
     <string name="n_focus_near">对焦往近</string>
     <string name="n_focus_far">对焦往远</string>
     <string name="n_focus_failed">手动对焦失败</string>

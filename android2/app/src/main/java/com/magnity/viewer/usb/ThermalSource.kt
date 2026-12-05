@@ -80,6 +80,10 @@ interface ThermalSource {
     /** Move the focus one step nearer or farther ([fine]: the small step, which a MobIR 2S
      *  ignores); a USB command, call off the main thread. True when the camera took it. */
     fun focusStep(near: Boolean, fine: Boolean): Boolean = false
+
+    /** Open or close the module's shutter by hand (MobIR, a debug test); a USB command,
+     *  call off the main thread. True when the camera took it. */
+    fun shutter(open: Boolean): Boolean = false
 }
 
 /**

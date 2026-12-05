@@ -104,6 +104,7 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
     @Volatile private var claimed = ""
     @Volatile private var rangeRet: Int? = null
     @Volatile private var afRet: Int? = null
+    @Volatile private var shutterRet: String? = null
 
     // frozen-stream check (SDK thread; the counts for [diag])
     private var prevY16Hash = 0L
@@ -252,8 +253,8 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
             "fw $fwText · sn $snText\nraw $rawLen B · same $rawSame\n" +
             "y16 $y16Min..$y16Max · same $sameFrames" +
             (if (fz == 0L) "" else " · frozen %.1f s".format((SystemClock.elapsedRealtime() - fz) / 1000f)) +
-            "\nmatrix ret=$matrixRet %.1f ms · range ret=%s · af ret=%s"
-                .format(matrixMs, rangeRet ?: "-", afRet ?: "-")
+            "\nmatrix ret=$matrixRet %.1f ms · range ret=%s · af ret=%s · shutter ret=%s"
+                .format(matrixMs, rangeRet ?: "-", afRet ?: "-", shutterRet ?: "-")
     }
 
     override fun sensorTemp(): Int? = null
@@ -301,6 +302,19 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         p != null && cmd.withLock { p.setMeasureParams(handle, EnumParamType.SHUTTER_NOW, "") >= 0 }
     } catch (t: Throwable) {
         Log.e(TAG, "SHUTTER_NOW failed", t); false
+    }
+
+    /** SHUTTER_OPEN / SHUTTER_CLOSE (2.15.8 test, the 2S whose frames froze): the native
+     *  side sends USB command 59 / 60 (module codes 113 / 112) — the shutter blade only,
+     *  nothing is stored. A module that believes its shutter is shut may freeze its output. */
+    override fun shutter(open: Boolean): Boolean = try {
+        val p = proxy
+        if (p == null) false
+        else cmd.withLock {
+            p.setMeasureParams(handle, if (open) EnumParamType.SHUTTER_OPEN else EnumParamType.SHUTTER_CLOSE, "")
+        }.also { shutterRet = (if (open) "open " else "close ") + it } >= 0
+    } catch (t: Throwable) {
+        Log.e(TAG, "SHUTTER_${if (open) "OPEN" else "CLOSE"} failed", t); false
     }
 
     /** The SDK's device table marks the ZX05A modules (2S, 2T) as AF capable; the Plus
