@@ -108,6 +108,11 @@ SDK, and grew from there to other modules.
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
 
+### 2.15.4 — 2026-12-05
+- **SPOT only when you ask for it** — tap the SPOT readout to switch it on, then tap the picture for a spot or drag for an area; touching the picture otherwise does nothing. Tap SPOT again to switch it off.
+- **Playback looks like the live view** — `.mgt` captures are drawn with the same temporal denoise and upscaling (Thermal SR with the frames before, Anime4K, bicubic or native) as the live view; the numbers are still the recorded ones.
+- **Manual focus with the volume keys (MobIR 2S / 2T)** — up focuses farther, down nearer; a press is a fine step, holding moves in big steps, and the lens position is shown. Elsewhere the volume keys work as usual.
+
 ### 2.15.3 — 2026-12-05
 - **MobIR 2S ranges as in Guide's own app** — high gain −20…150 °C, low gain 100…600 °C (it showed −20…400 °C), or auto. The MobIR 2T has a single range, so its gain chip is gone.
 
