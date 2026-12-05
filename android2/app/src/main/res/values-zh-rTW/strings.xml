@@ -33,8 +33,7 @@
     <string name="download_sr_model">下載 %1$s 的 Thermal SR 模型（%2$s MB）</string>
     <string name="sr_downloading">正在下載 SR 模型… %1$s / %2$s MB</string>
     <string name="readout_rate">溫度數值更新頻率</string>
-    <string name="readout_rate_live">即時</string>
-    <string name="readout_rate_hint">MIN / MAX / CTR / ROI 數字多久更新一次。標記位置仍每幀移動；拍照與錄影不受影響。</string>
+    <string name="readout_rate_hint">MIN / MAX / CTR / ROI 數字與最高 / 最低點標記多久更新一次。拍照與錄影不受影響。</string>
     <string name="auto_focus">自動對焦</string>
     <string name="auto_focus_hint">連線後、以及鏡頭轉到新場景並停穩時自動對焦；FFC 旁的 AF 可隨時對焦，音量鍵手動對焦（上往遠、下往近；按一下走一步，按住每 0.3 秒一步）。</string>
     <string name="rotate">旋轉</string>

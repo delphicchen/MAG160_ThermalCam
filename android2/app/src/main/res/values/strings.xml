@@ -34,8 +34,7 @@
     <string name="download_sr_model">Download Thermal SR model for %1$s (%2$s MB)</string>
     <string name="sr_downloading">Downloading SR model… %1$s / %2$s MB</string>
     <string name="readout_rate">Readout refresh</string>
-    <string name="readout_rate_live">Live</string>
-    <string name="readout_rate_hint">How often the MIN / MAX / CTR / ROI numbers change. The markers still move every frame; snapshots and recordings are unaffected.</string>
+    <string name="readout_rate_hint">How often the MIN / MAX / CTR / ROI numbers and the MAX / MIN markers change. Snapshots and recordings are unaffected.</string>
     <string name="auto_focus">Autofocus</string>
     <string name="auto_focus_hint">Focuses after connecting and when the camera holds still on a new scene; AF next to FFC focuses at once, the volume keys by hand (up farther, down nearer; a press is one step, hold to keep stepping).</string>
     <string name="rotate">Rotate</string>

@@ -31,19 +31,18 @@ import kotlin.math.roundToInt
  *     orientation; the viewer rotates and mirrors)
  *  4. `measureTempMatrix` → °C per pixel
  *
- * Gain = the SDK's measurement range (`EnumITARange` ordinal): industrial low (the SDK
- * demo's default, −20…150 °C) for HIGH, custom range 1 (100…600 °C) for LOW. Like the
- * demo, range, emissivity and rotation are (re)sent once frames flow — the module ignores
- * them before that.
+ * Gain = the module's measurement range: 0 (−20…150 °C) for HIGH, 1 (100…600 °C) for LOW.
+ * Range, emissivity and rotation are (re)sent once frames flow — the module ignores them
+ * before that. Up to 2.15.6 this sent `EnumITARange` ordinals (1 for HIGH, 3 for LOW), but
+ * in MODE_ASIC_Y16_2 the native `GuideManager::setRange` takes only 0 or 1 (anything else:
+ * −1, nothing sent) and treats any non-zero range as the high one: HIGH put a 2S in its
+ * 100…600 °C range — what a 2S read flat at 31.8 °C after a while (12-05), while Guide's
+ * app, which sets range 0, still saw a picture. The SDK's own demo never sets a range on a
+ * ZX05A (its range call is for the ZX11A only).
  *
- * Seen on a 2S (12-05): picture and readings work. Not yet confirmed: that ordinal 3 is
- * the 100…600 °C range (the SDK lists the 2S's two ranges as 1 and 3; Guide's app offers
- * two), and autofocus.
- *
- * After a while of use a 2S once froze: callbacks kept coming, every frame the same, one
- * value (31.8 °C) everywhere — the SDK stuck somewhere inside. [frozenSince] reports that
- * so the viewer can shutter and reconnect; commands to the module go out one at a time
- * ([cmd]) in case two at once (AF + FFC, say) are what upset it.
+ * Should a picture still freeze (callbacks coming, every frame the same, or one value
+ * everywhere), [frozenSince] reports it so the viewer can shutter and reconnect; commands
+ * to the module go out one at a time ([cmd]).
  */
 class MobirSource(val device: UsbDevice) : ThermalSource {
 
@@ -52,11 +51,11 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         const val W = 256
         const val H = 192
         private const val FPS = 25
-        /** `EnumITARange` ordinals the SDK's `ZX05A2SConfig` lists for the 2S: 1 industrial
-         *  low (the demo's pick) and 3 custom range 1 — Guide's app offers −20…150 °C and
-         *  100…600 °C. The 2T's config lists 0 human body and 1 only: it stays at 1. */
-        private const val RANGE_LOW_TEMP = 1
-        private const val RANGE_HIGH_TEMP = 3
+        /** The module's ranges as the native `setRange` takes them in MODE_ASIC_Y16_2: 0 the
+         *  normal one (Guide's app: −20…150 °C), 1 the high one (100…600 °C). The 2T (one
+         *  range, no gain chip) is never sent one. */
+        private const val RANGE_NORMAL = 0
+        private const val RANGE_HIGH = 1
 
         /** USB product names of the ZX05A modules, as the SDK's `DeviceType` spells them
          *  ("MoblR" with a lower-case L is the SDK's own spelling) plus the correct one. */
@@ -257,9 +256,11 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         return applyGain(p, g)
     }
 
-    private fun applyGain(p: ZX05AGuideInterfaceProxy, g: Gain): Boolean = try {
+    private fun applyGain(p: ZX05AGuideInterfaceProxy, g: Gain): Boolean = if (is2T) true else try {
+        // the native side compares with the range the module reports (parsed before each
+        // frame reaches us): the same one is a no-op, another goes out as USB command 5
         val r = cmd.withLock {
-            p.setMeasureRange(handle, if (g == Gain.HIGH) RANGE_LOW_TEMP else RANGE_HIGH_TEMP)
+            p.setMeasureRange(handle, if (g == Gain.HIGH) RANGE_NORMAL else RANGE_HIGH)
         }
         rangeRet = r
         r >= 0

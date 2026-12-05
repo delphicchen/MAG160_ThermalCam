@@ -326,9 +326,10 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     /** DDE on the display ([DetailEnhance]); palette no longer linear in °C while on. */
     var detailEnhance by pref("detail_enhance", false)
     var showMaxRoi by pref("show_max", true)
-    /** How often the on-screen MIN / MAX / CTR / ROI numbers change, per second; 0 = every
-     *  frame. The markers still move every frame and captures stay per frame ([readingsOf]). */
-    var readoutHz by pref("readout_hz", 0)
+    /** How long the on-screen MIN / MAX / CTR / ROI numbers hold, in ms: 500 / 1000 / 2000
+     *  (2, 1 or 0.5 Hz; every frame was too fast to read). The MAX / MIN markers move at
+     *  the same pace; captures stay per frame ([readingsOf]). */
+    var readoutMs by pref("readout_ms", 1000)
     /** Focus by itself (MobIR 2S / 2T): after connecting, and when the camera holds still
      *  on a new scene ([autoFocusStep]). */
     var autoFocus by pref("auto_focus", true)
@@ -450,15 +451,15 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     /** The last real frame on screen: what captures take while an in-between frame shows
      *  (that frame carries this one's readouts anyway). */
     @Volatile var lastRealFrame: FrameResult? = null; private set
-    /** The real frame the on-screen numbers come from, renewed at [readoutHz]. */
+    /** The real frame the on-screen numbers come from, renewed every [readoutMs]. */
     private var readFrame by mutableStateOf<FrameResult?>(null)
     @Volatile private var readAtNs = 0L
 
     /** What the readouts and the image's labels read for [fr]: [fr] itself, or with
-     *  [readoutHz] set the frame held since the last refresh — if it has [fr]'s grid. */
+     *  [readoutMs] set the frame held since the last refresh — if it has [fr]'s grid. */
     fun readingsOf(fr: FrameResult?): FrameResult? {
         val held = readFrame
-        return if (fr != null && held != null && readoutHz > 0 && !fr.videoOnly &&
+        return if (fr != null && held != null && readoutMs > 0 && !fr.videoOnly &&
                    !held.videoOnly && held.w == fr.w && held.h == fr.h) held else fr
     }
 
@@ -1609,7 +1610,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 // frames still coming but frozen (a MobIR 2S after a while, 12-05): FFC
                 // once, then reconnect
-                val fz = sdk.frozenSince
+                // (not in a low-gain range: a scene below its floor may read flat for real)
+                val fz = if (gainNow == Gain.LOW && gainSpans.isNotEmpty()) 0L else sdk.frozenSince
                 if (fz == 0L) frozenFfcSent = false
                 else {
                     val nowE = android.os.SystemClock.elapsedRealtime()
@@ -1774,9 +1776,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         if (real) {
             lastRealFrame = fr
             val held = readFrame
-            val hz = readoutHz
-            if (hz <= 0 || held == null || held.w != fr.w || held.h != fr.h ||
-                held.videoOnly != fr.videoOnly || now - readAtNs >= 1_000_000_000L / hz) {
+            val ms = readoutMs
+            if (ms <= 0 || held == null || held.w != fr.w || held.h != fr.h ||
+                held.videoOnly != fr.videoOnly || now - readAtNs >= ms * 1_000_000L) {
                 readFrame = fr; readAtNs = now
             }
         }
