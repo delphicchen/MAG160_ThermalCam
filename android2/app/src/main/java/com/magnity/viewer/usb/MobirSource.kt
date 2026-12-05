@@ -30,11 +30,13 @@ import kotlin.math.roundToInt
  *  4. `measureTempMatrix` → °C per pixel
  *
  * Gain = the SDK's measurement range (`EnumITARange` ordinal): industrial low (the SDK
- * demo's default) for HIGH, industrial high for LOW. Like the demo, range, emissivity and
- * rotation are (re)sent once frames flow — the module ignores them before that.
+ * demo's default, −20…150 °C) for HIGH, custom range 1 (100…600 °C) for LOW. Like the
+ * demo, range, emissivity and rotation are (re)sent once frames flow — the module ignores
+ * them before that.
  *
- * Untested on hardware: the USB id (matched by product name), the ranges' exact spans,
- * and whether the Y16 really comes unrotated at SET_ROTATION 0.
+ * Seen on a 2S (12-05): picture and readings work. Not yet confirmed: that ordinal 3 is
+ * the 100…600 °C range (the SDK lists the 2S's two ranges as 1 and 3; Guide's app offers
+ * two), and autofocus.
  */
 class MobirSource(val device: UsbDevice) : ThermalSource {
 
@@ -43,9 +45,11 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         const val W = 256
         const val H = 192
         private const val FPS = 25
-        /** `EnumITARange` ordinals: 0 human body, 1 industrial low, 2 industrial high. */
+        /** `EnumITARange` ordinals the SDK's `ZX05A2SConfig` lists for the 2S: 1 industrial
+         *  low (the demo's pick) and 3 custom range 1 — Guide's app offers −20…150 °C and
+         *  100…600 °C. The 2T's config lists 0 human body and 1 only: it stays at 1. */
         private const val RANGE_LOW_TEMP = 1
-        private const val RANGE_HIGH_TEMP = 2
+        private const val RANGE_HIGH_TEMP = 3
 
         /** USB product names of the ZX05A modules, as the SDK's `DeviceType` spells them
          *  ("MoblR" with a lower-case L is the SDK's own spelling) plus the correct one. */
@@ -56,8 +60,9 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
     }
 
     override val kind = "mobir2s"
-    /** MobIR 2S: 56° × 42° → 128 / tan(28°). */
-    override val focalPx = 240.7f
+    private val is2T = runCatching { device.productName }.getOrNull()?.contains("2T") == true
+    /** Guide's specs: 2S 7 mm lens, 25° → 128 / tan(12.5°); 2T 3.2 mm, 56° → 128 / tan(28°). */
+    override val focalPx = if (is2T) 240.7f else 577.4f
     override val width = W
     override val height = H
     override val fps = FPS
@@ -89,6 +94,7 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
     @Volatile private var matrixMs = 0f
     @Volatile private var claimed = ""
     @Volatile private var rangeRet: Int? = null
+    @Volatile private var afRet: Int? = null
 
     override fun open(context: Context, onCaliProgress: (Int) -> Unit) {
         val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -175,7 +181,8 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
 
     override fun diag(): String =
         "Guide ZX05A cb=$callbacks frame ${lastW}x$lastH y16=$lastY16Len claim=$claimed\n" +
-            "matrix ret=$matrixRet %.1f ms · range ret=%s".format(matrixMs, rangeRet ?: "-")
+            "matrix ret=$matrixRet %.1f ms · range ret=%s · af ret=%s"
+                .format(matrixMs, rangeRet ?: "-", afRet ?: "-")
 
     override fun sensorTemp(): Int? = null
 
@@ -192,9 +199,10 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         Log.e(TAG, "SET_EMISS failed", t); false
     }
 
-    override fun gainSpan(g: Gain): ClosedFloatingPointRange<Float> = when (g) {
+    /** The 2S's two ranges as Guide's app lists them; the 2T has one (no gain chip). */
+    override fun gainSpan(g: Gain): ClosedFloatingPointRange<Float>? = if (is2T) null else when (g) {
         Gain.HIGH -> -20f..150f
-        Gain.LOW -> -20f..400f
+        Gain.LOW -> 100f..600f
     }
 
     override fun setGain(g: Gain): Boolean {
@@ -217,6 +225,38 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         p != null && p.setMeasureParams(handle, EnumParamType.SHUTTER_NOW, "") >= 0
     } catch (t: Throwable) {
         Log.e(TAG, "SHUTTER_NOW failed", t); false
+    }
+
+    /** The SDK's device table marks the ZX05A modules (2S, 2T) as AF capable; the Plus
+     *  models are not ZX05A and never come here. */
+    override val canFocus = true
+
+    /** `AUTO_FOCUS` with 0, as the SDK demo's tap on the picture does. The demo goes through
+     *  lib_temp's wrapper, which for a ZX05A turns every image parameter into SET_ROTATION,
+     *  so this is the zm04c call the wrapper was meant to make. */
+    override fun autoFocus(): Boolean = try {
+        val p = proxy
+        if (p == null || !configured) false
+        else p.setImageParamsInt(handle, EnumImgParamType.AUTO_FOCUS, 0).also { afRet = it } >= 0
+    } catch (t: Throwable) {
+        Log.e(TAG, "AUTO_FOCUS failed", t); false
+    }
+
+    /** AF_NEAR / AF_FAR (coarse, USB command 52) and AF_FINE_NEAR / AF_FINE_FAR (command
+     *  53): the library builds the direction into the command and ignores the value. A 2S
+     *  moves on the coarse step only (field test 12-05). */
+    override fun focusStep(near: Boolean, fine: Boolean): Boolean = try {
+        val p = proxy
+        val t = when {
+            fine && near -> EnumImgParamType.AF_FINE_NEAR
+            fine -> EnumImgParamType.AF_FINE_FAR
+            near -> EnumImgParamType.AF_NEAR
+            else -> EnumImgParamType.AF_FAR
+        }
+        if (p == null || !configured) false
+        else p.setImageParamsInt(handle, t, 0).also { afRet = it } >= 0
+    } catch (t: Throwable) {
+        Log.e(TAG, "focus step failed", t); false
     }
 
     override fun stop() {

@@ -145,6 +145,16 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         private const val GAIN_DOWN_SHARE = 0.95f
         private const val GAIN_TRIGGER_MS = 5000L
         private const val GAIN_HOLD_MS = 7000L
+        // auto AF (autoFocusStep)
+        private const val AF_GRID = 8
+        private const val AF_SETTLE_MS = 2500L
+        private const val AF_STILL_MS = 1000L
+        private const val AF_GAP_MS = 4000L
+        private const val AF_STILL = 0.04f
+        private const val AF_SCENE = 0.15f
+        private const val AF_MIN_SPAN_C = 3f
+        /** Manual focus (volume keys): the shortest gap between two steps. */
+        private const val FOCUS_STEP_MS = 300L
         /** .mgt frames waiting for the writer thread before new ones are dropped (~2 s). */
         private const val THERMAL_BACKLOG_MAX = 50
         private const val ST_IN = 0; private const val ST_DN = 1; private const val ST_RNG = 2
@@ -313,6 +323,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     /** How often the on-screen MIN / MAX / CTR / ROI numbers change, per second; 0 = every
      *  frame. The markers still move every frame and captures stay per frame ([readingsOf]). */
     var readoutHz by pref("readout_hz", 0)
+    /** Focus by itself (MobIR 2S / 2T): after connecting, and when the camera holds still
+     *  on a new scene ([autoFocusStep]). */
+    var autoFocus by pref("auto_focus", true)
     var showMinRoi by pref("show_min", true)
     var showCenter by pref("show_center", true)
     /** Target emissivity handed to the SDK, (0, 1]; applied on connect and on change. */
@@ -413,12 +426,19 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     var spot: Pair<Int, Int>? by mutableStateOf(null)   // oriented (x,y), null = none
     /** Dragged area on the oriented grid (right/bottom exclusive); replaces [spot] and is
-     *  replaced by it — one ROI at a time. Cleared like SPOT: its readout or a long press. */
+     *  replaced by it — one ROI at a time. Cleared like SPOT: its readout, or a long press
+     *  while [spotOn]. */
     var roiBox: android.graphics.Rect? by mutableStateOf(null)
+
+    /** SPOT / ROI switched on from its readout: only then does a tap (SPOT) or a drag (ROI)
+     *  on the picture place one — a stray touch places nothing. */
+    var spotOn by mutableStateOf(false); private set
 
     fun setSpot(x: Int, y: Int) { roiBox = null; spot = x to y; refreshReadings() }
     fun setBox(r: android.graphics.Rect) { spot = null; roiBox = r; refreshReadings() }
     fun clearRoi() { spot = null; roiBox = null }
+    /** The SPOT readout: on (then tap or drag the picture), or off and cleared. */
+    fun toggleSpot() { if (spotOn) { spotOn = false; clearRoi() } else spotOn = true }
 
     var lastFrame by mutableStateOf<FrameResult?>(null); private set
     /** The last real frame on screen: what captures take while an in-between frame shows
@@ -441,6 +461,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         lastRealFrame?.let { readFrame = it; readAtNs = System.nanoTime() }
     }
     var ffcBusy by mutableStateOf(false); private set
+    /** The connected camera has a focus motor (MobIR 2S / 2T): the AF button shows. */
+    var canFocus by mutableStateOf(false); private set
+    var afBusy by mutableStateOf(false); private set
     /** °C span per gain of the connected camera; empty = it has one fixed range (MAG160,
      *  HIK) and the gain chip stays hidden. */
     var gainSpans by mutableStateOf<Map<Gain, ClosedFloatingPointRange<Float>>>(emptyMap()); private set
@@ -579,6 +602,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 sdk.start()
                 if (!sdk.setEmissivity(emissivity)) Log.w(TAG, "emissivity not applied on connect")
                 initGain()
+                afAt = 0L
+                canFocus = sdk.canFocus
                 connected = true
                 lastDevId = devKey(device)
                 currentDevice = device
@@ -622,10 +647,12 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         connected = false
         connectedUsb = null
         gainSpans = emptyMap()
+        canFocus = false
         lastFrame = null
         lastRealFrame = null
         readFrame = null
         fps = 0f; fpsWindowStart = 0L; fpsWindowFrames = 0
+        displayFps = 0f
         status = str(R.string.st_disconnected)
     }
 
@@ -638,6 +665,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         connected = false
         connectedUsb = null
         gainSpans = emptyMap()
+        canFocus = false
         // an unknown UVC device that never streamed is not a Tiny2C — don't loop on it
         currentDevice?.takeIf { !ThermalSources.isKnown(it) }?.let {
             rejectedCandidate = devKey(it)
@@ -690,6 +718,105 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 ffcBusy = false
             }
         }
+    }
+
+    /** One autofocus pass on a camera with a focus motor ([canFocus]). */
+    fun doAutoFocus() {
+        if (!connected || !canFocus || afBusy) return
+        afAt = android.os.SystemClock.elapsedRealtime()   // auto AF waits for the lens
+        viewModelScope.launch(Dispatchers.IO) {
+            afBusy = true
+            try {
+                val ok = sdk.autoFocus()
+                temporalFilter.requestReset()   // don't blend the blurred frames into the sharp ones
+                srHistoryReset = true
+                status = str(if (ok) R.string.st_af_done else R.string.st_af_failed)
+            } finally {
+                afBusy = false
+            }
+        }
+    }
+
+    private val focusBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** The volume keys focus by hand ([focusStep]): a camera with a focus motor is live on
+     *  screen (not a capture in playback). */
+    val volumeFocus: Boolean get() = connected && canFocus && playback == null
+
+    /** When the last manual focus step went out (elapsedRealtime ms). */
+    @Volatile private var focusStepAt = 0L
+
+    /** One manual focus step (volume keys): the coarse one — the fine one does not move a
+     *  2S. At most one per [FOCUS_STEP_MS], so holding a key steps at a pace one can stop
+     *  on instead of the key repeat's ~20/s, which ran past the focus. */
+    fun focusStep(near: Boolean) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!volumeFocus || now - focusStepAt < FOCUS_STEP_MS) return
+        if (!focusBusy.compareAndSet(false, true)) return
+        focusStepAt = now
+        // counts as a focus: auto AF leaves the hand-set one alone until the scene changes
+        afAt = now
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val ok = sdk.focusStep(near, fine = false)
+                notice = str(if (!ok) R.string.n_focus_failed
+                             else if (near) R.string.n_focus_near else R.string.n_focus_far)
+            } finally {
+                focusBusy.set(false)
+            }
+        }
+    }
+
+    /** When the last AF command went out (elapsedRealtime ms); 0 = none since connecting. */
+    @Volatile private var afAt = 0L
+    // auto AF, stage A thread only: the picture as block means ([afBlocks])
+    private var afRef: FloatArray? = null       // what the last AF focused on
+    private var afRefOf = -1L                   // the [afAt] that [afRef] belongs to
+    private var afAnchor: FloatArray? = null    // the start of the current still stretch
+    private var afStillSince = 0L
+
+    /**
+     * Auto AF, per frame on the stage A thread ([t]: the frame in °C, [w]×[h]). Focus once
+     * the picture holds still for [AF_STILL_MS] after connecting, and again when it holds
+     * still on a scene that differs from the one last focused on by [AF_SCENE] of its span
+     * (the camera was pointed elsewhere) — not within [AF_GAP_MS] of the last AF. Each AF
+     * gets [AF_SETTLE_MS] for the lens before the picture counts again.
+     */
+    private fun autoFocusStep(t: FloatArray, w: Int, h: Int) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val b = afBlocks(t, w, h)
+        val at = afAt
+        if (afBusy || (at != 0L && now - at < AF_SETTLE_MS)) { afAnchor = null; return }
+        if (at != 0L && afRefOf != at) { afRef = b; afRefOf = at; afAnchor = null; return }
+        val ref = if (at == 0L) null else afRef
+        val scale = maxOf(spreadOf(ref ?: b), AF_MIN_SPAN_C)
+        val anchor = afAnchor
+        if (anchor == null || meanAbsDiff(b, anchor) > AF_STILL * scale) {
+            afAnchor = b; afStillSince = now; return
+        }
+        if (now - afStillSince < AF_STILL_MS) return
+        val due = if (at == 0L) true
+                  else ref != null && now - at >= AF_GAP_MS && meanAbsDiff(b, ref) > AF_SCENE * scale
+        if (due) { afAnchor = null; doAutoFocus() }
+    }
+
+    /** [t] ([w]×[h]) as [AF_GRID]×[AF_GRID] block means. */
+    private fun afBlocks(t: FloatArray, w: Int, h: Int): FloatArray {
+        val g = AF_GRID
+        val sum = FloatArray(g * g); val cnt = IntArray(g * g)
+        for (y in 0 until h) {
+            val row = y * w; val by = y * g / h * g
+            for (x in 0 until w) { val k = by + x * g / w; sum[k] += t[row + x]; cnt[k]++ }
+        }
+        for (k in sum.indices) if (cnt[k] > 0) sum[k] /= cnt[k]
+        return sum
+    }
+
+    private fun spreadOf(a: FloatArray): Float = (a.maxOrNull() ?: 0f) - (a.minOrNull() ?: 0f)
+
+    private fun meanAbsDiff(a: FloatArray, b: FloatArray): Float {
+        var s = 0f
+        for (i in a.indices) s += abs(a[i] - b[i])
+        return s / a.size
     }
 
     // ---- gain (Tiny1C/1B, Tiny2C, MobIR) ------------------------------------------
@@ -1475,10 +1602,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 if (fc != lastSeen) { lastSeen = fc; lastSeenAt = now }
                 if (fc > 0L && !learnChecked) { learnChecked = true; learnTiny2c() }
 
-                // App in the background and not recording: nobody sees the picture, so no
-                // denoise / upscaling / interpolation (the phone used to stay warm). The
-                // camera keeps streaming, so the stall checks above still run.
-                if (!appVisible && !recording) {
+                // App in the background, or a capture open in playback, and not recording:
+                // nobody sees the live picture, so no denoise / upscaling / interpolation
+                // (the phone used to stay warm; playback gets the render thread to itself).
+                // The camera keeps streaming, so the stall checks above still run.
+                if ((!appVisible || playback != null) && !recording) {
                     hidden = true
                     lastProcessed = fc
                     delay(250)
@@ -1602,7 +1730,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private val interpMs = FloatArray(2)
     private var shownWindowStart = 0L
     private var shownWindowFrames = 0
-    private var displayFps = 0f
+    /** Frames/s on screen, interpolated ones included ([frameInterp]); present thread. */
+    var displayFps by mutableFloatStateOf(0f); private set
     /** Debug overlay line for the interpolation (written by the present thread). */
     @Volatile private var interpNote = ""
 
@@ -1752,6 +1881,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (autoGain) autoGainStep(above, below, oriented.size)
+        if (canFocus && autoFocus && connected) autoFocusStep(raw, ow, oh)
         if (debugOsd) {
             // frame-to-frame change: ~0 means the camera keeps sending the same picture
             prevRaw?.takeIf { it.size == raw.size }?.let { p ->
@@ -1900,9 +2030,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      * edges clean instead of blending palette colours. The pixels live in a reused
      * buffer (the upscaler's, or [pixBuf]); [finish] turns them into the frame's Bitmap.
      * [history]: the fields before this one, newest first, for a multi-frame model.
+     * [lut]: the palette (playback passes its own; the live γ may be AUTO's).
      */
     private fun render(field: FloatArray, w: Int, h: Int, lo: Float, hi: Float,
-                       history: List<FloatArray> = emptyList()): ArgbImage {
+                       history: List<FloatArray> = emptyList(),
+                       lut: IntArray = displayLut()): ArgbImage {
         if (ncnnReload) {                  // a model was imported/removed: reopen it
             ncnnReload = false
             runCatching { ncnn?.close() }
@@ -1920,7 +2052,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                                      (if (it.vulkan) "Vulkan" else "CPU") + " · " + str(srTierLabel(it.tier)))
                     }
                 if (u != null) {
-                    val img = u.render(field, w, h, lo, hi, displayLut(), history)
+                    val img = u.render(field, w, h, lo, hi, lut, history)
                     noteSrTimings(u)
                     srRendered = true
                     renderPath = "Thermal SR ${img.w}×${img.h}"
@@ -1939,8 +2071,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         if (k > 1 && upscaler == Upscaler.ANIME4K) {
             try {
                 val gpu = anime4k ?: Anime4kGpu(getApplication()).also { anime4k = it }
-                return gpu.render(field, w, h, lo, hi, if (k >= 4) 2 else 1,
-                                  displayLut())
+                return gpu.render(field, w, h, lo, hi, if (k >= 4) 2 else 1, lut)
                     .also { renderPath = "Anime4K ${it.w}×${it.h}" }
             } catch (e: Throwable) {
                 Log.e(TAG, "Anime4K GPU failed — falling back to bicubic", e)
@@ -1951,7 +2082,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         val src = if (k > 1) ImageOps.resizeBicubic(field, w, h, w * k, h * k) else field
-        val pal = displayLut()
+        val pal = lut
         if (pixBuf.size != src.size) pixBuf = IntArray(src.size)
         val img = pixBuf
         val inv = 255f / (hi - lo)
@@ -2447,6 +2578,27 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         playback?.close()
         playback = null
     }
+
+    /**
+     * Playback (.mgt): [field] through the live view's upscaler (the button's mode, model
+     * and size) on the render thread, coloured with [lut]. Returns the frame's own Bitmap —
+     * the upscaler reuses its pixel buffers.
+     */
+    suspend fun renderForPlayback(field: FloatArray, w: Int, h: Int, lo: Float, hi: Float,
+                                  history: List<FloatArray>, lut: IntArray): android.graphics.Bitmap =
+        kotlinx.coroutines.suspendCancellableCoroutine { c ->
+            val queued = runCatching {
+                renderExec.execute {
+                    if (!c.isActive) return@execute           // superseded by a newer frame
+                    c.resumeWith(runCatching {
+                        val img = render(field, w, h, lo, hi, history, lut)
+                        android.graphics.Bitmap.createBitmap(img.px, 0, img.w, img.w, img.h,
+                            android.graphics.Bitmap.Config.ARGB_8888)
+                    })
+                }
+            }
+            queued.exceptionOrNull()?.let { c.resumeWith(Result.failure(it)) }
+        }
 
     // ---- measurement ----------------------------------------------------------
 

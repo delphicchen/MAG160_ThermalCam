@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Keep values/, values-zh-rTW/ and values-zh-rCN/ in step: same names, same format args.
-     Product and measurement terms (MIN/MAX/SPOT, FFC, ε, Anime4K, Thermal SR, Bicubic, MSX,
+     Product and measurement terms (MIN/MAX/SPOT, FFC, ε, Anime4K, Thermal SR, Bicubic, MSX, IR, MEMC,
      ncnn, SDK) stay in English in every language — except here: zh-CN users asked for
      Chinese palette / upscaler names and 打档刷新 for FFC (labels.xml), so the sentences
      below use those. -->
@@ -37,6 +37,8 @@
     <string name="readout_rate">温度数值刷新频率</string>
     <string name="readout_rate_live">实时</string>
     <string name="readout_rate_hint">MIN / MAX / CTR / ROI 数字多久刷新一次。标记位置仍每帧移动；拍照和录像不受影响。</string>
+    <string name="auto_focus">自动对焦</string>
+    <string name="auto_focus_hint">连接后、以及镜头转到新场景并停稳时自动对焦；打档刷新旁的 AF 可随时对焦，音量键手动对焦（上往远、下往近；按一下走一步，按住每 0.3 秒一步）。</string>
     <string name="rotate">旋转</string>
     <string name="mirror">镜像 ↔</string>
     <string name="emissivity">发射率 ε</string>
@@ -111,7 +113,7 @@
     <string name="spatial_denoise">空间降噪</string>
     <string name="detail_enhance">细节增强（DDE）</string>
     <string name="detail_enhance_hint">只影响画面 — 颜色不再与温度成正比</string>
-    <string name="frame_interp">插帧 ×2</string>
+    <string name="frame_interp">补帧 ×2</string>
     <string name="frame_interp_hint">只影响画面 — 动态更顺，画面晚半帧；读数、截图、录像只用真实帧</string>
     <string name="spatial_off_sr">开启热成像超分时停用 —— 模型本身会降噪</string>
     <string name="sdk_test_title">原厂 SDK 测试（libcoresdk.so arm64）</string>
@@ -159,7 +161,7 @@
     <string name="frame_n">第 %1$d / %2$d 帧</string>
     <string name="prev">◀ 上一帧</string>
     <string name="next">下一帧 ▶</string>
-    <string name="help_playback">点画面读取温度，拖动框选读取区域平均，长按清除。\n色阶范围依每帧调整；数值是拍摄当时的绝对 °C。</string>
+    <string name="help_playback">点画面读取温度，拖动框选读取区域平均，长按清除。\n色阶范围依每帧调整；降噪与超分同实时画面。数值是拍摄当时的绝对 °C。</string>
     <string name="st_disconnected">未连接</string>
     <string name="st_uvc_needs_camera">UVC 相机 %1$s：Android 规定要先允许“相机”权限才能访问 USB —— 请点允许</string>
     <string name="st_uvc_camera_denied">相机权限被拒 —— 没有它 UVC 相机（Tiny2C）无法连接，请到系统设置的应用权限中开启</string>
@@ -171,6 +173,11 @@
     <string name="st_requesting_usb">正在请求 USB 权限…</string>
     <string name="st_ffc_done">打档刷新完成</string>
     <string name="st_ffc_failed">打档刷新失败</string>
+    <string name="st_af_done">自动对焦完成</string>
+    <string name="st_af_failed">自动对焦失败</string>
+    <string name="n_focus_near">对焦往近</string>
+    <string name="n_focus_far">对焦往远</string>
+    <string name="n_focus_failed">手动对焦失败</string>
     <string name="st_cali_download">正在从相机下载校准文件… %1$d%%</string>
     <string name="fusion_dump">保存融合调试数据，连存 10 帧（已存 %1$d 组）</string>
     <string name="n_fusion_dumped">已保存融合调试数据第 %1$d 组</string>

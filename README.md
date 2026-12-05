@@ -57,7 +57,7 @@ SDK, and grew from there to other modules.
 | 📱 **Works on Android 15+** | Runs where the factory MAG-Cx / MAG-Mx apps no longer do. |
 | 🌡️ **Real absolute temperature** | Straight from the factory SDK — fully corrected, no manual calibration. |
 | 📷 **Several modules, one app** | Magnity MAG160 / MAG-Mx, InfiRay **Tiny2C**, **Tiny1C** / **Tiny1B**, Guide **MobIR 2S** (256×192) and Hikvision **TB-4117** — plug one in and MagViewer recognises it. |
-| 🎯 **MIN / MAX / CTR / SPOT / ROI markers** | Find the hottest and coldest point instantly, read the centre crosshair, tap for a spot or drag a box for its mean, plus a live colour bar and a smoothly tracking auto range. |
+| 🎯 **MIN / MAX / CTR / SPOT / ROI markers** | Find the hottest and coldest point instantly, read the centre crosshair, switch SPOT on and tap for a spot or drag a box for its mean, plus a live colour bar and a smoothly tracking auto range. |
 | 🔍 **Detail enhancement (DDE)** | Optional commercial-camera look: local contrast and edges brought out, flat areas quieter — display only, readouts untouched. |
 | 🎞️ **Frame interpolation ×2** | Optional: an in-between frame from optical flow on the thermal field doubles the picture rate — display only; readouts, snapshots and recordings use real frames. |
 | 🧠 **Multi-frame Thermal SR (v6)** | The built-in super-resolution reads the current frame and the two before it: about 0.2 dB closer to the ground truth than the single-frame v5 on held-out thermal frames and ~2 % sharper at edges on real MAG160 frames. A range guard keeps it from drawing any spot hotter or colder than what the sensor read around it. v5 is saved in `sr_train/models/v5/`. |
@@ -66,7 +66,7 @@ SDK, and grew from there to other modules.
 | ✨ **Anime4K GPU upscaling** | Sharp, clean display with a real-time CNN shader. |
 | 📸 **Snapshots** | One tap saves a PNG. |
 | 🎬 **Video recording** | Hardware **HEVC/H.265** encoding with automatic H.264 fallback. |
-| 🌡️ **Temperature captures** | Snapshots and recordings can also save a `.mgt` file holding every pixel's °C — reopen it in the app and read any position, in any frame. |
+| 🌡️ **Temperature captures** | Snapshots and recordings can also save a `.mgt` file holding every pixel's °C — reopen it in the app and read any position, in any frame, drawn with the same denoise and upscaling as the live view. |
 | 🔀 **Visible-light fusion (beta)** | Overlay the phone camera's edges on the thermal image (MSX-style), blend, or search in the wide visible view (with see-through +/− buttons that zoom in around the thermal image) — with alignment calibrated at several distances, a calibration wizard (simple: enter the lens spacing from a ruler and align far and near, no distances to measure; advanced: a fit over several measured distances), auto distance from centre-weighted lens focus (with a crosshair showing the patch it measures), and calibration export/import. |
 | 📍 **Optional geo-tag** | Stamp precise GPS location into snapshots and videos — off until you turn it on. |
 | 🌐 **Interface language** | English, 繁體中文 or 简体中文, switched in the drawer (or follow the system). |
@@ -107,6 +107,26 @@ SDK, and grew from there to other modules.
 
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
+
+### 2.15.5 — 2026-12-05
+- **MobIR 2S manual focus that you can stop on** — a volume key press now moves the lens one step (the 2S ignored the finer step 2.15.4 used for a press), and holding a key steps every 0.3 s instead of racing past the focus. The notice no longer shows a lens position (the module does not report one).
+
+### 2.15.4 — 2026-12-05
+- **SPOT only when you ask for it** — tap the SPOT readout to switch it on, then tap the picture for a spot or drag for an area; touching the picture otherwise does nothing. Tap SPOT again to switch it off.
+- **Playback looks like the live view** — `.mgt` captures are drawn with the same temporal denoise and upscaling (Thermal SR with the frames before, Anime4K, bicubic or native) as the live view; the numbers are still the recorded ones.
+- **Manual focus with the volume keys (MobIR 2S / 2T)** — up focuses farther, down nearer; a press is a fine step, holding moves in big steps, and the lens position is shown. Elsewhere the volume keys work as usual.
+
+### 2.15.3 — 2026-12-05
+- **MobIR 2S ranges as in Guide's own app** — high gain −20…150 °C, low gain 100…600 °C (it showed −20…400 °C), or auto. The MobIR 2T has a single range, so its gain chip is gone.
+
+### 2.15.2 — 2026-12-05
+- **Autofocus for the Guide MobIR 2S / 2T** — the 2S has a motorised lens, which MagViewer never drove, so its picture stayed blurry. Now it focuses after connecting and whenever the camera holds still on a new scene (menu: Autofocus), and the **AF** button next to FFC focuses at once.
+- **Pause, snapshot and record are icons**, making room for AF.
+- MobIR 2S: low gain uses the range the SDK lists for the 2S, and visible fusion uses the 2S's 25° lens (it had the 2T's 56°).
+
+### 2.15.1 — 2026-12-05
+- **Two frame rates while frame interpolation is on** — beside the readouts, `IR` is the thermal camera's frame rate and `MEMC` the rate on screen, in-between frames included.
+- Simplified Chinese: frame interpolation is now called 补帧 (was 插帧).
 
 ### 2.15 — 2026-12-05
 - **Gain switch for the InfiRay Tiny1C / Tiny1B / Tiny2C** — a chip above the picture picks high gain (finer, up to ~150 °C), low gain (up to ~550 °C) or auto, which switches like InfiRay's own app: low gain when 10 % of the picture stays above 130 °C for 5 s, back to high when 95 % stays below 110 °C. Remembered per camera; the manual range slider follows the gain's span.

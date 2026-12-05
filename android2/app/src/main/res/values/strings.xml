@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Keep values/, values-zh-rTW/ and values-zh-rCN/ in step: same names, same format args.
-     Product and measurement terms (MIN/MAX/SPOT, FFC, ε, Anime4K, Thermal SR, Bicubic, MSX,
+     Product and measurement terms (MIN/MAX/SPOT, FFC, ε, Anime4K, Thermal SR, Bicubic, MSX, IR, MEMC,
      ncnn, SDK) stay in English in every language. Palette / upscaler names live in
      labels.xml: Chinese for zh-CN only (asked for by its users), English elsewhere. -->
 <resources>
@@ -36,6 +36,8 @@
     <string name="readout_rate">Readout refresh</string>
     <string name="readout_rate_live">Live</string>
     <string name="readout_rate_hint">How often the MIN / MAX / CTR / ROI numbers change. The markers still move every frame; snapshots and recordings are unaffected.</string>
+    <string name="auto_focus">Autofocus</string>
+    <string name="auto_focus_hint">Focuses after connecting and when the camera holds still on a new scene; AF next to FFC focuses at once, the volume keys by hand (up farther, down nearer; a press is one step, hold to keep stepping).</string>
     <string name="rotate">Rotate</string>
     <string name="mirror">Mirror ↔</string>
     <string name="emissivity">Emissivity ε</string>
@@ -158,7 +160,7 @@
     <string name="frame_n">frame %1$d / %2$d</string>
     <string name="prev">◀ prev</string>
     <string name="next">next ▶</string>
-    <string name="help_playback">Tap the image to read a temperature, drag a box for its mean, long-press to clear.\nColour range follows each frame; the numbers are absolute °C as captured.</string>
+    <string name="help_playback">Tap the image to read a temperature, drag a box for its mean, long-press to clear.\nColour range follows each frame; denoise and upscaling as in the live view. The numbers are absolute °C as captured.</string>
     <string name="st_disconnected">disconnected</string>
     <string name="st_uvc_needs_camera">UVC camera %1$s: Android needs the Camera permission before it allows USB access — tap Allow</string>
     <string name="st_uvc_camera_denied">Camera permission denied — a UVC camera (Tiny2C) cannot connect without it; turn it on in the app\'s system settings</string>
@@ -170,6 +172,11 @@
     <string name="st_requesting_usb">requesting USB permission…</string>
     <string name="st_ffc_done">FFC done</string>
     <string name="st_ffc_failed">FFC failed</string>
+    <string name="st_af_done">Autofocus done</string>
+    <string name="st_af_failed">Autofocus failed</string>
+    <string name="n_focus_near">Focus nearer</string>
+    <string name="n_focus_far">Focus farther</string>
+    <string name="n_focus_failed">Focus step failed</string>
     <string name="st_cali_download">Downloading calibration from the camera… %1$d%%</string>
     <string name="fusion_dump">Save fusion debug burst, 10 frames (%1$d saved)</string>
     <string name="n_fusion_dumped">Fusion debug burst #%1$d saved</string>

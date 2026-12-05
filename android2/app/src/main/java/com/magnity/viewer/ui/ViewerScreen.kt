@@ -22,10 +22,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -44,6 +46,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -77,6 +81,7 @@ internal val HAL_AF = Color(0xFF39C5CF)
 
 /** Height of the action and bottom-row buttons (Material's default is 40). */
 private val ACTION_H = 36.dp
+private val ICON_W = 52.dp
 
 @Composable
 fun ViewerScreen(vm: ViewerViewModel = viewModel()) {
@@ -181,6 +186,35 @@ private fun GainChip(vm: ViewerViewModel) {
                     leadingIcon = { Text(if (vm.gainMode == m) "✓" else "", color = ACCENT) },
                     onClick = { vm.chooseGain(m); open = false })
             }
+        }
+    }
+}
+
+private enum class Glyph { PAUSE, PLAY, CAMERA, RECORD, STOP }
+
+/** The action row's icons, drawn (the app carries no icon library); [desc] is what a
+ *  screen reader says. */
+@Composable
+private fun ActionGlyph(g: Glyph, tint: Color, desc: String) {
+    Canvas(Modifier.size(18.dp).semantics { contentDescription = desc }) {
+        val s = size.minDimension
+        when (g) {
+            Glyph.PAUSE -> {
+                drawRect(tint, Offset(s * 0.18f, s * 0.1f), Size(s * 0.24f, s * 0.8f))
+                drawRect(tint, Offset(s * 0.58f, s * 0.1f), Size(s * 0.24f, s * 0.8f))
+            }
+            Glyph.PLAY -> drawPath(Path().apply {
+                moveTo(s * 0.22f, s * 0.08f); lineTo(s * 0.9f, s * 0.5f); lineTo(s * 0.22f, s * 0.92f); close()
+            }, tint)
+            Glyph.CAMERA -> {
+                drawRect(tint, Offset(s * 0.32f, s * 0.12f), Size(s * 0.36f, s * 0.16f))
+                drawRoundRect(tint, Offset(s * 0.05f, s * 0.26f), Size(s * 0.9f, s * 0.62f),
+                              CornerRadius(s * 0.1f), style = Stroke(s * 0.1f))
+                drawCircle(tint, s * 0.17f, Offset(s * 0.5f, s * 0.57f))
+            }
+            Glyph.RECORD -> drawCircle(tint, s * 0.4f, Offset(s * 0.5f, s * 0.5f))
+            Glyph.STOP -> drawRoundRect(tint, Offset(s * 0.15f, s * 0.15f), Size(s * 0.7f, s * 0.7f),
+                                        CornerRadius(s * 0.08f))
         }
     }
 }
@@ -334,21 +368,34 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
             Readout("MIN", rd?.tempMin, COLD, vm.showMinRoi) { vm.showMinRoi = !vm.showMinRoi }
             Readout("MAX", rd?.tempMax, HOT, vm.showMaxRoi) { vm.showMaxRoi = !vm.showMaxRoi }
             Readout("CTR", vm.centerCelsius(rd), ACCENT, vm.showCenter) { vm.showCenter = !vm.showCenter }
-            // tap the image: SPOT (one pixel); drag: ROI (mean of the box); tap here: clear
+            // tap here to switch SPOT on, then tap the image: SPOT (one pixel), drag: ROI
+            // (mean of the box); tap here again: off and cleared
             Readout(if (vm.roiBox != null) "ROI" else "SPOT", vm.roiCelsius(rd), Color.White,
-                    vm.spot != null || vm.roiBox != null) { vm.clearRoi() }
+                    vm.spotOn) { vm.toggleSpot() }
             Spacer(Modifier.weight(1f))
             // stacked so four readouts still fit one row on a ~390 dp phone
             // no wrapping: a wide readout used to push ε onto a second line, the row grew
-            // and the image shrank and grew with it (issue #5). Three lines at most
-            // (distance, fps, ε), tight enough to stay within the readouts' height.
+            // and the image shrank and grew with it (issue #5). Up to four lines (distance,
+            // thermal fps, fps with interpolated frames while that is on, ε), set tight
+            // enough to stay within the readouts' height.
+            val interp = fr != null && vm.frameInterp
+            val lines = (if (vm.fusionOn) 1 else 0) + (if (fr == null) 0 else if (interp) 2 else 1) + 1
+            val fs = if (lines > 3) 11.sp else 12.sp
+            val lh = if (lines > 3) 12.sp else 16.sp
             Column(horizontalAlignment = Alignment.End) {
-                if (vm.fusionOn) Text(vm.fusionDistanceLabel, color = DIM, fontSize = 12.sp,
-                                      lineHeight = 16.sp, maxLines = 1, softWrap = false)
-                if (fr != null) Text("%.1f fps".format(vm.fps), color = ACCENT, fontSize = 12.sp,
-                                     lineHeight = 16.sp, maxLines = 1, softWrap = false)
-                Text("ε %.2f".format(vm.emissivity), color = DIM, fontSize = 12.sp,
-                     lineHeight = 16.sp, maxLines = 1, softWrap = false)
+                if (vm.fusionOn) Text(vm.fusionDistanceLabel, color = DIM, fontSize = fs,
+                                      lineHeight = lh, maxLines = 1, softWrap = false)
+                if (interp) {
+                    Text("IR %.1f fps".format(vm.fps), color = ACCENT,
+                         fontSize = fs, lineHeight = lh, maxLines = 1, softWrap = false)
+                    Text("MEMC %.1f fps".format(vm.displayFps), color = ACCENT,
+                         fontSize = fs, lineHeight = lh, maxLines = 1, softWrap = false)
+                } else if (fr != null) {
+                    Text("%.1f fps".format(vm.fps), color = ACCENT, fontSize = fs,
+                         lineHeight = lh, maxLines = 1, softWrap = false)
+                }
+                Text("ε %.2f".format(vm.emissivity), color = DIM, fontSize = fs,
+                     lineHeight = lh, maxLines = 1, softWrap = false)
             }
         }
 
@@ -383,24 +430,35 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
                 }
             }
 
-            // actions
+            // actions: FFC (and AF on a camera with a focus motor) share the width; pause,
+            // snapshot and record are icons
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { vm.doFfc() }, enabled = vm.connected && !vm.ffcBusy,
                        modifier = Modifier.weight(1f).height(ACTION_H), contentPadding = PaddingValues(4.dp)) {
                     Text(stringResource(R.string.ffc) + if (vm.ffcBusy) "…" else "",
                          maxLines = 1, softWrap = false) }
+                if (vm.canFocus) {
+                    Button(onClick = { vm.doAutoFocus() }, enabled = vm.connected && !vm.afBusy,
+                           modifier = Modifier.weight(1f).height(ACTION_H), contentPadding = PaddingValues(4.dp)) {
+                        Text("AF" + if (vm.afBusy) "…" else "", maxLines = 1, softWrap = false) }
+                }
                 Button(onClick = { vm.paused = !vm.paused }, enabled = vm.connected,
-                       modifier = Modifier.weight(1f).height(ACTION_H), contentPadding = PaddingValues(4.dp)) {
-                    Text(stringResource(if (vm.paused) R.string.resume else R.string.pause)) }
+                       modifier = Modifier.width(ICON_W).height(ACTION_H), contentPadding = PaddingValues(0.dp)) {
+                    ActionGlyph(if (vm.paused) Glyph.PLAY else Glyph.PAUSE, LocalContentColor.current,
+                                stringResource(if (vm.paused) R.string.resume else R.string.pause)) }
                 FilledTonalButton(onClick = { vm.takeScreenshot() }, enabled = fr != null,
-                                  modifier = Modifier.weight(1f).height(ACTION_H),
-                                  contentPadding = PaddingValues(4.dp)) { Text(stringResource(R.string.snap)) }
-                Button(onClick = { vm.toggleRecording() }, enabled = fr != null || vm.recording,
+                                  modifier = Modifier.width(ICON_W).height(ACTION_H),
+                                  contentPadding = PaddingValues(0.dp)) {
+                    ActionGlyph(Glyph.CAMERA, LocalContentColor.current, stringResource(R.string.snap)) }
+                val canRec = fr != null || vm.recording
+                Button(onClick = { vm.toggleRecording() }, enabled = canRec,
                        colors = ButtonDefaults.buttonColors(
                            containerColor = if (vm.recording) Color(0xFFDA3633) else Color(0xFF5A2E2E),
                            contentColor = Color.White),
-                       modifier = Modifier.weight(1f).height(ACTION_H), contentPadding = PaddingValues(4.dp)) {
-                    Text(stringResource(if (vm.recording) R.string.stop else R.string.rec)) }
+                       modifier = Modifier.width(ICON_W).height(ACTION_H), contentPadding = PaddingValues(0.dp)) {
+                    if (vm.recording) ActionGlyph(Glyph.STOP, LocalContentColor.current, stringResource(R.string.stop))
+                    else ActionGlyph(Glyph.RECORD, if (canRec) HOT else LocalContentColor.current,
+                                     stringResource(R.string.rec)) }
             }
 
         }
@@ -539,7 +597,8 @@ private fun ThermalImage(
     fun grid(off: Offset) = ((off.x - left) / cellW).toInt() to ((off.y - top) / cellH).toInt()
     // the labels' numbers at the readout refresh rate; the markers move every frame
     val rd = vm.readingsOf(fr) ?: fr
-    Canvas(modifier.pointerInput(fr.w, fr.h, dispW, dispH, r) {
+    // touches place SPOT / ROI only once SPOT is switched on from its readout
+    Canvas(modifier.then(if (!vm.spotOn) Modifier else Modifier.pointerInput(fr.w, fr.h, dispW, dispH, r) {
         detectTapGestures(
             onTap = { off ->
                 val (gx, gy) = grid(off)
@@ -563,7 +622,7 @@ private fun ThermalImage(
             vm.setBox(android.graphics.Rect(minOf(x0, x1), minOf(y0, y1),
                                             maxOf(x0, x1) + 1, maxOf(y0, y1) + 1))
         }
-    }) {
+    })) {
         drawImage(image, dstSize = IntSize(dispW, dispH), filterQuality = FilterQuality.Low)
         fun label(c: Offset, color: Color, v: Float) {
             val label = "%.1f°C".format(v)
@@ -906,6 +965,13 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                 }
             }
             Text(stringResource(R.string.readout_rate_hint), color = DIM, fontSize = 9.sp)
+        }
+        if (vm.canFocus) Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(vm.autoFocus, onCheckedChange = { vm.autoFocus = it })
+                Text(stringResource(R.string.auto_focus), color = FG)
+            }
+            Text(stringResource(R.string.auto_focus_hint), color = DIM, fontSize = 9.sp)
         }
 
         HorizontalDivider(color = Color(0xFF30363D))
