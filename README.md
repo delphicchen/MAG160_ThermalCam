@@ -108,6 +108,10 @@ SDK, and grew from there to other modules.
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
 
+### 2.15.1 — 2026-12-05
+- **Two frame rates while frame interpolation is on** — beside the readouts, `IR` is the thermal camera's frame rate and `MEMC` the rate on screen, in-between frames included.
+- Simplified Chinese: frame interpolation is now called 补帧 (was 插帧).
+
 ### 2.15 — 2026-12-05
 - **Gain switch for the InfiRay Tiny1C / Tiny1B / Tiny2C** — a chip above the picture picks high gain (finer, up to ~150 °C), low gain (up to ~550 °C) or auto, which switches like InfiRay's own app: low gain when 10 % of the picture stays above 130 °C for 5 s, back to high when 95 % stays below 110 °C. Remembered per camera; the manual range slider follows the gain's span.
 - **Guide Sensmart MobIR 2S / 2T (experimental)** — supported through the vendor's SDK, but not yet tried on a real camera. Reports welcome.
