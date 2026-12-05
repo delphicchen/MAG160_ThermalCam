@@ -176,6 +176,8 @@
     <string name="n_focus_near">對焦往近</string>
     <string name="n_focus_far">對焦往遠</string>
     <string name="n_focus_failed">手動對焦失敗</string>
+    <string name="n_frozen_ffc">畫面凍結，自動 FFC</string>
+    <string name="st_frozen_reconnect">畫面凍結，重新連線相機…</string>
     <string name="st_cali_download">正在從相機下載校正檔… %1$d%%</string>
     <string name="fusion_dump">存融合除錯資料，連存 10 幀（已存 %1$d 組）</string>
     <string name="n_fusion_dumped">已存融合除錯資料第 %1$d 組</string>

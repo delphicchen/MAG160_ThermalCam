@@ -177,6 +177,8 @@
     <string name="n_focus_near">Focus nearer</string>
     <string name="n_focus_far">Focus farther</string>
     <string name="n_focus_failed">Focus step failed</string>
+    <string name="n_frozen_ffc">Picture frozen — FFC</string>
+    <string name="st_frozen_reconnect">Picture frozen — reconnecting the camera…</string>
     <string name="st_cali_download">Downloading calibration from the camera… %1$d%%</string>
     <string name="fusion_dump">Save fusion debug burst, 10 frames (%1$d saved)</string>
     <string name="n_fusion_dumped">Fusion debug burst #%1$d saved</string>

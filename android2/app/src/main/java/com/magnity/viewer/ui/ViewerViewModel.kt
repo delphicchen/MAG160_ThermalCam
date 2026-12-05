@@ -155,6 +155,12 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         private const val AF_MIN_SPAN_C = 3f
         /** Manual focus (volume keys): the shortest gap between two steps. */
         private const val FOCUS_STEP_MS = 300L
+        /** A frozen stream ([ThermalSource.frozenSince]): FFC after this long, reconnect
+         *  after the longer one — not counting the first seconds after connect or a gain
+         *  switch, while the module may still hold its picture. */
+        private const val FROZEN_FFC_MS = 4000L
+        private const val FROZEN_RECOVER_MS = 10_000L
+        private const val FROZEN_GRACE_MS = 8000L
         /** .mgt frames waiting for the writer thread before new ones are dropped (~2 s). */
         private const val THERMAL_BACKLOG_MAX = 50
         private const val ST_IN = 0; private const val ST_DN = 1; private const val ST_RNG = 2
@@ -1573,6 +1579,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val gen = ++streamGen
         loop = viewModelScope.launch(Dispatchers.Default) {
             val startedAt = System.currentTimeMillis()
+            val startedAtE = android.os.SystemClock.elapsedRealtime()
+            var frozenFfcSent = false
             var lastSeen = 0L
             var lastSeenAt = startedAt
             var lastProcessed = -1L
@@ -1598,6 +1606,26 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 if (sdk.stallRecovery && fc == lastSeen && fc > 0L && now - lastSeenAt > 6000) {
                     Log.w(TAG, "SDK stream stalled — recovering")
                     recover(); break
+                }
+                // frames still coming but frozen (a MobIR 2S after a while, 12-05): FFC
+                // once, then reconnect
+                val fz = sdk.frozenSince
+                if (fz == 0L) frozenFfcSent = false
+                else {
+                    val nowE = android.os.SystemClock.elapsedRealtime()
+                    val age = nowE - maxOf(fz, maxOf(startedAtE, gainSwitchedAt) + FROZEN_GRACE_MS)
+                    if (age > FROZEN_RECOVER_MS) {
+                        Log.w(TAG, "SDK stream frozen — recovering")
+                        recover()
+                        status = str(R.string.st_frozen_reconnect)
+                        break
+                    }
+                    if (age > FROZEN_FFC_MS && !frozenFfcSent) {
+                        Log.w(TAG, "SDK stream frozen — FFC")
+                        frozenFfcSent = true
+                        notice = str(R.string.n_frozen_ffc)
+                        doFfc()
+                    }
                 }
                 if (fc != lastSeen) { lastSeen = fc; lastSeenAt = now }
                 if (fc > 0L && !learnChecked) { learnChecked = true; learnTiny2c() }

@@ -31,6 +31,10 @@ interface ThermalSource {
     /** False when frames may pause for long stretches (snapshot-rate sources, their own
      *  tests): the loop then never takes a quiet stream for a dead camera. */
     val stallRecovery: Boolean get() = true
+    /** Since when (SystemClock.elapsedRealtime ms) frames have kept arriving frozen — the
+     *  same picture over and over, or one value everywhere; 0 = live. Only sources that
+     *  check report it (MobIR); the loop then shutters once, and later reconnects. */
+    val frozenSince: Long get() = 0L
 
     /** Link and prepare the camera; [onCaliProgress] gets 0..100 when a download runs. */
     fun open(context: Context, onCaliProgress: (Int) -> Unit = {})
