@@ -108,6 +108,11 @@ SDK, and grew from there to other modules.
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
 
+### 2.15.2 — 2026-12-05
+- **Autofocus for the Guide MobIR 2S / 2T** — the 2S has a motorised lens, which MagViewer never drove, so its picture stayed blurry. Now it focuses after connecting and whenever the camera holds still on a new scene (menu: Autofocus), and the **AF** button next to FFC focuses at once.
+- **Pause, snapshot and record are icons**, making room for AF.
+- MobIR 2S: low gain uses the range the SDK lists for the 2S, and visible fusion uses the 2S's 25° lens (it had the 2T's 56°).
+
 ### 2.15.1 — 2026-12-05
 - **Two frame rates while frame interpolation is on** — beside the readouts, `IR` is the thermal camera's frame rate and `MEMC` the rate on screen, in-between frames included.
 - Simplified Chinese: frame interpolation is now called 补帧 (was 插帧).
