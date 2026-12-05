@@ -108,6 +108,9 @@ SDK, and grew from there to other modules.
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
 
+### 2.15.5 — 2026-12-05
+- **MobIR 2S manual focus that you can stop on** — a volume key press now moves the lens one step (the 2S ignored the finer step 2.15.4 used for a press), and holding a key steps every 0.3 s instead of racing past the focus. The notice no longer shows a lens position (the module does not report one).
+
 ### 2.15.4 — 2026-12-05
 - **SPOT only when you ask for it** — tap the SPOT readout to switch it on, then tap the picture for a spot or drag for an area; touching the picture otherwise does nothing. Tap SPOT again to switch it off.
 - **Playback looks like the live view** — `.mgt` captures are drawn with the same temporal denoise and upscaling (Thermal SR with the frames before, Anime4K, bicubic or native) as the live view; the numbers are still the recorded ones.
