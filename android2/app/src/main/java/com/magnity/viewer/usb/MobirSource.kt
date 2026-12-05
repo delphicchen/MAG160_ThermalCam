@@ -30,11 +30,13 @@ import kotlin.math.roundToInt
  *  4. `measureTempMatrix` → °C per pixel
  *
  * Gain = the SDK's measurement range (`EnumITARange` ordinal): industrial low (the SDK
- * demo's default) for HIGH, industrial high for LOW. Like the demo, range, emissivity and
- * rotation are (re)sent once frames flow — the module ignores them before that.
+ * demo's default, −20…150 °C) for HIGH, custom range 1 (100…600 °C) for LOW. Like the
+ * demo, range, emissivity and rotation are (re)sent once frames flow — the module ignores
+ * them before that.
  *
- * Untested on hardware: the USB id (matched by product name), the ranges' exact spans,
- * and whether the Y16 really comes unrotated at SET_ROTATION 0.
+ * Seen on a 2S (12-05): picture and readings work. Not yet confirmed: that ordinal 3 is
+ * the 100…600 °C range (the SDK lists the 2S's two ranges as 1 and 3; Guide's app offers
+ * two), and autofocus.
  */
 class MobirSource(val device: UsbDevice) : ThermalSource {
 
@@ -44,8 +46,8 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         const val H = 192
         private const val FPS = 25
         /** `EnumITARange` ordinals the SDK's `ZX05A2SConfig` lists for the 2S: 1 industrial
-         *  low (the demo's pick), 3 custom range 1 (the config's default). 2 (industrial
-         *  high) is not among them. */
+         *  low (the demo's pick) and 3 custom range 1 — Guide's app offers −20…150 °C and
+         *  100…600 °C. The 2T's config lists 0 human body and 1 only: it stays at 1. */
         private const val RANGE_LOW_TEMP = 1
         private const val RANGE_HIGH_TEMP = 3
 
@@ -58,9 +60,9 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
     }
 
     override val kind = "mobir2s"
+    private val is2T = runCatching { device.productName }.getOrNull()?.contains("2T") == true
     /** Guide's specs: 2S 7 mm lens, 25° → 128 / tan(12.5°); 2T 3.2 mm, 56° → 128 / tan(28°). */
-    override val focalPx =
-        if (runCatching { device.productName }.getOrNull()?.contains("2T") == true) 240.7f else 577.4f
+    override val focalPx = if (is2T) 240.7f else 577.4f
     override val width = W
     override val height = H
     override val fps = FPS
@@ -197,9 +199,10 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         Log.e(TAG, "SET_EMISS failed", t); false
     }
 
-    override fun gainSpan(g: Gain): ClosedFloatingPointRange<Float> = when (g) {
+    /** The 2S's two ranges as Guide's app lists them; the 2T has one (no gain chip). */
+    override fun gainSpan(g: Gain): ClosedFloatingPointRange<Float>? = if (is2T) null else when (g) {
         Gain.HIGH -> -20f..150f
-        Gain.LOW -> -20f..400f
+        Gain.LOW -> 100f..600f
     }
 
     override fun setGain(g: Gain): Boolean {
