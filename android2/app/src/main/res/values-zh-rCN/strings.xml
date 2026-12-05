@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Keep values/, values-zh-rTW/ and values-zh-rCN/ in step: same names, same format args.
-     Product and measurement terms (MIN/MAX/SPOT, FFC, ε, Anime4K, Thermal SR, Bicubic, MSX,
+     Product and measurement terms (MIN/MAX/SPOT, FFC, ε, Anime4K, Thermal SR, Bicubic, MSX, IR, MEMC,
      ncnn, SDK) stay in English in every language — except here: zh-CN users asked for
      Chinese palette / upscaler names and 打档刷新 for FFC (labels.xml), so the sentences
      below use those. -->
@@ -111,7 +111,7 @@
     <string name="spatial_denoise">空间降噪</string>
     <string name="detail_enhance">细节增强（DDE）</string>
     <string name="detail_enhance_hint">只影响画面 — 颜色不再与温度成正比</string>
-    <string name="frame_interp">插帧 ×2</string>
+    <string name="frame_interp">补帧 ×2</string>
     <string name="frame_interp_hint">只影响画面 — 动态更顺，画面晚半帧；读数、截图、录像只用真实帧</string>
     <string name="spatial_off_sr">开启热成像超分时停用 —— 模型本身会降噪</string>
     <string name="sdk_test_title">原厂 SDK 测试（libcoresdk.so arm64）</string>

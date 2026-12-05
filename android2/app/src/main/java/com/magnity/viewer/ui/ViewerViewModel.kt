@@ -626,6 +626,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         lastRealFrame = null
         readFrame = null
         fps = 0f; fpsWindowStart = 0L; fpsWindowFrames = 0
+        displayFps = 0f
         status = str(R.string.st_disconnected)
     }
 
@@ -1602,7 +1603,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private val interpMs = FloatArray(2)
     private var shownWindowStart = 0L
     private var shownWindowFrames = 0
-    private var displayFps = 0f
+    /** Frames/s on screen, interpolated ones included ([frameInterp]); present thread. */
+    var displayFps by mutableFloatStateOf(0f); private set
     /** Debug overlay line for the interpolation (written by the present thread). */
     @Volatile private var interpNote = ""
 

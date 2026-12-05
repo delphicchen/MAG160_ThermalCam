@@ -340,15 +340,27 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
             Spacer(Modifier.weight(1f))
             // stacked so four readouts still fit one row on a ~390 dp phone
             // no wrapping: a wide readout used to push ε onto a second line, the row grew
-            // and the image shrank and grew with it (issue #5). Three lines at most
-            // (distance, fps, ε), tight enough to stay within the readouts' height.
+            // and the image shrank and grew with it (issue #5). Up to four lines (distance,
+            // thermal fps, fps with interpolated frames while that is on, ε), set tight
+            // enough to stay within the readouts' height.
+            val interp = fr != null && vm.frameInterp
+            val lines = (if (vm.fusionOn) 1 else 0) + (if (fr == null) 0 else if (interp) 2 else 1) + 1
+            val fs = if (lines > 3) 11.sp else 12.sp
+            val lh = if (lines > 3) 12.sp else 16.sp
             Column(horizontalAlignment = Alignment.End) {
-                if (vm.fusionOn) Text(vm.fusionDistanceLabel, color = DIM, fontSize = 12.sp,
-                                      lineHeight = 16.sp, maxLines = 1, softWrap = false)
-                if (fr != null) Text("%.1f fps".format(vm.fps), color = ACCENT, fontSize = 12.sp,
-                                     lineHeight = 16.sp, maxLines = 1, softWrap = false)
-                Text("ε %.2f".format(vm.emissivity), color = DIM, fontSize = 12.sp,
-                     lineHeight = 16.sp, maxLines = 1, softWrap = false)
+                if (vm.fusionOn) Text(vm.fusionDistanceLabel, color = DIM, fontSize = fs,
+                                      lineHeight = lh, maxLines = 1, softWrap = false)
+                if (interp) {
+                    Text("IR %.1f fps".format(vm.fps), color = ACCENT,
+                         fontSize = fs, lineHeight = lh, maxLines = 1, softWrap = false)
+                    Text("MEMC %.1f fps".format(vm.displayFps), color = ACCENT,
+                         fontSize = fs, lineHeight = lh, maxLines = 1, softWrap = false)
+                } else if (fr != null) {
+                    Text("%.1f fps".format(vm.fps), color = ACCENT, fontSize = fs,
+                         lineHeight = lh, maxLines = 1, softWrap = false)
+                }
+                Text("ε %.2f".format(vm.emissivity), color = DIM, fontSize = fs,
+                     lineHeight = lh, maxLines = 1, softWrap = false)
             }
         }
 
