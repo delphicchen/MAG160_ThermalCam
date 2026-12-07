@@ -12,7 +12,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-from guided.model import GuidedSR, count_macs  # noqa: E402
+from guided.model import ARCHS, count_macs, make_net  # noqa: E402
 
 
 def main():
@@ -20,10 +20,11 @@ def main():
     ap.add_argument('--ckpt')
     ap.add_argument('--h', type=int, default=120)
     ap.add_argument('--w', type=int, default=160)
-    ap.add_argument('--bf', type=int, default=48)
-    ap.add_argument('--nb', type=int, default=8)
+    ap.add_argument('--arch', default='full', choices=list(ARCHS))
+    ap.add_argument('--bf', type=int, help='body width (default: full 48, lite 32)')
+    ap.add_argument('--nb', type=int, help='body depth (default: full 8, lite 3)')
     ap.add_argument('--corr-ry', type=int, default=15, help='cost-volume reach along y at /4 (0 = none)')
-    ap.add_argument('--corr-rx', type=int, default=5)
+    ap.add_argument('--corr-rx', type=int, help='cost-volume reach along x at /4 (default: full 5, lite 3)')
     ap.add_argument('--match-edges', type=int, default=1, help='match on normalised gradient magnitude (1) or the images (0)')
     ap.add_argument('--sarg', default='raw', choices=['raw', 'neutral'])
     ap.add_argument('--beta0', type=float, default=10.0)
@@ -32,12 +33,12 @@ def main():
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     torch.manual_seed(0)
-    m = GuidedSR(bf=a.bf, nb=a.nb, corr=(a.corr_ry, a.corr_rx), match_edges=bool(a.match_edges), sarg=a.sarg, beta0=a.beta0).eval()
+    m = make_net(a).eval()
     if a.ckpt:
         st = torch.load(a.ckpt, map_location='cpu')
         m.load_state_dict(st.get('ema', st) if isinstance(st, dict) and 'ema' in st else st)
     elif not a.no_perturb:        # random flow heads too, so the warps are exercised
-        for f in (m.f4[-1], m.f2[-1], m.f1[-1]):
+        for f in [getattr(m, k)[-1] for k in ('f4', 'f2', 'f1') if hasattr(m, k)]:
             torch.nn.init.normal_(f.weight, std=0.05)
     t = torch.rand(1, 1, a.h, a.w)
     v = torch.rand(1, 1, 4 * a.h, 4 * a.w)

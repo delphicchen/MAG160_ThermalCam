@@ -198,6 +198,9 @@
     <string name="n_guided_missing">No AI colouring model for %1$s frames, plain Wide view</string>
     <string name="n_guided_failed">AI colouring failed (%1$s), plain Wide view</string>
     <string name="n_guided_cpu">AI colouring: the GPU gave invalid output, running on the CPU</string>
+    <string name="guided_bench">AI speed test (takes ~20 s; the picture stops meanwhile)</string>
+    <string name="n_guided_bench_running">AI speed test running…</string>
+    <string name="n_guided_bench_done">AI speed test done — result under the button</string>
     <string name="st_sdk_test">SDK smoke test…</string>
     <string name="st_sdk_test_done">SDK test finished — see log</string>
     <string name="n_emis_not_applied">Emissivity not applied</string>

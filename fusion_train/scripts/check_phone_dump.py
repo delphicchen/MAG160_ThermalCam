@@ -24,7 +24,7 @@ import numpy as np
 import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from guided.model import GuidedSR  # noqa: E402
+from guided.model import ARCHS, make_net  # noqa: E402
 
 
 def main():
@@ -33,10 +33,17 @@ def main():
     ap.add_argument('--ckpt', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--sarg', default='neutral')
+    ap.add_argument('--arch', default='full', choices=list(ARCHS))
+    ap.add_argument('--bf', type=int)
+    ap.add_argument('--nb', type=int)
+    ap.add_argument('--corr-ry', type=int, default=15)
+    ap.add_argument('--corr-rx', type=int)
+    ap.add_argument('--beta0', type=float, default=10.0)
+    ap.add_argument('--match-edges', type=int, default=1)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
 
-    net = GuidedSR(sarg=a.sarg).eval()
+    net = make_net(a).eval()
     st = torch.load(a.ckpt, map_location='cpu')
     net.load_state_dict(st.get('ema', st) if isinstance(st, dict) and 'ema' in st else st)
 
@@ -52,13 +59,13 @@ def main():
         phone = np.fromfile(stem + '.ai_out.u8', np.uint8).reshape(4 * h, 4 * w)
         pcov = np.fromfile(stem + '.ai_cov.u8', np.uint8).reshape(4 * h, 4 * w)
         with torch.no_grad():
-            field, cover, (f4, f2, f1) = net(torch.from_numpy(t)[None, None],
+            field, cover, flows = net(torch.from_numpy(t)[None, None],
                                              torch.from_numpy(v.astype(np.float32) / 255)[None, None],
                                              with_flows=True)
         ref = (field[0, 0].clamp(0, 1).numpy() * 255 + 0.5).astype(np.uint8)
         d = np.abs(ref.astype(int) - phone.astype(int))
         cd = np.abs((cover[0, 0].clamp(0, 1).numpy() * 255 + 0.5).astype(int) - pcov.astype(int))
-        mag = f1[0].norm(dim=0).numpy()                    # field px
+        mag = flows[-1][0].norm(dim=0).numpy()             # the finest flow, field px
         print(f'{os.path.basename(stem)}: {w}x{h} transpose={ai["transpose"]} '
               f'vulkan={ai.get("vulkan")} ms={ai.get("ms")} | field diff mean {d.mean():.2f} '
               f'p99 {np.percentile(d, 99):.0f} max {d.max()} (8-bit) · cover diff max {cd.max()} | '

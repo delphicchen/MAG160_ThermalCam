@@ -34,7 +34,7 @@ def guided_loss(field, flows, batch, w_fft=1.0, w_flow=0.2, w_tex=0.5, tex_margi
 
     target = batch['flow']
     l_flow = 0.0
-    for f, wt in zip(flows, (0.25, 0.5, 1.0)):
+    for f, wt in zip(flows, (0.25, 0.5, 1.0)[-len(flows):]):     # finest last; GuidedLite has 2
         s = target.shape[-1] // f.shape[-1]
         tg = F.avg_pool2d(target, s) / s if s > 1 else target
         vm = F.avg_pool2d(valid, s) if s > 1 else valid

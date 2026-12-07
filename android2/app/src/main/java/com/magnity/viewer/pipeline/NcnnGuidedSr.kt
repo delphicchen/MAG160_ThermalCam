@@ -89,6 +89,28 @@ class NcnnGuidedSr private constructor() : AutoCloseable {
                 "vulkan=${g.vulkan}")
             return g
         }
+
+        const val BENCH_DIR = "guided_bench"
+
+        @JvmStatic private external fun nativeBench(
+            assets: android.content.res.AssetManager, names: Array<String>, params: Array<String>,
+            bins: Array<String>, stages: Array<String>, w: Int, h: Int,
+        ): String
+
+        /**
+         * The AI speed test (drawer): the models listed in `assets/guided_bench/models.txt`
+         * (`name|param|bin|stages` per line, asset paths, all exported for a 120×160 field —
+         * the MAG160 upright) timed on Vulkan, stage by stage, and on the CPU. Blocks for
+         * seconds: run it where nothing else uses the GPU. One line per model.
+         */
+        fun bench(ctx: Context): String {
+            val rows = ctx.assets.open("$BENCH_DIR/models.txt").bufferedReader().readLines()
+                .map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+                .map { it.split('|') }.filter { it.size == 4 }
+            return nativeBench(ctx.assets, rows.map { it[0] }.toTypedArray(),
+                               rows.map { it[1] }.toTypedArray(), rows.map { it[2] }.toTypedArray(),
+                               rows.map { it[3] }.toTypedArray(), 120, 160)
+        }
     }
 
     private external fun nativeInit(param: String, bin: String, useVulkan: Boolean): Long

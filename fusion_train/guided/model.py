@@ -90,7 +90,8 @@ class Corr(nn.Module):
     product of the visible feature at p with the thermal feature at p + d —
     (b, (2ry+1)(2rx+1), h, w). Long along y, where the parallax runs (the app turns the frames
     so). Built from unfold / reshape / multiply / sum: pnnx turns it into ncnn's Unfold,
-    Reshape, BinaryOp and Reduction (checked against PyTorch to 1e-4)."""
+    Reshape, BinaryOp and Reduction (checked against PyTorch to 1e-4). A view, not unsqueeze:
+    ncnn's ExpandDims has no Vulkan path, so it cost a GPU → CPU → GPU round trip."""
 
     def __init__(self, ry, rx):
         super().__init__()
@@ -100,7 +101,7 @@ class Corr(nn.Module):
         b, c, h, w = vis.shape
         k = (2 * self.ry + 1) * (2 * self.rx + 1)
         u = F.unfold(th, (2 * self.ry + 1, 2 * self.rx + 1), padding=(self.ry, self.rx)).view(b, c, k, h, w)
-        return (vis.unsqueeze(2) * u).sum(1)
+        return (vis.view(b, c, 1, h, w) * u).sum(1)
 
 
 class GuidedSR(nn.Module):
@@ -184,6 +185,97 @@ class GuidedSR(nn.Module):
         if with_flows:
             return field, cover, (f4, f2, f1)
         return field, cover
+
+
+class GuidedLite(nn.Module):
+    """GuidedSR cut for the phone's GPU (C5, 2026-12-08). On the user's phone the full net took
+    150–190 ms on Vulkan where its MACs say ~43 ms: the cost volume's 4D multiply-add (6.5 M
+    elements), conv inputs whose channel count is no multiple of 4 (ncnn's slow pack-1 path) and
+    five GPU → CPU → GPU round trips (GridSample, ExpandDims) cost more than the convs.
+    Same inputs, outputs and training as GuidedSR, but:
+      - the cost volume of 8-channel features over (2ry+1)(2rx+1) offsets (a third of the
+        elements), squeezed by a 1×1 conv before the f4 head
+      - the flow refined once, on the field grid: 2 warps (the refinement's and the final one);
+        the residual's base is the final warp's thermal channel over its coverage
+      - every conv input of the big grids a multiple of 8 channels: t1 and e4 have vf − 1, so
+        [t, t1, ones] + e4 and [warped t1, e4, flow] come to 2·vf
+      - a lighter body (bf × nb at the field grid) and output stage
+    """
+
+    def __init__(self, vf=24, bf=32, nb=3, corr=(15, 3), cf=8, mf=24, cvc=30, c2=8, sarg='neutral',
+                 beta0=10.0):
+        super().__init__()
+        assert (2 * vf) % 8 == 0 and (2 * vf + cvc + 2) % 8 == 0 and (c2 + 16) % 8 == 0
+        self.sarg_mode = sarg
+        ry, rx = corr
+        self.corr = Corr(ry, rx)
+        nc = (2 * ry + 1) * (2 * rx + 1)
+        self.edges = Edges()
+        self.menc = nn.Sequential(block(1, 16), block(16, mf, 2), block(mf, mf), block(mf, mf, 2), conv(mf, cf))
+        dy, dx = torch.meshgrid(torch.arange(-ry, ry + 1.0), torch.arange(-rx, rx + 1.0), indexing='ij')
+        self.sarg = nn.Conv2d(nc, 2, 1, bias=False)
+        self.sarg.weight.data.copy_(torch.stack([dx.flatten(), dy.flatten()])[:, :, None, None])
+        self.sarg.weight.requires_grad_(False)
+        self.beta = nn.Parameter(torch.tensor(float(beta0)))
+        self.cvc = nn.Sequential(nn.Conv2d(nc, cvc, 1), nn.PReLU(cvc))
+        self.e2 = block(1, 16, 2)
+        self.e4 = nn.Sequential(block(16, vf, 2), block(vf, vf - 1))
+        self.e16 = nn.Sequential(block(vf - 1, vf, 2), block(vf, vf, 2))
+        self.t1 = nn.Sequential(block(1, vf), block(vf, vf - 1))
+        self.t4 = nn.Sequential(block(vf - 1, vf, 2), block(vf, vf, 2))
+        self.f4 = nn.Sequential(block(2 * vf + cvc + 2, 48), block(48, 48, d=2), block(48, 48, d=4),
+                                block(48, 32, d=2), conv(32, 2))
+        self.f1 = nn.Sequential(block(2 * vf, 24), block(24, 24), conv(24, 2))
+        self.body = nn.Sequential(block(2 * vf, bf), *[block(bf, bf) for _ in range(nb - 1)], conv(bf, 4 * c2))
+        self.up2 = nn.Sequential(block(c2 + 16, 8), conv(8, 4))
+        self.warp = Warp()
+        for m in (self.f4[-1], self.f1[-1]):                  # flows start at zero
+            nn.init.zeros_(m.weight)
+            nn.init.zeros_(m.bias)
+
+    def forward(self, t, v, with_flows=False):
+        e2 = self.e2(v)
+        e4 = self.e4(e2)
+        e16 = self.e16(e4)
+        t1 = self.t1(t)
+        t4 = self.t4(t1)
+        mv = _unit(self.menc(self.edges(F.avg_pool2d(v, 4))))
+        mt = _unit(self.menc(self.edges(t)))
+        cv = self.corr(mv, mt)
+        if self.sarg_mode == 'neutral':                          # as GuidedSR
+            inside = self.corr(torch.ones_like(mv[:, :1]), torch.ones_like(mt[:, :1]))
+            mu = (cv * inside).sum(1, keepdim=True) / inside.sum(1, keepdim=True)
+            cv = (cv - mu) * inside
+        f0 = self.sarg(torch.softmax(cv * self.beta, 1))
+        f4 = f0 + self.f4(torch.cat([t4, e16, self.cvc(cv * 4.0), f0], 1))
+        f = F.interpolate(f4, scale_factor=4.0, mode='bilinear', align_corners=False) * 4.0
+        f1 = f + self.f1(torch.cat([self.warp(t1, f), e4, f], 1))
+        ones = torch.ones_like(t)
+        tw = self.warp(torch.cat([t, t1, ones], 1), f1, padding='zeros')
+        cov = tw[:, -1:]
+        x = F.pixel_shuffle(self.body(torch.cat([tw, e4], 1)), 2)
+        x = F.pixel_shuffle(self.up2(torch.cat([x, e2], 1)), 2)
+        base = tw[:, :1] / cov.clamp(min=0.1)    # zero padding undone inside the frame (≤ 10× gain)
+        field = x + F.interpolate(base, scale_factor=4.0, mode='bilinear', align_corners=False)
+        cover = F.interpolate(cov, scale_factor=4.0, mode='bilinear', align_corners=False)
+        if with_flows:
+            return field, cover, (f4, f1)
+        return field, cover
+
+
+ARCHS = {'full': GuidedSR, 'lite': GuidedLite}
+
+
+def make_net(a):
+    """The network a train / export command line describes (--arch, --bf, --nb, --corr-ry,
+    --corr-rx, --sarg, --beta0, --match-edges); unset sizes take the arch's defaults."""
+    lite = a.arch == 'lite'
+    kw = dict(bf=a.bf or (32 if lite else 48), nb=a.nb or (3 if lite else 8),
+              corr=(a.corr_ry, a.corr_rx if a.corr_rx is not None else (3 if lite else 5)),
+              sarg=a.sarg, beta0=a.beta0)
+    if not lite:
+        kw['match_edges'] = bool(a.match_edges)
+    return ARCHS[a.arch](**kw)
 
 
 def count_macs(model, h=120, w=160):

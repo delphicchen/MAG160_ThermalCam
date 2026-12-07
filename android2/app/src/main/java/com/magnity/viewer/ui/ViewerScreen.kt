@@ -1163,6 +1163,14 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                         Text(stringResource(R.string.wide_ai_hint), color = DIM, fontSize = 10.sp)
                     }
                 }
+                // C5: candidate lighter networks timed on this phone (PLAN_WIDE_COLORIZE.md)
+                OutlinedButton(onClick = { vm.requestGuidedBench() }, modifier = Modifier.fillMaxWidth(),
+                               contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(stringResource(R.string.guided_bench), fontSize = 12.sp)
+                }
+                if (vm.guidedBenchText.isNotEmpty()) {
+                    Text(vm.guidedBenchText, color = DIM, fontSize = 10.sp, lineHeight = 12.sp)
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(when (vm.fusionMode) {

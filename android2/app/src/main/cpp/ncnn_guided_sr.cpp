@@ -319,3 +319,116 @@ Java_com_magnity_viewer_pipeline_NcnnGuidedSr_nativeKept(
     env->SetByteArrayRegion(jcov, 0, on, s->keptCov.data());
     return JNI_TRUE;
 }
+
+namespace {
+
+double msSince(std::chrono::steady_clock::time_point t0) {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+double median(std::vector<double> v) {
+    std::sort(v.begin(), v.end());
+    return v.empty() ? 0.0 : v[v.size() / 2];
+}
+
+/** One model of the speed test: whole runs on Vulkan, the same blob by blob along [stages],
+ *  then whole runs on the CPU. */
+std::string benchOne(AAssetManager* mgr, const std::string& name, const std::string& param,
+                     const std::string& bin, const std::string& stages, int w, int h) {
+    ncnn::Mat in0(w, h, 1), in1(4 * w, 4 * h, 1);
+    for (int i = 0; i < w * h; i++) in0[i] = (float)((i * 7919) % 1000) / 1000.f;
+    for (int i = 0; i < 16 * w * h; i++) in1[i] = (float)((i * 104729) % 1000) / 1000.f;
+    // label=blob;label=blob — cumulative: each extract runs only what the earlier ones did not
+    std::vector<std::pair<std::string, std::string>> st;
+    size_t p = 0;
+    while (p < stages.size()) {
+        size_t e = stages.find(';', p);
+        if (e == std::string::npos) e = stages.size();
+        std::string kv = stages.substr(p, e - p);
+        size_t q = kv.find('=');
+        if (q != std::string::npos) st.emplace_back(kv.substr(0, q), kv.substr(q + 1));
+        p = e + 1;
+    }
+    std::string out = name + ":";
+    char buf[96];
+    for (int gpu = 1; gpu >= 0; gpu--) {
+        if (gpu && ncnn::get_gpu_count() == 0) { out += " no GPU;"; continue; }
+        Session* s = newSession(gpu == 1);
+        s = load(s, s->net.load_param(mgr, param.c_str()), "bench load_param", param.c_str());
+        if (s != nullptr) s = load(s, s->net.load_model(mgr, bin.c_str()), "bench load_model", bin.c_str());
+        if (s == nullptr) { out += " load failed;"; return out; }
+        auto whole = [&]() {
+            auto t0 = std::chrono::steady_clock::now();
+            ncnn::Extractor ex = s->net.create_extractor();
+            ex.input("in0", in0);
+            ex.input("in1", in1);
+            ncnn::Mat o0, o1;
+            ex.extract("out0", o0);
+            ex.extract("out1", o1);
+            return msSince(t0);
+        };
+        int warm = gpu ? 3 : 1, n = gpu ? 7 : 3;
+        for (int i = 0; i < warm; i++) whole();
+        std::vector<double> t;
+        for (int i = 0; i < n; i++) t.push_back(whole());
+        snprintf(buf, sizeof buf, " %s %.0f ms", gpu ? "Vulkan" : "CPU", median(t));
+        out += buf;
+        if (gpu && !st.empty()) {
+            std::vector<double> acc(st.size(), 0.0);
+            const int reps = 3;
+            for (int r = 0; r < reps; r++) {
+                ncnn::Extractor ex = s->net.create_extractor();
+                ex.input("in0", in0);
+                ex.input("in1", in1);
+                for (size_t k = 0; k < st.size(); k++) {
+                    auto t0 = std::chrono::steady_clock::now();
+                    ncnn::Mat m;
+                    ex.extract(st[k].second.c_str(), m);
+                    acc[k] += msSince(t0);
+                }
+            }
+            out += " (";
+            for (size_t k = 0; k < st.size(); k++) {
+                snprintf(buf, sizeof buf, "%s%s %.0f", k ? " " : "", st[k].first.c_str(), acc[k] / reps);
+                out += buf;
+            }
+            out += ")";
+        }
+        out += ";";
+        delete s;
+    }
+    return out;
+}
+
+}  // namespace
+
+/**
+ * Drawer → AI speed test: each model of [params] / [bins] (asset paths, exported for a w×h
+ * field) on a fixed pseudo-random input — the time does not depend on the content. On Vulkan:
+ * 3 warm-up runs, the median of 7; then 3 runs blob by blob along its [stages] entry
+ * ("label=blob;…", the export's blob names), each stage's mean. On the CPU: the median of 3.
+ * Returns one line per model.
+ */
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_magnity_viewer_pipeline_NcnnGuidedSr_nativeBench(
+        JNIEnv* env, jclass, jobject assetManager, jobjectArray names, jobjectArray params,
+        jobjectArray bins, jobjectArray stages, jint w, jint h) {
+    AAssetManager* mgr = AAssetManager_fromJava(env, assetManager);
+    auto str = [&](jobjectArray a, int i) {
+        auto js = (jstring) env->GetObjectArrayElement(a, i);
+        const char* c = env->GetStringUTFChars(js, nullptr);
+        std::string r(c);
+        env->ReleaseStringUTFChars(js, c);
+        env->DeleteLocalRef(js);
+        return r;
+    };
+    std::string out;
+    if (ncnn::get_gpu_count() > 0) out += std::string("GPU ") + ncnn::get_gpu_info(0).device_name() + "\n";
+    int n = env->GetArrayLength(names);
+    for (int i = 0; i < n && mgr != nullptr; i++) {
+        out += benchOne(mgr, str(names, i), str(params, i), str(bins, i), str(stages, i), w, h);
+        out += "\n";
+        LOGI("bench %s", out.c_str());
+    }
+    return env->NewStringUTF(out.c_str());
+}

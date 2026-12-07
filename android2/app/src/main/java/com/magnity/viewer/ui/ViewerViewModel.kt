@@ -2075,6 +2075,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Stage B (render thread): upscale + palette, fusion, the frame's Bitmap. */
     private fun finish(p: Prepared): FrameResult {
+        if (guidedBenchReq) { guidedBenchReq = false; runGuidedBench() }
         var t = System.nanoTime()
         val ow = p.ow; val oh = p.oh; val slo = p.lo; val shi = p.hi
         // wide search's AI colouring replaces the upscaler; null = off, no visible frame
@@ -2288,6 +2289,40 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     /** The thermal frame size with no model or a failure: the plain path draws it, until
      *  the switch is flipped again (said once, not per frame). */
     @Volatile private var guidedSkip: Pair<Int, Int>? = null
+
+    /** The AI speed test's last result (drawer), empty before the first. */
+    var guidedBenchText by mutableStateOf(""); private set
+    @Volatile private var guidedBenchReq = false
+
+    /** Drawer → AI speed test: the render thread runs it before its next frame, so nothing
+     *  else is on the GPU meanwhile (the picture stops for those seconds). */
+    fun requestGuidedBench() {
+        guidedBenchReq = true
+        notice = str(R.string.n_guided_bench_running)
+    }
+
+    /** Render thread. Also saved into the fusion dump folder, so "share" sends it along. */
+    private fun runGuidedBench() {
+        runCatching { guided?.close() }                 // its GPU memory; reopened next frame
+        guided = null; guidedSize = 0 to 0
+        val ctx = getApplication<Application>()
+        val text = try {
+            NcnnGuidedSr.bench(ctx)
+        } catch (e: Throwable) {
+            Log.e(TAG, "AI speed test failed", e)
+            "failed: ${e.message}"
+        }
+        guidedBenchText = text
+        notice = str(R.string.n_guided_bench_done)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val dir = java.io.File(ctx.getExternalFilesDir(null), "fusion_dump").apply { mkdirs() }
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                    .format(java.util.Date())
+                java.io.File(dir, "bench_$stamp.txt").writeText(text)
+            }
+        }
+    }
 
     /** One AI colouring run: its pixels and coverage, and the visible frame, registration
      *  and 1/Z it ran with — [fuse] draws exactly those, so the base is the frame the

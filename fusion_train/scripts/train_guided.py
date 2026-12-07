@@ -28,7 +28,7 @@ import torch.nn.functional as F
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from guided.losses import guided_loss, psnr_masked  # noqa: E402
-from guided.model import GuidedSR, count_macs  # noqa: E402
+from guided.model import ARCHS, GuidedSR, count_macs, make_net  # noqa: E402
 from guided.synth import DEFAULTS, make_batch  # noqa: E402
 
 _STILL = {'zoom_err': [0, 0], 'rot_deg': 0, 'shift_big_prob': 0, 'shift_small': [0, 0], 'af_sigma': 0,
@@ -184,10 +184,11 @@ def main():
     ap.add_argument('--log-every', type=int, default=50)
     ap.add_argument('--workers', type=int, default=min(8, os.cpu_count() or 2))
     ap.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
-    ap.add_argument('--bf', type=int, default=48)
-    ap.add_argument('--nb', type=int, default=8)
+    ap.add_argument('--arch', default='full', choices=list(ARCHS), help='full = GuidedSR, lite = GuidedLite (C5)')
+    ap.add_argument('--bf', type=int, help='body width (default: full 48, lite 32)')
+    ap.add_argument('--nb', type=int, help='body depth (default: full 8, lite 3)')
     ap.add_argument('--corr-ry', type=int, default=15, help='cost-volume reach along y at /4 (0 = none)')
-    ap.add_argument('--corr-rx', type=int, default=5)
+    ap.add_argument('--corr-rx', type=int, help='cost-volume reach along x at /4 (default: full 5, lite 3)')
     ap.add_argument('--match-edges', type=int, default=1, help='match on normalised gradient magnitude (1) or the images (0)')
     ap.add_argument('--sarg', default='raw', choices=['raw', 'neutral'])
     ap.add_argument('--beta0', type=float, default=10.0)
@@ -197,6 +198,9 @@ def main():
     ap.add_argument('--init', help='start from these weights (a latest.pth or ema_*.pth): fine-tuning')
     ap.add_argument('--still-prob', type=float, default=0.0,
                     help='share of batches with no or tiny misregistration (the calibrated case)')
+    ap.add_argument('--teacher', help='distil from these GuidedSR weights (ema_*.pth, default sizes, --teacher-sarg)')
+    ap.add_argument('--teacher-sarg', default='neutral', choices=['raw', 'neutral'])
+    ap.add_argument('--w-kd', type=float, default=0.5, help='weight of the L1 to the teacher\'s field')
     ap.add_argument('--curriculum', type=int, default=30000,
                     help='steps over which the misregistration grows from 20 %% to its full range (0 = off)')
     a = ap.parse_args()
@@ -216,7 +220,7 @@ def main():
         print(msg, flush=True)
 
     FH = a.frame_h
-    mk = lambda: GuidedSR(bf=a.bf, nb=a.nb, corr=(a.corr_ry, a.corr_rx), match_edges=bool(a.match_edges), sarg=a.sarg, beta0=a.beta0)
+    mk = lambda: make_net(a)
     net = mk().to(dev)
     ema = mk().to(dev).eval()
     ema.load_state_dict(net.state_dict())
@@ -242,6 +246,15 @@ def main():
     say(f'params {sum(p.numel() for p in net.parameters()) / 1e3:.0f} k, '
         f'{count_macs(mk()) / 1e9:.2f} GMAC at 160x120, frames {FH}x640, '
         f'device {dev}, amp {amp_dtype}')
+
+    teacher = None
+    if a.teacher:              # C5: the lite net learns the full one's look too (masked L1 on the field)
+        teacher = GuidedSR(sarg=a.teacher_sarg).to(dev).eval()
+        st = torch.load(a.teacher, map_location=dev)
+        teacher.load_state_dict(st['ema'] if isinstance(st, dict) and 'ema' in st else st)
+        for p in teacher.parameters():
+            p.requires_grad_(False)
+        say(f'teacher {a.teacher} (w_kd {a.w_kd})')
 
     data = Frames(a.pairs, FH)
     say('train sets', {k: len(t) for k, t, _ in data.sets})
@@ -269,6 +282,13 @@ def main():
             field, _, flows = net(bt['lr'], bt['vis'], with_flows=True)
         loss, parts = guided_loss(field.float(), [f.float() for f in flows], bt,
                                   w_flow=a.w_flow, w_tex=a.w_tex)
+        if teacher is not None:
+            with torch.no_grad(), torch.autocast(dev.type, dtype=amp_dtype, enabled=amp_dtype is not None):
+                tf, _ = teacher(bt['lr'], bt['vis'])
+            m = F.interpolate(bt['valid'], scale_factor=4.0, mode='nearest')
+            l_kd = ((field.float() - tf.float()).abs() * m).sum() / m.sum().clamp_min(1.0)
+            loss = loss + a.w_kd * l_kd
+            parts['kd'] = float(l_kd.detach())
         opt.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
         scaler.unscale_(opt)
