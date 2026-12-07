@@ -33,7 +33,7 @@ fusion whichever module it is.
 | InfiRay **Tiny2C** (AC020) | 256×192 | ✅ Supported (vendor AC020 SDK) |
 | InfiRay **Tiny1C** / **Tiny1B** (USB) | 256×192 | ✅ Supported (2.9, vendor IRUVC SDK) |
 | Hikvision **TB-4117-3/S** (USB) | 160×120 | ✅ Supported (2.9) — ~23 fps on newer firmware, ~3 fps on older V5.x |
-| Guide Sensmart **MobIR 2S** / **2T** (USB) | 256×192 | 🧪 Untested (vendor ZM11A SDK) |
+| Guide Sensmart **MobIR 2S** / **2T** (USB) | 256×192 | 🧪 Experimental — picture works on a 2S; no focus control (vendor ZM11A SDK) |
 
 ## 🤝 Help add more modules
 
@@ -107,6 +107,11 @@ SDK, and grew from there to other modules.
 
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
+
+### 2.15.8 — 2026-12-07
+- **MobIR 2S: no picture after 2.15.7 fixed** — 2.15.7 sent the 2S range 0, but the 2S has a single range, range 1; range 0 is an empty slot (its settings read blank), so the module streamed one flat value (16380) and the picture never came back, in Guide's own app either, because the module remembers the range. 2.15.8 sends range 1 again (only when the module reports another one), so plugging a 2S in brings its picture back. The 2T is still sent no range.
+- **MobIR 2S: no focus commands and no gain chip for now** — the AF button, auto AF and volume-key focus are off for the 2S / 2T. Focus worked, but the 2S they were used on measures one temperature everywhere since a later plug-in (Guide's own app too); until the cause is known, MagViewer sends the module only its range and FFC. The 2.15.6 frozen-picture watchdog is off for it as well.
+- The Debug overlay shows the module's own data for the MobIR (sensor temperatures, AD offset, range, firmware); the readout rate field has an **OK** button for keyboards without Done.
 
 ### 2.15.7 — 2026-12-05
 - **MobIR 2S flat picture fixed** — high gain (−20…150 °C) sent the wrong range number and put the module in its 100…600 °C range, where a room-temperature scene reads as one flat value; that is why the picture went flat while Guide's own app still worked. High gain now sends range 0, low gain range 1 (the 2S never switched to 100…600 °C before — the SDK refused the number sent). Plugging the camera in sets the right range again. The 2T is no longer sent a range at all.
