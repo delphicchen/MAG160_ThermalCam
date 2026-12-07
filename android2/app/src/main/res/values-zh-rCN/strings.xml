@@ -188,6 +188,17 @@
     <string name="st_cali_download">正在从相机下载校准文件… %1$d%%</string>
     <string name="fusion_dump">保存融合调试数据，连存 10 帧（已存 %1$d 组）</string>
     <string name="n_fusion_dumped">已保存融合调试数据第 %1$d 组</string>
+    <string name="fusion_dumps_share">分享调试数据</string>
+    <string name="fusion_dumps_clear">删除调试数据</string>
+    <string name="n_fusion_dumps_none">还没有保存任何融合调试数据</string>
+    <string name="n_fusion_dumps_failed">调试数据打包失败：%1$s</string>
+    <string name="n_fusion_dumps_cleared">已删除 %1$d 个调试文件</string>
+    <string name="wide_ai">AI 上色（测试）</string>
+    <string name="wide_ai_hint">由网络把热成像对齐到相机看到的位置（近物也行），并按可见光的边缘画成 4 倍分辨率。此视图下取代热成像超分。</string>
+    <string name="n_guided_loaded">AI 上色已加载（%1$s）</string>
+    <string name="n_guided_missing">没有 %1$s 画面的 AI 上色模型，改用普通大视野</string>
+    <string name="n_guided_failed">AI 上色失败（%1$s），改用普通大视野</string>
+    <string name="n_guided_cpu">AI 上色：GPU 输出无效，改用 CPU</string>
     <string name="st_sdk_test">SDK 测试中…</string>
     <string name="st_sdk_test_done">SDK 测试完成 —— 请看日志</string>
     <string name="n_emis_not_applied">发射率未应用</string>

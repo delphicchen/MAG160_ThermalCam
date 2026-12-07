@@ -151,6 +151,17 @@
   - 字串改 3 份；抽屜計時列加一段；融合傾印多存 AI 輸出。
   - 融合傾印加「分享」：打包成 zip，走系統分享選單。之後收真實資料就不用 adb。
   - worktree 沒有 `local.properties` / `gradle.properties`，編譯前從主工作目錄複製過來。
+- **C3 結果（2026-12-07，2.16-test1）**：
+  - 照上面做完，編譯通過；APK 是 debug 簽章（跟 2.15.8 同一把鑰匙），versionCode 61，可直接覆蓋安裝。
+  - 可見光裁切就是 registration 算出的熱像框（`composeWide` 畫框的同一個矩形），不另加邊界：
+    網路訓練時的可見光輸入也是名目框，錯位由網路自己修，框外的部分 coverage 為 0。
+  - 視差方向：網路只學過沿 y 軸的視差。校正斜率 |kx| > |ky|（兩鏡頭左右並排）時，兩個輸入轉置後送進去，
+    使用另一個尺寸的模型。MAG160 上下排列，不用轉置。
+  - Vulkan + fp16，跟 SR 一樣。輸出有 NaN/Inf 時自動改用 CPU。這台 x86 沒有 fp16 運算，
+    fp16 的正確性要等手機傳回的傾印驗證（`fusion_train/scripts/check_phone_dump.py`）。
+  - 開 AI 上色時，傾印多存網路的輸入輸出（`.ai_t.f32` `.ai_v.u8` `.ai_out.u8` `.ai_cov.u8`），
+    另外每幀都存畫面 `.png`。抽屜加了「分享除錯資料」（zip → 系統分享選單）和「刪除除錯資料」。
+  - 這版還沒做：可見光 1280×960、range guard（需要匯出 flow）、背景 worker（先看實測耗時再說）。
 - **C4**：實機測試 → 測試版 → 發佈（README ×3 的功能表、changelog、致謝，以及 `THIRD_PARTY_NOTICES.md`）。
   - 不用 adb 的安裝方式：本機編好 APK，直接傳檔案給你，在手機上點開安裝。
   - 手機上的速度：你截圖抽屜的計時列給我。

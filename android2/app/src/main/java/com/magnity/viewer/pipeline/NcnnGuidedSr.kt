@@ -1,0 +1,152 @@
+package com.magnity.viewer.pipeline
+
+import android.content.Context
+import android.util.Log
+import java.io.File
+
+/**
+ * Wide search's AI colouring: the visible-guided thermal network (fusion_train/guided,
+ * android2/PLAN_WIDE_COLORIZE.md) through ncnn.
+ *
+ * In go the thermal field and the visible frame over the footprint the registration
+ * predicts; out comes the thermal image at 4× in that visible crop's geometry, lined up
+ * with what the camera sees (the network corrects the parallax of objects nearer or
+ * farther than the distance in use, and AF / zoom error), palette-mapped, plus its
+ * coverage. [Fusion.composeWide] draws it into the wide view in place of the thermal inset.
+ *
+ * The export has a fixed shape, so there is one model per network input size:
+ * `guided_<w>x<h>.{param,bin}`, in `<files>/guided/` (pushed or imported for testing —
+ * it wins) or the APK's `assets/guided/`. A frame size with neither (a Tiny2C's) gets the
+ * plain wide view.
+ *
+ * Like [NcnnUpscaler], inference runs on whatever thread calls [render] — the ViewModel's
+ * render thread.
+ */
+class NcnnGuidedSr private constructor() : AutoCloseable {
+
+    private var handle = 0L
+    var vulkan = false; private set
+    /** Loaded from the external files dir, not the APK. */
+    var fromFiles = false; private set
+    private val timings = FloatArray(3)
+    private var out = IntArray(0)
+    private var cover = ByteArray(0)
+
+    /** What [render] returns: palette-mapped pixels (4w×4h, upright crop geometry) and
+     *  coverage 0..255 of the same size — this object's own buffers, valid until the next
+     *  call. */
+    class Result(val img: ArgbImage, val cover: ByteArray)
+
+    /** The network's inputs and outputs of a [render] with `keep`, in its own geometry
+     *  (transposed when it ran transposed): for the fusion dump. */
+    class Kept(val t: FloatArray, val v: ByteArray, val field: ByteArray, val cover: ByteArray)
+
+    /** The network put out NaN / Inf — on the GPU, reopen on the CPU. */
+    class NonFiniteException : RuntimeException("non-finite output")
+
+    companion object {
+        private const val TAG = "MagViewer"
+        const val DIR = "guided"
+
+        init {
+            System.loadLibrary("magviewer_ncnn")
+        }
+
+        fun modelDir(ctx: Context): File = File(ctx.getExternalFilesDir(null), DIR)
+
+        private fun names(w: Int, h: Int) = "guided_${w}x$h.param" to "guided_${w}x$h.bin"
+
+        private fun inAssets(ctx: Context, name: String): Boolean =
+            runCatching { ctx.assets.open("$DIR/$name").close() }.isSuccess
+
+        /** A model for network input [w]×[h] exists, in the files dir or the APK. */
+        fun isAvailable(ctx: Context, w: Int, h: Int): Boolean {
+            val (p, b) = names(w, h)
+            val dir = modelDir(ctx)
+            return (File(dir, p).isFile && File(dir, b).isFile) || inAssets(ctx, p)
+        }
+
+        /** Null when there is no model for this input size or it fails to load. */
+        fun open(ctx: Context, w: Int, h: Int, useVulkan: Boolean = true): NcnnGuidedSr? {
+            val (p, b) = names(w, h)
+            val dir = modelDir(ctx)
+            val fp = File(dir, p); val fb = File(dir, b)
+            val fromFiles = fp.isFile && fb.isFile
+            if (!fromFiles && !inAssets(ctx, p)) {
+                Log.i(TAG, "no guided model for ${w}x$h")
+                return null
+            }
+            val g = NcnnGuidedSr()
+            g.vulkan = useVulkan && g.nativeGpuAvailable()
+            g.handle = if (fromFiles) g.nativeInit(fp.absolutePath, fb.absolutePath, g.vulkan)
+                       else g.nativeInitAsset(ctx.assets, "$DIR/$p", "$DIR/$b", g.vulkan)
+            if (g.handle == 0L) {
+                Log.e(TAG, "guided model failed to load")
+                return null
+            }
+            g.fromFiles = fromFiles
+            Log.i(TAG, "guided model ${w}x$h (${if (fromFiles) "files" else "assets"}), " +
+                "vulkan=${g.vulkan}")
+            return g
+        }
+    }
+
+    private external fun nativeInit(param: String, bin: String, useVulkan: Boolean): Long
+    private external fun nativeInitAsset(
+        assets: android.content.res.AssetManager, param: String, bin: String,
+        useVulkan: Boolean,
+    ): Long
+    private external fun nativeRelease(handle: Long)
+    private external fun nativeTimings(handle: Long, out: FloatArray)
+    private external fun nativeKept(handle: Long, t: FloatArray, v: ByteArray, field: ByteArray,
+                                    cover: ByteArray): Boolean
+    private external fun nativeRun(
+        handle: Long, field: FloatArray, w: Int, h: Int, lo: Float, hi: Float,
+        luma: ByteArray, lw: Int, lh: Int, rot: Int,
+        cropL: Float, cropT: Float, cropW: Float, cropH: Float, transpose: Boolean,
+        lut: IntArray, out: IntArray, cover: ByteArray, keep: Boolean,
+    ): Int
+
+    private external fun nativeGpuAvailable(): Boolean
+
+    /**
+     * [field] (w×h °C, oriented as the display) and the visible frame [luma] (sensor
+     * orientation, [rot] its mounting rotation) → the thermal image over [crop] (left, top,
+     * width, height in upright visible pixels: the footprint the registration predicts).
+     * [transpose]: the cameras sit side by side, so the parallax runs along x — the model
+     * loaded must be the one for h×w. [keep]: also keep the network's inputs / outputs
+     * ([kept]). Throws if inference fails; [NonFiniteException] for NaN / Inf output.
+     */
+    fun render(
+        field: FloatArray, w: Int, h: Int, lo: Float, hi: Float,
+        luma: ByteArray, lw: Int, lh: Int, rot: Int, crop: FloatArray, transpose: Boolean,
+        lut: IntArray, keep: Boolean = false,
+    ): Result {
+        val n = w * h * 16
+        if (out.size != n) { out = IntArray(n); cover = ByteArray(n) }
+        when (nativeRun(handle, field, w, h, lo, hi, luma, lw, lh, rot,
+                        crop[0], crop[1], crop[2], crop[3], transpose, lut, out, cover, keep)) {
+            0 -> return Result(ArgbImage(out, w * 4, h * 4), cover)
+            2 -> throw NonFiniteException()
+            else -> throw IllegalStateException("guided inference failed")
+        }
+    }
+
+    /** The last [render] with `keep`, for a w×h field; null if there is none. */
+    fun kept(w: Int, h: Int): Kept? {
+        val n = w * h
+        val k = Kept(FloatArray(n), ByteArray(n * 16), ByteArray(n * 16), ByteArray(n * 16))
+        return k.takeIf { nativeKept(handle, k.t, k.v, k.field, k.cover) }
+    }
+
+    /** The last [render]'s split in ms: input fill, network, palette + copy-out. */
+    fun lastTimings(): FloatArray {
+        if (handle != 0L) nativeTimings(handle, timings)
+        return timings
+    }
+
+    override fun close() {
+        if (handle != 0L) nativeRelease(handle)
+        handle = 0L
+    }
+}

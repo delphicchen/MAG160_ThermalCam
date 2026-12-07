@@ -1155,6 +1155,15 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                     Chip(label, vm.fusionMode == m, Modifier.weight(1f)) { vm.fusionMode = m }
                 }
             }
+            if (vm.fusionMode == Fusion.Mode.SEARCH) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(vm.wideAi, onCheckedChange = { vm.wideAi = it })
+                    Column {
+                        Text(stringResource(R.string.wide_ai), color = FG, fontSize = 13.sp)
+                        Text(stringResource(R.string.wide_ai_hint), color = DIM, fontSize = 10.sp)
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(when (vm.fusionMode) {
                          Fusion.Mode.EDGES -> R.string.edge_strength
@@ -1188,6 +1197,38 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
             OutlinedButton(onClick = { vm.requestFusionDump() }, modifier = Modifier.fillMaxWidth(),
                            contentPadding = PaddingValues(horizontal = 8.dp)) {
                 Text(stringResource(R.string.fusion_dump, vm.fusionDumpCount), fontSize = 12.sp)
+            }
+            // send the dumps without adb: one zip to the share sheet; then clear them
+            val dumpCtx = LocalContext.current
+            val dumpScope = rememberCoroutineScope()
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(onClick = {
+                    dumpScope.launch {
+                        val zip = try {
+                            vm.zipFusionDumps()
+                        } catch (e: java.io.IOException) {
+                            vm.notice = dumpCtx.getString(R.string.n_fusion_dumps_failed, e.message ?: "")
+                            return@launch
+                        }
+                        if (zip == null) {
+                            vm.notice = dumpCtx.getString(R.string.n_fusion_dumps_none)
+                            return@launch
+                        }
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            dumpCtx, dumpCtx.packageName + ".files", zip)
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                            .setType("application/zip")
+                            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        dumpCtx.startActivity(android.content.Intent.createChooser(send, zip.name))
+                    }
+                }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(stringResource(R.string.fusion_dumps_share), fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = { vm.clearFusionDumps() }, modifier = Modifier.weight(1f),
+                               contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(stringResource(R.string.fusion_dumps_clear), fontSize = 12.sp)
+                }
             }
 
             Text(stringResource(R.string.object_distance), color = DIM, fontSize = 11.sp)

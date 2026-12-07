@@ -186,6 +186,17 @@
     <string name="st_cali_download">正在從相機下載校正檔… %1$d%%</string>
     <string name="fusion_dump">存融合除錯資料，連存 10 幀（已存 %1$d 組）</string>
     <string name="n_fusion_dumped">已存融合除錯資料第 %1$d 組</string>
+    <string name="fusion_dumps_share">分享除錯資料</string>
+    <string name="fusion_dumps_clear">刪除除錯資料</string>
+    <string name="n_fusion_dumps_none">還沒有存任何融合除錯資料</string>
+    <string name="n_fusion_dumps_failed">除錯資料打包失敗：%1$s</string>
+    <string name="n_fusion_dumps_cleared">已刪除 %1$d 個除錯檔</string>
+    <string name="wide_ai">AI 上色（測試）</string>
+    <string name="wide_ai_hint">由網路把熱影像對齊到相機看到的位置（近物也行），並以可見光的邊緣畫成 4 倍解析度。此視圖下取代 Thermal SR。</string>
+    <string name="n_guided_loaded">AI 上色已載入（%1$s）</string>
+    <string name="n_guided_missing">沒有 %1$s 畫面的 AI 上色模型，改用一般大視野</string>
+    <string name="n_guided_failed">AI 上色失敗（%1$s），改用一般大視野</string>
+    <string name="n_guided_cpu">AI 上色：GPU 輸出無效，改用 CPU</string>
     <string name="st_sdk_test">SDK 測試中…</string>
     <string name="st_sdk_test_done">SDK 測試完成 —— 請看紀錄</string>
     <string name="n_emis_not_applied">發射率未套用</string>
