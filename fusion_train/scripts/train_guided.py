@@ -7,7 +7,7 @@ Training is resumable: <out>/latest.pth holds net, EMA, optimiser and the iterat
 command again after a lost VM (with the checkpoint copied back) and it continues.
 
 Validation (EMA weights) on a fixed set — CIDIS val plus the first images of M3FD test — one
-scenario per frame in turn: flat (no misregistration), shift20 (a 20 px calibration error),
+scenario per frame in turn: flat (no misregistration), shift6 / shift20 (calibration errors),
 zoom8 (an 8 % zoom error), layers30 / layers60 (near objects in focus, the background 30 / 60 px
 away by parallax). Per scenario: masked PSNR of the field against the GT for the network, for
 "no correction" (the sensor field upscaled bicubically where the calibration put it — the app
@@ -29,13 +29,14 @@ import torch.nn.functional as F
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from guided.losses import guided_loss, psnr_masked  # noqa: E402
 from guided.model import GuidedSR, count_macs  # noqa: E402
-from guided.synth import make_batch  # noqa: E402
+from guided.synth import DEFAULTS, make_batch  # noqa: E402
 
 _STILL = {'zoom_err': [0, 0], 'rot_deg': 0, 'shift_big_prob': 0, 'shift_small': [0, 0], 'af_sigma': 0,
           'af_big_prob': 0, 'field_prob': 0, 'ramp_prob_bg': 0, 'ramp_prob': 0, 'far_disp': [0, 0],
           'ref_near_prob': 1, 'no_vis_prob': 0}
 SCENARIOS = {
     'flat': {**_STILL, 'layer_probs': [1, 0, 0, 0]},
+    'shift6': {**_STILL, 'layer_probs': [1, 0, 0, 0], 'shift_big_prob': 1, 'shift_big': [6, 6]},
     'shift20': {**_STILL, 'layer_probs': [1, 0, 0, 0], 'shift_big_prob': 1, 'shift_big': [20, 20]},
     'zoom8': {**_STILL, 'layer_probs': [1, 0, 0, 0], 'zoom_err': [0.08, 0.08]},
     'layers30': {**_STILL, 'layer_probs': [0, 0, 1, 0], 'span': [(1, 30, 30)]},
@@ -151,6 +152,18 @@ def validate(net, vals, dev, it, out, amp_dtype):
     return summary
 
 
+def curriculum(it, n):
+    """Small misregistrations first, the full range after n steps: matching thermal to visible
+    from scratch over ±60 px does not get going (2026-12-07); over a few px it does."""
+    if not n:
+        return None
+    c = min(1.0, 0.2 + 0.8 * it / n)
+    d = DEFAULTS
+    return {'span': [(w, lo * c, hi * c) for w, lo, hi in d['span']],
+            'shift_big': [d['shift_big'][0] * c, d['shift_big'][1] * c],
+            'af_big': d['af_big'] * c, 'zoom_err': [0.0, d['zoom_err'][1] * c]}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--pairs', required=True)
@@ -169,9 +182,14 @@ def main():
     ap.add_argument('--nb', type=int, default=8)
     ap.add_argument('--corr-ry', type=int, default=15, help='cost-volume reach along y at /4 (0 = none)')
     ap.add_argument('--corr-rx', type=int, default=5)
+    ap.add_argument('--match-edges', type=int, default=1, help='match on normalised gradient magnitude (1) or the images (0)')
+    ap.add_argument('--sarg', default='raw', choices=['raw', 'neutral'])
+    ap.add_argument('--beta0', type=float, default=10.0)
     ap.add_argument('--w-flow', type=float, default=0.2)
     ap.add_argument('--w-tex', type=float, default=0.5)
     ap.add_argument('--val-n', type=int, default=0, help='cap the validation crops (tests)')
+    ap.add_argument('--curriculum', type=int, default=30000,
+                    help='steps over which the misregistration grows from 20 %% to its full range (0 = off)')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     dev = torch.device(a.device)
@@ -189,7 +207,7 @@ def main():
         print(msg, flush=True)
 
     FH = a.frame_h
-    mk = lambda: GuidedSR(bf=a.bf, nb=a.nb, corr=(a.corr_ry, a.corr_rx))
+    mk = lambda: GuidedSR(bf=a.bf, nb=a.nb, corr=(a.corr_ry, a.corr_rx), match_edges=bool(a.match_edges), sarg=a.sarg, beta0=a.beta0)
     net = mk().to(dev)
     ema = mk().to(dev).eval()
     ema.load_state_dict(net.state_dict())
@@ -230,7 +248,7 @@ def main():
         if torch.rand(()) < 0.5:                 # portrait frames too (the parallax stays along y)
             pair = pair.transpose(2, 3)
         with torch.no_grad():
-            bt = make_batch(pair[:, :1], pair[:, 1:])
+            bt = make_batch(pair[:, :1], pair[:, 1:], opt=curriculum(it, a.curriculum))
         with torch.autocast(dev.type, dtype=amp_dtype, enabled=amp_dtype is not None):
             field, _, flows = net(bt['lr'], bt['vis'], with_flows=True)
         loss, parts = guided_loss(field.float(), [f.float() for f in flows], bt,

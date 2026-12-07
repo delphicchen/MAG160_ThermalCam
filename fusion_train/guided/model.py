@@ -7,8 +7,9 @@ and its coverage (where the sensor frame holds the content; the app blends with 
 
   visible encoder   HR → /2 (e2) → field grid (e4) → /2 (e8) → /4 (e16)
   thermal encoder   field grid (t1) → /2 (t2) → /4 (t4)
-  cost volume       at /4: visible feature at p · thermal feature at p + d, |dy| ≤ 15, |dx| ≤ 5
-                    (±60 × ±20 field px) — finds the parallax of near and far layers
+  cost volume       at /4: cosine of visible feature at p and thermal feature at p + d,
+                    |dy| ≤ 15, |dx| ≤ 5 (±60 × ±20 field px) — finds the parallax of near and far
+                    layers. Both from ONE encoder (the visible pooled to the field grid first)
   flow, coarse→fine at /4, /2 and the field grid: each level warps the thermal features by the
                     flow so far, reads them next to the visible features and adds a correction.
                     Flow is in pixels of its level; for output pixel p the sensor content is at
@@ -60,9 +61,33 @@ class Warp(nn.Module):
         return F.grid_sample(x, g, mode='bilinear', padding_mode=padding, align_corners=True)
 
 
+class Edges(nn.Module):
+    """Normalised gradient magnitude: |∇x| over its local mean. Thermal and visible share
+    edges but not polarity or contrast; this keeps only where the edges are (MIND / NGF-like),
+    so the matching encoder sees comparable images from the start. Fixed Sobel conv + pooling:
+    exports as Convolution / UnaryOp / Pooling / BinaryOp."""
+
+    def __init__(self):
+        super().__init__()
+        self.sobel = nn.Conv2d(1, 2, 3, 1, 1, bias=False)
+        k = torch.tensor([[-1.0, 0, 1], [-2, 0, 2], [-1, 0, 1]]) / 8
+        self.sobel.weight.data.copy_(torch.stack([k, k.t()])[:, None])
+        self.sobel.weight.requires_grad_(False)
+
+    def forward(self, x):
+        g = self.sobel(x)
+        m = torch.sqrt((g * g).sum(1, keepdim=True) + 1e-6)
+        return m / (F.avg_pool2d(m, 7, 1, 3, count_include_pad=False) + 0.01)
+
+
+def _unit(x):
+    """Unit length along channels (cosine similarity in the volume)."""
+    return x / torch.sqrt((x * x).sum(1, keepdim=True) + 1e-6)
+
+
 class Corr(nn.Module):
-    """Cost volume: for each visible position p and offset d (|dy| ≤ ry, |dx| ≤ rx) the scaled
-    dot product of the visible feature at p with the thermal feature at p + d —
+    """Cost volume: for each visible position p and offset d (|dy| ≤ ry, |dx| ≤ rx) the dot
+    product of the visible feature at p with the thermal feature at p + d —
     (b, (2ry+1)(2rx+1), h, w). Long along y, where the parallax runs (the app turns the frames
     so). Built from unfold / reshape / multiply / sum: pnnx turns it into ncnn's Unfold,
     Reshape, BinaryOp and Reduction (checked against PyTorch to 1e-4)."""
@@ -75,16 +100,31 @@ class Corr(nn.Module):
         b, c, h, w = vis.shape
         k = (2 * self.ry + 1) * (2 * self.rx + 1)
         u = F.unfold(th, (2 * self.ry + 1, 2 * self.rx + 1), padding=(self.ry, self.rx)).view(b, c, k, h, w)
-        return (vis.unsqueeze(2) * u).sum(1) / c
+        return (vis.unsqueeze(2) * u).sum(1)
 
 
 class GuidedSR(nn.Module):
-    def __init__(self, vf=32, bf=48, nb=8, corr=(15, 5), cf=16):
+    def __init__(self, vf=32, bf=48, nb=8, corr=(15, 5), cf=16, match_edges=True, sarg='raw', beta0=10.0):
         super().__init__()
+        self.match_edges, self.sarg_mode = match_edges, sarg
         self.corr = Corr(*corr) if corr and corr[0] else None
         nc = (2 * corr[0] + 1) * (2 * corr[1] + 1) if self.corr is not None else 0
-        if self.corr is not None:                  # 16-ch features keep the volume small on the phone
-            self.cv, self.ct = nn.Conv2d(vf, cf, 1), nn.Conv2d(vf, cf, 1)
+        if self.corr is not None:
+            # one encoder for both images (the visible pooled to the field grid): at the start
+            # their features already agree where the two images do, so the volume peaks at the
+            # true offset and the network has something to learn from. Two separate random
+            # encoders gave noise and the flow never moved (2026-12-07). 16 ch, unit length.
+            self.edges = Edges() if match_edges else nn.Identity()
+            self.menc = nn.Sequential(block(1, 16), block(16, 32, 2), block(32, 32), block(32, 32, 2),
+                                      conv(32, cf))
+            # soft-argmax: flow = Σ_d d · softmax(β · cos_d) — the volume's peak as a flow from the
+            # first step, so the loss reaches the features directly; f4 learns a correction on top
+            ry, rx = corr
+            dy, dx = torch.meshgrid(torch.arange(-ry, ry + 1.0), torch.arange(-rx, rx + 1.0), indexing='ij')
+            self.sarg = nn.Conv2d(nc, 2, 1, bias=False)
+            self.sarg.weight.data.copy_(torch.stack([dx.flatten(), dy.flatten()])[:, :, None, None])
+            self.sarg.weight.requires_grad_(False)
+            self.beta = nn.Parameter(torch.tensor(float(beta0)))
         self.e2 = nn.Sequential(block(1, 16, 2), block(16, 16))
         self.e4 = nn.Sequential(block(16, vf, 2), block(vf, vf))
         self.e8 = block(vf, vf, 2)
@@ -92,7 +132,7 @@ class GuidedSR(nn.Module):
         self.t1 = nn.Sequential(block(1, vf), block(vf, vf))
         self.t2 = block(vf, vf, 2)
         self.t4 = block(vf, vf, 2)
-        self.f4 = nn.Sequential(block(2 * vf + nc, 64), block(64, 64, d=2), block(64, 64, d=4),
+        self.f4 = nn.Sequential(block(2 * vf + nc + (2 if nc else 0), 64), block(64, 64, d=2), block(64, 64, d=4),
                                 block(64, 48, d=2), block(48, 32), conv(32, 2))
         self.f2 = nn.Sequential(block(2 * vf + 2, 48), block(48, 48, d=2), block(48, 32), conv(32, 2))
         self.f1 = nn.Sequential(block(2 * vf + 2, 32), block(32, 32), conv(32, 2))
@@ -112,8 +152,23 @@ class GuidedSR(nn.Module):
         t1 = self.t1(t)
         t2 = self.t2(t1)
         t4 = self.t4(t2)
-        x4 = [t4, e16] + ([self.corr(self.cv(e16), self.ct(t4))] if self.corr is not None else [])
-        f4 = self.f4(torch.cat(x4, 1))
+        x4 = [t4, e16]
+        f0 = 0.0
+        if self.corr is not None:
+            mv = _unit(self.menc(self.edges(F.avg_pool2d(v, 4))))
+            mt = _unit(self.menc(self.edges(t)))
+            cv = self.corr(mv, mt)
+            if self.sarg_mode == 'neutral':
+                # the window (±15 cells) is taller than the frame, so many offsets land outside
+                # it. 'neutral' counts them as average (similarity minus its in-frame mean, zero
+                # outside): ~0 flow while features are poor. 'raw' leaves the zero padding, which
+                # pulls the flow inward near the edges at first but passes a stronger signal.
+                inside = self.corr(torch.ones_like(mv[:, :1]), torch.ones_like(mt[:, :1]))
+                mu = (cv * inside).sum(1, keepdim=True) / inside.sum(1, keepdim=True)
+                cv = (cv - mu) * inside
+            f0 = self.sarg(torch.softmax(cv * self.beta, 1))
+            x4 += [cv * 4.0, f0]
+        f4 = f0 + self.f4(torch.cat(x4, 1))
         f = F.interpolate(f4, scale_factor=2.0, mode='bilinear', align_corners=False) * 2.0
         f2 = f + self.f2(torch.cat([self.warp(t2, f), e8, f], 1))
         f = F.interpolate(f2, scale_factor=2.0, mode='bilinear', align_corners=False) * 2.0
