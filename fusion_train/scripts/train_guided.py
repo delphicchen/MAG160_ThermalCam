@@ -1,19 +1,23 @@
 """Train GuidedSR (PLAN_WIDE_COLORIZE.md, stage C) on the packed pairs from prepare_pairs.py.
 
-Batches: random B×B crops of aligned pairs (flips / transposes), turned on the GPU into
-(sensor field, visible crop, GT, target flow, valid) by guided.synth.make_batch.
+Batches: whole frames (H rows × 640, the app's full field at 4×) of aligned pairs, flipped, the
+batch turned 90° half of the time; guided.synth.make_batch turns them on the GPU into (sensor
+field, visible crop, GT, target flow, valid).
 Training is resumable: <out>/latest.pth holds net, EMA, optimiser and the iteration; run the same
 command again after a lost VM (with the checkpoint copied back) and it continues.
 
-Validation (EMA weights) on a fixed set — CIDIS val plus the first images of M3FD test — with the
-global shift fixed per sample at 0 / 5 / 10 / 20 field px: masked PSNR of the field against the GT
-for the network, for "no correction" (the sensor field upscaled bicubically where the calibration
-put it — the app today) and for "oracle" (the sensor field moved by the true flow, then bicubic),
-and the flow error (EPE, field px). Lines go to <out>/val.jsonl; <out>/samples/<iter>.jpg shows
-wide-style composites: visible | no correction | network | GT.
+Validation (EMA weights) on a fixed set — CIDIS val plus the first images of M3FD test — one
+scenario per frame in turn: flat (no misregistration), shift20 (a 20 px calibration error),
+zoom8 (an 8 % zoom error), layers30 / layers60 (near objects in focus, the background 30 / 60 px
+away by parallax). Per scenario: masked PSNR of the field against the GT for the network, for
+"no correction" (the sensor field upscaled bicubically where the calibration put it — the app
+today) and for "oracle" (the sensor field moved by the true flow, then bicubic; occluded
+background drags it down), and the flow error (EPE, field px) next to the mean misregistration
+(epe0). Lines go to <out>/val.jsonl; <out>/samples/<iter>.jpg shows wide-style composites:
+visible | no correction | network | GT.
 
-usage: train_guided.py --pairs /content/pairs --out /content/exp/guided_v1 [--iters 200000]
-                       [--batch 16] [--crop 256] [--lr 2e-4] [--val-every 2000] [--device cuda]
+usage: train_guided.py --pairs /content/pairs --out /content/exp/guided_v3 [--iters 100000]
+                       [--batch 8] [--lr 2e-4] [--val-every 2000] [--device cuda]
 """
 import argparse, json, math, os, sys, time
 
@@ -25,9 +29,18 @@ import torch.nn.functional as F
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from guided.losses import guided_loss, psnr_masked  # noqa: E402
 from guided.model import GuidedSR, count_macs  # noqa: E402
-from guided.synth import big_crop, make_batch  # noqa: E402
+from guided.synth import make_batch  # noqa: E402
 
-SHIFTS = (0.0, 5.0, 10.0, 20.0)
+_STILL = {'zoom_err': [0, 0], 'rot_deg': 0, 'shift_big_prob': 0, 'shift_small': [0, 0], 'af_sigma': 0,
+          'af_big_prob': 0, 'field_prob': 0, 'ramp_prob_bg': 0, 'ramp_prob': 0, 'far_disp': [0, 0],
+          'ref_near_prob': 1, 'no_vis_prob': 0}
+SCENARIOS = {
+    'flat': {**_STILL, 'layer_probs': [1, 0, 0, 0]},
+    'shift20': {**_STILL, 'layer_probs': [1, 0, 0, 0], 'shift_big_prob': 1, 'shift_big': [20, 20]},
+    'zoom8': {**_STILL, 'layer_probs': [1, 0, 0, 0], 'zoom_err': [0.08, 0.08]},
+    'layers30': {**_STILL, 'layer_probs': [0, 0, 1, 0], 'span': [(1, 30, 30)]},
+    'layers60': {**_STILL, 'layer_probs': [0, 0, 0, 1], 'span': [(1, 60, 60)]},
+}
 
 
 def load_sets(root, kinds):
@@ -40,14 +53,15 @@ def load_sets(root, kinds):
     return out
 
 
-class Crops(torch.utils.data.Dataset):
-    """Endless random crops; sets drawn ∝ sqrt(size) so the big ones do not drown the rest."""
+class Frames(torch.utils.data.Dataset):
+    """Endless random frames, FH rows of the 640-wide pairs (a random band of the taller sets);
+    sets drawn ∝ sqrt(size) so the big ones do not drown the rest."""
 
-    def __init__(self, root, B, length=10 ** 9):
-        self.sets = [s for s in load_sets(root, ('train',)) if min(s[1].shape[1:]) >= B]
+    def __init__(self, root, FH, length=10 ** 9):
+        self.sets = [s for s in load_sets(root, ('train',)) if s[1].shape[1] >= FH and s[1].shape[2] == 640]
         n = np.array([len(s[1]) for s in self.sets], np.float64)
         self.p = np.sqrt(n) / np.sqrt(n).sum()
-        self.B, self.length = B, length
+        self.FH, self.length = FH, length
 
     def __len__(self):
         return self.length
@@ -56,31 +70,28 @@ class Crops(torch.utils.data.Dataset):
         rng = np.random.default_rng((torch.initial_seed() + i * 7919) % 2 ** 63)
         _, T, V = self.sets[rng.choice(len(self.sets), p=self.p)]
         k = rng.integers(len(T))
-        H, W = T.shape[1:]
-        y, x = rng.integers(H - self.B + 1), rng.integers(W - self.B + 1)
-        pair = np.stack([T[k, y:y + self.B, x:x + self.B], V[k, y:y + self.B, x:x + self.B]])
+        y = rng.integers(T.shape[1] - self.FH + 1)
+        pair = np.stack([T[k, y:y + self.FH], V[k, y:y + self.FH]])
         if rng.random() < 0.5:
             pair = pair[:, :, ::-1]
         if rng.random() < 0.5:
             pair = pair[:, ::-1]
-        if rng.random() < 0.5:
-            pair = pair.transpose(0, 2, 1)
         return torch.from_numpy(np.ascontiguousarray(pair))
 
 
-def val_set(root, B, n_m3fd=100):
-    crops = []
+def val_set(root, FH, n_m3fd=100):
+    frames = []
     for key, T, V in load_sets(root, ('val', 'test')):
         if not (key.startswith('cidis_val') or key.startswith('m3fd_test')):
             continue
         H, W = T.shape[1:]
-        if min(H, W) < B:
+        if H < FH or W != 640:
             continue
         n = len(T) if key.startswith('cidis') else min(n_m3fd, len(T))
-        y, x = (H - B) // 2, (W - B) // 2
+        y = (H - FH) // 2
         for k in range(n):
-            crops.append(np.stack([T[k, y:y + B, x:x + B], V[k, y:y + B, x:x + B]]))
-    return torch.from_numpy(np.stack(crops)) if crops else None
+            frames.append(np.stack([T[k, y:y + FH], V[k, y:y + FH]]))
+    return torch.from_numpy(np.stack(frames)) if frames else None
 
 
 def composite(vis, field, strength=0.7):
@@ -93,16 +104,17 @@ def composite(vis, field, strength=0.7):
 
 
 @torch.no_grad()
-def validate(net, vals, S, dev, it, out, amp_dtype):
+def validate(net, vals, dev, it, out, amp_dtype):
     net.eval()
-    res = {s: {'net': [], 'nocorr': [], 'oracle': [], 'epe': []} for s in SHIFTS}
+    names = list(SCENARIOS)
+    res = {s: {'net': [], 'nocorr': [], 'oracle': [], 'epe': [], 'epe0': []} for s in names}
     rows = []
-    bs = 16
+    bs = 4
     for i0 in range(0, len(vals), bs):
+        sc = names[(i0 // bs) % len(names)]
         pair = vals[i0:i0 + bs].to(dev).float() / 255
         gen = torch.Generator(device=dev).manual_seed(1234 + i0)
-        sh = torch.tensor([SHIFTS[(i0 + j) % len(SHIFTS)] for j in range(len(pair))], device=dev)
-        bt = make_batch(pair[:, :1], pair[:, 1:], S, gen=gen, shift_override=sh)
+        bt = make_batch(pair[:, :1], pair[:, 1:], opt=SCENARIOS[sc], gen=gen)
         with torch.autocast(dev.type, dtype=amp_dtype, enabled=amp_dtype is not None):
             field, _, flows = net(bt['lr'], bt['vis'], with_flows=True)
         field = field.float()
@@ -113,16 +125,14 @@ def validate(net, vals, S, dev, it, out, amp_dtype):
         p_net = psnr_masked(field.clamp(0, 1), bt['gt'], m)
         p_no = psnr_masked(nocorr.clamp(0, 1), bt['gt'], m)
         p_or = psnr_masked(oracle.clamp(0, 1), bt['gt'], m)
-        epe = ((flows[-1].float() - bt['flow']).norm(dim=1, keepdim=True) * bt['valid']).sum((1, 2, 3)) \
-            / bt['valid'].sum((1, 2, 3)).clamp_min(1)
+        vs = bt['valid'].sum((1, 2, 3)).clamp_min(1)
+        epe = ((flows[-1].float() - bt['flow']).norm(dim=1, keepdim=True) * bt['valid']).sum((1, 2, 3)) / vs
+        epe0 = (bt['flow'].norm(dim=1, keepdim=True) * bt['valid']).sum((1, 2, 3)) / vs
         for j in range(len(pair)):
-            s = float(sh[j])
-            res[s]['net'].append(float(p_net[j]))
-            res[s]['nocorr'].append(float(p_no[j]))
-            res[s]['oracle'].append(float(p_or[j]))
-            res[s]['epe'].append(float(epe[j]))
-        if i0 == 0:
-            for j in range(min(4, len(pair))):
+            for k, x in (('net', p_net), ('nocorr', p_no), ('oracle', p_or), ('epe', epe), ('epe0', epe0)):
+                res[sc][k].append(float(x[j]))
+        if sc == 'layers60' and not rows:
+            for j in range(min(3, len(pair))):
                 v = bt['vis'][j, 0]
                 rows.append(np.hstack([cv2.cvtColor((v.clamp(0, 1) * 255).byte().cpu().numpy(), cv2.COLOR_GRAY2BGR),
                                        composite(v, nocorr[j, 0]), composite(v, field[j, 0]),
@@ -130,10 +140,11 @@ def validate(net, vals, S, dev, it, out, amp_dtype):
     summary = {'iter': it}
     for s, d in res.items():
         if d['net']:
-            summary[f's{int(s)}'] = {k: round(float(np.mean(x)), 3) for k, x in d.items()}
+            summary[s] = {k: round(float(np.mean(x)), 2) for k, x in d.items()}
     os.makedirs(os.path.join(out, 'samples'), exist_ok=True)
     if rows:
-        cv2.imwrite(os.path.join(out, 'samples', f'{it:07d}.jpg'), np.vstack(rows), [cv2.IMWRITE_JPEG_QUALITY, 85])
+        sheet = cv2.resize(np.vstack(rows), None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA)
+        cv2.imwrite(os.path.join(out, 'samples', f'{it:07d}.jpg'), sheet, [cv2.IMWRITE_JPEG_QUALITY, 85])
     with open(os.path.join(out, 'val.jsonl'), 'a') as f:
         f.write(json.dumps(summary) + '\n')
     net.train()
@@ -145,8 +156,8 @@ def main():
     ap.add_argument('--pairs', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--iters', type=int, default=200000)
-    ap.add_argument('--batch', type=int, default=16)
-    ap.add_argument('--crop', type=int, default=256)
+    ap.add_argument('--batch', type=int, default=8)
+    ap.add_argument('--frame-h', type=int, default=448, help='rows per frame (the 640-wide sets have 448-512)')
     ap.add_argument('--lr', type=float, default=2e-4)
     ap.add_argument('--warmup', type=int, default=1000)
     ap.add_argument('--val-every', type=int, default=2000)
@@ -156,7 +167,8 @@ def main():
     ap.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     ap.add_argument('--bf', type=int, default=48)
     ap.add_argument('--nb', type=int, default=8)
-    ap.add_argument('--corr', type=int, default=6, help='cost-volume radius at /4 (0 = none)')
+    ap.add_argument('--corr-ry', type=int, default=15, help='cost-volume reach along y at /4 (0 = none)')
+    ap.add_argument('--corr-rx', type=int, default=5)
     ap.add_argument('--w-flow', type=float, default=0.2)
     ap.add_argument('--w-tex', type=float, default=0.5)
     ap.add_argument('--val-n', type=int, default=0, help='cap the validation crops (tests)')
@@ -176,9 +188,10 @@ def main():
         print(msg, file=log)
         print(msg, flush=True)
 
-    S, B = a.crop, big_crop(a.crop)
-    net = GuidedSR(bf=a.bf, nb=a.nb, corr_r=a.corr).to(dev)
-    ema = GuidedSR(bf=a.bf, nb=a.nb, corr_r=a.corr).to(dev).eval()
+    FH = a.frame_h
+    mk = lambda: GuidedSR(bf=a.bf, nb=a.nb, corr=(a.corr_ry, a.corr_rx))
+    net = mk().to(dev)
+    ema = mk().to(dev).eval()
     ema.load_state_dict(net.state_dict())
     for p in ema.parameters():
         p.requires_grad_(False)
@@ -194,12 +207,12 @@ def main():
         it = st['iter']
         say(f'resumed at {it}')
     say(f'params {sum(p.numel() for p in net.parameters()) / 1e3:.0f} k, '
-        f'{count_macs(GuidedSR(bf=a.bf, nb=a.nb, corr_r=a.corr)) / 1e9:.2f} GMAC at 160x120, crop {S} (big {B}), '
+        f'{count_macs(mk()) / 1e9:.2f} GMAC at 160x120, frames {FH}x640, '
         f'device {dev}, amp {amp_dtype}')
 
-    data = Crops(a.pairs, B)
+    data = Frames(a.pairs, FH)
     say('train sets', {k: len(t) for k, t, _ in data.sets})
-    vals = val_set(a.pairs, B)
+    vals = val_set(a.pairs, FH)
     if vals is not None and a.val_n:
         vals = vals[:a.val_n]
     say('val crops', 0 if vals is None else len(vals))
@@ -214,8 +227,10 @@ def main():
         for g in opt.param_groups:
             g['lr'] = lr
         pair = pair.to(dev, non_blocking=True).float() / 255
+        if torch.rand(()) < 0.5:                 # portrait frames too (the parallax stays along y)
+            pair = pair.transpose(2, 3)
         with torch.no_grad():
-            bt = make_batch(pair[:, :1], pair[:, 1:], S)
+            bt = make_batch(pair[:, :1], pair[:, 1:])
         with torch.autocast(dev.type, dtype=amp_dtype, enabled=amp_dtype is not None):
             field, _, flows = net(bt['lr'], bt['vis'], with_flows=True)
         loss, parts = guided_loss(field.float(), [f.float() for f in flows], bt,
@@ -245,7 +260,7 @@ def main():
             os.replace(ck + '.tmp', ck)
             torch.save(ema.state_dict(), os.path.join(a.out, f'ema_{it:07d}.pth'))
         if vals is not None and (it % a.val_every == 0 or it == a.iters):
-            say('val', json.dumps(validate(ema, vals, S, dev, it, a.out, amp_dtype)))
+            say('val', json.dumps(validate(ema, vals, dev, it, a.out, amp_dtype)))
     say('DONE', it)
 
 

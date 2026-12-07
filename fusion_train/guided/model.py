@@ -7,8 +7,8 @@ and its coverage (where the sensor frame holds the content; the app blends with 
 
   visible encoder   HR → /2 (e2) → field grid (e4) → /2 (e8) → /4 (e16)
   thermal encoder   field grid (t1) → /2 (t2) → /4 (t4)
-  cost volume       at /4: visible feature at p · thermal feature at p + d for |d| ≤ corr_r
-                    (±24 field px at r = 6) — what lets the coarse level find large offsets
+  cost volume       at /4: visible feature at p · thermal feature at p + d, |dy| ≤ 15, |dx| ≤ 5
+                    (±60 × ±20 field px) — finds the parallax of near and far layers
   flow, coarse→fine at /4, /2 and the field grid: each level warps the thermal features by the
                     flow so far, reads them next to the visible features and adds a correction.
                     Flow is in pixels of its level; for output pixel p the sensor content is at
@@ -61,27 +61,30 @@ class Warp(nn.Module):
 
 
 class Corr(nn.Module):
-    """Cost volume: for each visible position p and offset d (|dx|, |dy| ≤ r) the scaled dot
-    product of the visible feature at p with the thermal feature at p + d — (b, (2r+1)², h, w).
-    Built from unfold / reshape / multiply / sum: pnnx turns it into ncnn's Unfold, Reshape,
-    BinaryOp and Reduction (checked against PyTorch to 1e-4)."""
+    """Cost volume: for each visible position p and offset d (|dy| ≤ ry, |dx| ≤ rx) the scaled
+    dot product of the visible feature at p with the thermal feature at p + d —
+    (b, (2ry+1)(2rx+1), h, w). Long along y, where the parallax runs (the app turns the frames
+    so). Built from unfold / reshape / multiply / sum: pnnx turns it into ncnn's Unfold,
+    Reshape, BinaryOp and Reduction (checked against PyTorch to 1e-4)."""
 
-    def __init__(self, r):
+    def __init__(self, ry, rx):
         super().__init__()
-        self.r = r
+        self.ry, self.rx = ry, rx
 
     def forward(self, vis, th):
         b, c, h, w = vis.shape
-        k = 2 * self.r + 1
-        u = F.unfold(th, k, padding=self.r).view(b, c, k * k, h, w)
+        k = (2 * self.ry + 1) * (2 * self.rx + 1)
+        u = F.unfold(th, (2 * self.ry + 1, 2 * self.rx + 1), padding=(self.ry, self.rx)).view(b, c, k, h, w)
         return (vis.unsqueeze(2) * u).sum(1) / c
 
 
 class GuidedSR(nn.Module):
-    def __init__(self, vf=32, bf=48, nb=8, corr_r=6):
+    def __init__(self, vf=32, bf=48, nb=8, corr=(15, 5), cf=16):
         super().__init__()
-        self.corr = Corr(corr_r) if corr_r else None
-        nc = (2 * corr_r + 1) ** 2 if corr_r else 0
+        self.corr = Corr(*corr) if corr and corr[0] else None
+        nc = (2 * corr[0] + 1) * (2 * corr[1] + 1) if self.corr is not None else 0
+        if self.corr is not None:                  # 16-ch features keep the volume small on the phone
+            self.cv, self.ct = nn.Conv2d(vf, cf, 1), nn.Conv2d(vf, cf, 1)
         self.e2 = nn.Sequential(block(1, 16, 2), block(16, 16))
         self.e4 = nn.Sequential(block(16, vf, 2), block(vf, vf))
         self.e8 = block(vf, vf, 2)
@@ -109,7 +112,7 @@ class GuidedSR(nn.Module):
         t1 = self.t1(t)
         t2 = self.t2(t1)
         t4 = self.t4(t2)
-        x4 = [t4, e16] + ([self.corr(e16, t4)] if self.corr is not None else [])
+        x4 = [t4, e16] + ([self.corr(self.cv(e16), self.ct(t4))] if self.corr is not None else [])
         f4 = self.f4(torch.cat(x4, 1))
         f = F.interpolate(f4, scale_factor=2.0, mode='bilinear', align_corners=False) * 2.0
         f2 = f + self.f2(torch.cat([self.warp(t2, f), e8, f], 1))
