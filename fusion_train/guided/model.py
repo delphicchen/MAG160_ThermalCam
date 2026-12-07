@@ -1,0 +1,120 @@
+"""GuidedSR: visible-guided ×4 thermal SR that also undoes the sensor's misregistration
+(PLAN_WIDE_COLORIZE.md, stage C).
+
+Inputs: the thermal display field (b, 1, h, w), h and w multiples of 4, and the visible crop of the
+calibrated footprint at 4× (b, 1, 4h, 4w). Output, on the visible grid: the thermal field (b, 1, 4h, 4w)
+and its coverage (where the sensor frame holds the content; the app blends with it).
+
+  visible encoder   HR → /2 (e2) → field grid (e4) → /2 (e8) → /4 (e16)
+  thermal encoder   field grid (t1) → /2 (t2) → /4 (t4)
+  flow, coarse→fine at /4, /2 and the field grid: each level warps the thermal features by the
+                    flow so far, reads them next to the visible features and adds a correction.
+                    Flow is in pixels of its level; for output pixel p the sensor content is at
+                    p + flow(p). Dilated convs at /4 reach well past ±20 field px.
+  body              SRVGG-like at the field grid on [warped thermal features, visible features],
+                    pixel-shuffled to /2, visible e2 joined, shuffled to HR, plus the warped
+                    field upsampled bilinearly (the network learns a residual).
+
+Every op exports through pnnx to ncnn (fusion_train/scripts/export_check.py): conv (dilated too),
+PReLU, concat, bilinear interp, pixel shuffle, GridSample. ncnn has GridSample on the CPU only,
+so warps happen on the small grids alone.
+"""
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+
+def conv(cin, cout, s=1, d=1):
+    return nn.Conv2d(cin, cout, 3, s, d, dilation=d)
+
+
+def block(cin, cout, s=1, d=1):
+    return nn.Sequential(conv(cin, cout, s, d), nn.PReLU(cout))
+
+
+class Warp(nn.Module):
+    """grid_sample by a flow in pixels (align_corners=True). Base grids are cached per size;
+    `fixed_size` turns them into buffers for export."""
+
+    def __init__(self):
+        super().__init__()
+        self._cache = {}
+
+    def grid(self, h, w, dev, dtype):
+        key = (h, w, dev, dtype)
+        g = self._cache.get(key)
+        if g is None:
+            ys = torch.linspace(-1, 1, h, device=dev, dtype=dtype)
+            xs = torch.linspace(-1, 1, w, device=dev, dtype=dtype)
+            yy, xx = torch.meshgrid(ys, xs, indexing='ij')
+            g = self._cache[key] = (torch.stack([xx, yy], -1)[None],
+                                    torch.tensor([2.0 / max(w - 1, 1), 2.0 / max(h - 1, 1)],
+                                                 device=dev, dtype=dtype).view(1, 2, 1, 1))
+        return g
+
+    def forward(self, x, flow, padding='border'):
+        base, px2n = self.grid(flow.shape[2], flow.shape[3], flow.device, flow.dtype)
+        g = base + (flow * px2n).permute(0, 2, 3, 1)
+        return F.grid_sample(x, g, mode='bilinear', padding_mode=padding, align_corners=True)
+
+
+class GuidedSR(nn.Module):
+    def __init__(self, vf=32, bf=48, nb=8):
+        super().__init__()
+        self.e2 = nn.Sequential(block(1, 16, 2), block(16, 16))
+        self.e4 = nn.Sequential(block(16, vf, 2), block(vf, vf))
+        self.e8 = block(vf, vf, 2)
+        self.e16 = block(vf, vf, 2)
+        self.t1 = nn.Sequential(block(1, vf), block(vf, vf))
+        self.t2 = block(vf, vf, 2)
+        self.t4 = block(vf, vf, 2)
+        self.f4 = nn.Sequential(block(2 * vf, 64), block(64, 64, d=2), block(64, 64, d=4),
+                                block(64, 48, d=2), block(48, 32), conv(32, 2))
+        self.f2 = nn.Sequential(block(2 * vf + 2, 48), block(48, 48, d=2), block(48, 32), conv(32, 2))
+        self.f1 = nn.Sequential(block(2 * vf + 2, 32), block(32, 32), conv(32, 2))
+        body = [block(2 * vf + 1, bf)] + [block(bf, bf) for _ in range(nb)] + [conv(bf, 4 * 12)]
+        self.body = nn.Sequential(*body)
+        self.up2 = nn.Sequential(block(12 + 16, 16), conv(16, 4))
+        self.warp = Warp()
+        for m in (self.f4[-1], self.f2[-1], self.f1[-1]):      # flows start at zero
+            nn.init.zeros_(m.weight)
+            nn.init.zeros_(m.bias)
+
+    def forward(self, t, v, with_flows=False):
+        e2 = self.e2(v)
+        e4 = self.e4(e2)
+        e8 = self.e8(e4)
+        e16 = self.e16(e8)
+        t1 = self.t1(t)
+        t2 = self.t2(t1)
+        t4 = self.t4(t2)
+        f4 = self.f4(torch.cat([t4, e16], 1))
+        f = F.interpolate(f4, scale_factor=2.0, mode='bilinear', align_corners=False) * 2.0
+        f2 = f + self.f2(torch.cat([self.warp(t2, f), e8, f], 1))
+        f = F.interpolate(f2, scale_factor=2.0, mode='bilinear', align_corners=False) * 2.0
+        f1 = f + self.f1(torch.cat([self.warp(t1, f), e4, f], 1))
+        ones = torch.ones_like(t)
+        tw = self.warp(torch.cat([t, t1, ones], 1), f1, padding='zeros')
+        cov = tw[:, -1:]
+        x = F.pixel_shuffle(self.body(torch.cat([tw[:, 1:-1], e4, cov], 1)), 2)
+        x = F.pixel_shuffle(self.up2(torch.cat([x, e2], 1)), 2)
+        base = self.warp(t, f1)                                  # border-padded, for the residual
+        field = x + F.interpolate(base, scale_factor=4.0, mode='bilinear', align_corners=False)
+        cover = F.interpolate(cov, scale_factor=4.0, mode='bilinear', align_corners=False)
+        if with_flows:
+            return field, cover, (f4, f2, f1)
+        return field, cover
+
+
+def count_macs(model, h=120, w=160):
+    """Conv MACs at a field size (the app: 160×120 or its rotation)."""
+    tot = [0]
+
+    def hook(m, i, o):
+        tot[0] += o.numel() * m.kernel_size[0] * m.kernel_size[1] * m.in_channels // m.groups
+    hs = [m.register_forward_hook(hook) for m in model.modules() if isinstance(m, nn.Conv2d)]
+    with torch.no_grad():
+        model(torch.zeros(1, 1, h, w), torch.zeros(1, 1, 4 * h, 4 * w))
+    for x in hs:
+        x.remove()
+    return tot[0]
