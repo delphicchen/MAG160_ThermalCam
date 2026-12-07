@@ -141,7 +141,7 @@ Full notes and the APK for each version are in
 - **Gain switch for the InfiRay Tiny1C / Tiny1B / Tiny2C** — a chip above the picture picks high gain (finer, up to ~150 °C), low gain (up to ~550 °C) or auto, which switches like InfiRay's own app: low gain when 10 % of the picture stays above 130 °C for 5 s, back to high when 95 % stays below 110 °C. Remembered per camera; the manual range slider follows the gain's span.
 - **Guide Sensmart MobIR 2S / 2T (experimental)** — supported through the vendor's SDK, but not yet tried on a real camera. Reports welcome.
 - **Upscaling button at the bottom right** — Thermal SR (now the default), Anime4K, bicubic or the sensor's own resolution, each with its output size; the Thermal SR model sizes are in the same menu. The frame rate moved next to ε, beside the readouts.
-- **Readout refresh rate** (menu) — typed in Hz, 0.1 – 10 (default 1), for the MIN / MAX / CTR / ROI numbers and the MAX / MIN markers, so they stay readable.
+- **Readout refresh rate** (menu) — typed in Hz, 0.1 – 10 (default 1), then **OK** (closes the keyboard), for the MIN / MAX / CTR / ROI numbers and the MAX / MIN markers, so they stay readable.
 - **Lighter on the phone** — recording no longer holds up the live picture; nothing is processed in the background unless recording; frame interpolation reuses its buffers and threads; the multi-frame Thermal SR history resets after a shutter (FFC) or a scene change, so it no longer blends in the old picture. A duplicate model and unused libraries are gone from the APK.
 - Simplified Chinese: FFC is now 打档刷新.
 

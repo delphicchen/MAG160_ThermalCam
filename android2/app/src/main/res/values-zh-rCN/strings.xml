@@ -42,6 +42,13 @@
     <string name="shutter_open">快门开</string>
     <string name="shutter_close">快门关</string>
     <string name="module_shutter_hint">Debug 测试用：只动快门片，不改模组设置。结果显示在 Debug 画面（shutter ret）。</string>
+    <string name="mobir_test">MobIR 测试 3（Debug）</string>
+    <string name="mobir_start_demo">启动：照范例</string>
+    <string name="mobir_start_old">启动：照 2.15</string>
+    <string name="mobir_range_1">范围：每帧送 1</string>
+    <string name="mobir_range_none">范围：不送</string>
+    <string name="mobir_apply">应用并重连</string>
+    <string name="mobir_test_hint">下次连接时生效。这里不送对焦、快门或写入设置的指令；“复制报告”会复制 Debug 画面、USB 接口和模组的 512 字节状态数据。</string>
     <string name="rotate">旋转</string>
     <string name="mirror">镜像 ↔</string>
     <string name="emissivity">发射率 ε</string>
@@ -136,6 +143,7 @@
     <string name="reset">重置</string>
     <string name="save_ellipsis">保存…</string>
     <string name="done">完成</string>
+    <string name="confirm">确定</string>
     <string name="save_align_title">在此距离保存对齐</string>
     <string name="save_align_prompt">刚才对齐的物体距离，单位米（或 ∞）：</string>
     <string name="lens_focus_saved">镜头对焦读值 %1$.2f 会一并保存（已预填）</string>
@@ -184,6 +192,7 @@
     <string name="n_focus_failed">手动对焦失败</string>
     <string name="n_frozen_ffc">画面冻结，自动打档刷新</string>
     <string name="st_frozen_reconnect">画面冻结，重新连接相机…</string>
+    <string name="st_mobir_restart">用测试设置重新连接…</string>
     <string name="st_cali_download">正在从相机下载校准文件… %1$d%%</string>
     <string name="fusion_dump">保存融合调试数据，连存 10 帧（已存 %1$d 组）</string>
     <string name="n_fusion_dumped">已保存融合调试数据第 %1$d 组</string>

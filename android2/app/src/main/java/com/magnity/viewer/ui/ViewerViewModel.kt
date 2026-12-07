@@ -727,6 +727,18 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** MobIR test3 switches (Debug panel); [mobirTestApply] hands them to the next connect. */
+    var mobirDemoStart by mutableStateOf(com.magnity.viewer.usb.MobirSource.testDemoStart)
+    var mobirRange1 by mutableStateOf(com.magnity.viewer.usb.MobirSource.testRange1)
+    @Volatile private var mobirRestart = false
+
+    /** Store the switches and reconnect (the stream loop drops the link, the poll reopens). */
+    fun mobirTestApply() {
+        com.magnity.viewer.usb.MobirSource.testDemoStart = mobirDemoStart
+        com.magnity.viewer.usb.MobirSource.testRange1 = mobirRange1
+        if (connected) mobirRestart = true
+    }
+
     /** Open or close the module's shutter by hand (MobIR debug test, 2.15.8). */
     fun moduleShutter(open: Boolean) {
         if (!connected) return
@@ -1609,6 +1621,12 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
                 val fc = sdk.frameCount
                 val now = System.currentTimeMillis()
+                if (mobirRestart) {
+                    mobirRestart = false
+                    recover()
+                    status = str(R.string.st_mobir_restart)
+                    break
+                }
                 if (sdk.stallRecovery && fc == 0L && now - startedAt > 8000) {
                     Log.w(TAG, "SDK delivered no frames — recovering")
                     recover(); break
@@ -2736,7 +2754,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** [sdkLog] plus the camera's live diagnostics — what the Copy report button copies. */
     fun reportText(): String =
-        listOfNotNull(sdkLog, sdk.diag()?.takeIf { connected }).joinToString("\n")
+        listOfNotNull(sdkLog, sdk.diagDump()?.takeIf { connected }).joinToString("\n")
 
     // ---- factory SDK smoke test -----------------------------------------------
 

@@ -41,6 +41,13 @@
     <string name="shutter_open">Open shutter</string>
     <string name="shutter_close">Close shutter</string>
     <string name="module_shutter_hint">Debug test: moves the shutter blade only, no module setting is changed. The Debug overlay shows the result (shutter ret).</string>
+    <string name="mobir_test">MobIR test 3 (debug)</string>
+    <string name="mobir_start_demo">Start like the demo</string>
+    <string name="mobir_start_old">Start like 2.15</string>
+    <string name="mobir_range_1">Range 1 every frame</string>
+    <string name="mobir_range_none">No range</string>
+    <string name="mobir_apply">Apply + reconnect</string>
+    <string name="mobir_test_hint">Applies on the next connect. Nothing here sends focus, shutter or setting commands; Copy report copies the overlay plus the USB interfaces and the module\'s 512-byte info block.</string>
     <string name="rotate">Rotate</string>
     <string name="mirror">Mirror ↔</string>
     <string name="emissivity">Emissivity ε</string>
@@ -135,6 +142,7 @@
     <string name="reset">Reset</string>
     <string name="save_ellipsis">Save…</string>
     <string name="done">Done</string>
+    <string name="confirm">OK</string>
     <string name="save_align_title">Save alignment at distance</string>
     <string name="save_align_prompt">Distance to the object you just aligned on, in metres (or ∞):</string>
     <string name="lens_focus_saved">Lens focus reading %1$.2f is saved with it (pre-filled)</string>
@@ -183,6 +191,7 @@
     <string name="n_focus_failed">Focus step failed</string>
     <string name="n_frozen_ffc">Picture frozen — FFC</string>
     <string name="st_frozen_reconnect">Picture frozen — reconnecting the camera…</string>
+    <string name="st_mobir_restart">Reconnecting with the test settings…</string>
     <string name="st_cali_download">Downloading calibration from the camera… %1$d%%</string>
     <string name="fusion_dump">Save fusion debug burst, 10 frames (%1$d saved)</string>
     <string name="n_fusion_dumped">Fusion debug burst #%1$d saved</string>

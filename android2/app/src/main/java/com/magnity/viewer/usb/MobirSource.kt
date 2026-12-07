@@ -31,18 +31,18 @@ import kotlin.math.roundToInt
  *     orientation; the viewer rotates and mirrors)
  *  4. `measureTempMatrix` → °C per pixel
  *
- * Gain = the module's measurement range: 0 (−20…150 °C) for HIGH, 1 (100…600 °C) for LOW.
- * Range, emissivity and rotation are (re)sent once frames flow — the module ignores them
- * before that. Up to 2.15.6 this sent `EnumITARange` ordinals (1 for HIGH, 3 for LOW), but
- * in MODE_ASIC_Y16_2 the native `GuideManager::setRange` takes only 0 or 1 (anything else:
- * −1, nothing sent) and treats any non-zero range as the high one: HIGH put a 2S in its
- * 100…600 °C range — what a 2S read flat at 31.8 °C after a while (12-05), while Guide's
- * app, which sets range 0, still saw a picture. The SDK's own demo never sets a range on a
- * ZX05A (its range call is for the ZX11A only).
+ * Range: in MODE_ASIC_Y16_2 the native `GuideManager::setRange` takes only 0 or 1. 2.15.7
+ * sent 0 for HIGH and 1 for LOW, but that mapping was worked out on a 2S whose frames had
+ * already frozen. The SDK demo (what the 2S's owner uses, 12-07) sends 1 on EVERY frame
+ * (`UnityActivity.zX05AProcessingData`, "工业低温" default), and at ΔAD ≈ 0 range 1 read
+ * 31.8 °C, range 0 −28.4 °C — so 1 is likely the normal −20…150 °C one (unconfirmed).
  *
- * Should a picture still freeze (callbacks coming, every frame the same, or one value
- * everywhere), [frozenSince] reports it so the viewer can shutter and reconnect; commands
- * to the module go out one at a time ([cmd]).
+ * 2.15.8-test3 (the 2S whose frames froze, 12-05; the demo still gets a picture from it):
+ * no gain chip, focus, auto-shutter or reconnect; the Debug panel picks how to start
+ * ([testDemoStart]: like the demo — one interface, setInterface, rotation 3, a pause before
+ * the stream — or like 2.15) and whether range 1 goes out each frame ([testRange1]), and
+ * the overlay / Copy report show the USB interfaces and the 512-byte info block the library
+ * keeps from each frame ([nativeVideoInfo]). Commands go out one at a time ([cmd]).
  */
 class MobirSource(val device: UsbDevice) : ThermalSource {
 
@@ -51,11 +51,23 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         const val W = 256
         const val H = 192
         private const val FPS = 25
-        /** The module's ranges as the native `setRange` takes them in MODE_ASIC_Y16_2: 0 the
-         *  normal one (Guide's app: −20…150 °C), 1 the high one (100…600 °C). The 2T (one
-         *  range, no gain chip) is never sent one. */
-        private const val RANGE_NORMAL = 0
-        private const val RANGE_HIGH = 1
+        /** The range the SDK demo sends a ZX05A on every frame (`ITA_INDUSTRY_LOW.ordinal`). */
+        private const val DEMO_RANGE = 1
+        /** `Surface.ROTATION_270` — the demo's rotation for a phone held upright. */
+        private const val DEMO_ROTATION = 3
+        /** The demo opens the module on USB attach and starts the stream on a tap. */
+        private const val DEMO_PAUSE_MS = 2000L
+
+        /** test3 switches (Debug panel), for the next connect; not saved. */
+        @Volatile var testDemoStart = true
+        @Volatile var testRange1 = true
+
+        init {
+            // [nativeVideoInfo]; the pipeline loads the same library, a failure only costs
+            // the info block
+            runCatching { System.loadLibrary("magviewer_ncnn") }
+                .onFailure { Log.e(TAG, "magviewer_ncnn not loaded", it) }
+        }
 
         /** USB product names of the ZX05A modules, as the SDK's `DeviceType` spells them
          *  ("MoblR" with a lower-case L is the SDK's own spelling) plus the correct one. */
@@ -90,9 +102,12 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
     private var y16T = ShortArray(0)
 
     /** Wanted settings, sent on the first frame (and on change once frames flow). */
-    @Volatile private var wantGain = Gain.HIGH
     @Volatile private var wantEmissivity = 0.95f
     @Volatile private var configured = false
+    // this connection's test3 switches (read once in open)
+    private var demoStart = true
+    private var range1 = true
+    private var rotation = 0
 
     // what the SDK hands over, for [diag]
     @Volatile private var callbacks = 0L
@@ -103,8 +118,11 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
     @Volatile private var matrixMs = 0f
     @Volatile private var claimed = ""
     @Volatile private var rangeRet: Int? = null
+    @Volatile private var rangeCalls = 0L
     @Volatile private var afRet: Int? = null
     @Volatile private var shutterRet: String? = null
+    @Volatile private var usbDesc = ""
+    @Volatile private var cbParamLen = -1
 
     // frozen-stream check (SDK thread; the counts for [diag])
     private var prevY16Hash = 0L
@@ -112,7 +130,9 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
     @Volatile private var y16Min = 0
     @Volatile private var y16Max = 0
     @Volatile private var sameFrames = 0
-    @Volatile override var frozenSince = 0L; private set
+    /** Since when frames have kept arriving frozen; only shown — test3 keeps the viewer's
+     *  automatic shutter and reconnect off, so [frozenSince] stays 0. */
+    @Volatile private var stuckSince = 0L
     // module identity and the raw USB frame, for [diag]: tells a protocol mismatch (raw
     // changing, Y16 frozen — e.g. firmware newer than this SDK) from a stuck module
     @Volatile private var fwText = "?"
@@ -120,6 +140,15 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
     @Volatile private var rawLen = 0
     @Volatile private var rawSame = 0
     private var prevRawHash = 0L
+    // the library's 512-byte info block of the last frame (SDK thread writes, [diag] reads)
+    private val info = ByteArray(512)
+    private val infoPrev = ByteArray(512)
+    @Volatile private var infoRet: Int? = null
+    @Volatile private var infoReads = 0
+    @Volatile private var infoChanges = 0
+
+    /** Copies the info block into [out] (512 B): 0 = copied, < 0 = none (see mobir_diag.cpp). */
+    private external fun nativeVideoInfo(out: ByteArray): Int
 
     override fun open(context: Context, onCaliProgress: (Int) -> Unit) {
         val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -127,10 +156,25 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
             .format(device.vendorId, device.productId) }
         val c = usb.openDevice(device) ?: throw RuntimeException("openDevice failed")
         conn = c
-        // detach any kernel driver (newer Androids bind uvcvideo); libusb then works on the
-        // same file descriptor, where these claims already count as its own
-        claimed = (0 until device.interfaceCount).joinToString("") { i ->
-            if (c.claimInterface(device.getInterface(i), true)) "+" else "-"
+        demoStart = testDemoStart
+        range1 = testRange1
+        rotation = if (demoStart) DEMO_ROTATION else 0
+        usbDesc = describeInterfaces()
+        claimed = if (demoStart) {
+            // the demo (lib_temp USBIrDeviceManager): the one interface with 3 endpoints at
+            // alternate setting 0, setInterface, then claim
+            val intf = (0 until device.interfaceCount).map { device.getInterface(it) }
+                .firstOrNull { it.endpointCount == 3 && it.alternateSetting == 0 }
+                ?: device.getInterface(0)
+            val set = c.setInterface(intf)
+            val cl = c.claimInterface(intf, true)
+            "demo if${intf.id} set${if (set) "+" else "-"} claim${if (cl) "+" else "-"}"
+        } else {
+            // 2.15: detach any kernel driver (newer Androids bind uvcvideo) from every
+            // interface; libusb then works on the same file descriptor
+            (0 until device.interfaceCount).joinToString("") { i ->
+                if (c.claimInterface(device.getInterface(i), true)) "+" else "-"
+            }
         }
         val p = ZX05AGuideInterfaceProxy()
         val fdRet = p.setUsbFileDescriptor(c.fileDescriptor.toLong())
@@ -141,13 +185,34 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         }
         proxy = p
         handle = h
-        fwText = readText { p.getFirmwareVersion(h, it) }
-        snText = readText { p.getSerialNumber(h, it) }
-        p.setImageParamsInt(h, EnumImgParamType.SET_ROTATION, 0)
-        p.setRotate(0, W, H)
-        Log.i(TAG, "open: %04x:%04x \"%s\" claimed=%s fdRet=%d".format(device.vendorId,
-            device.productId, runCatching { device.productName }.getOrNull(), claimed, fdRet))
+        // firmware / serial come from the info block, filled only once frames flow: read
+        // in [onFrame] (reading them here gave "V0.0.0.00000000" and an empty serial)
+        fwText = "?"; snText = "?"
+        p.setImageParamsInt(h, EnumImgParamType.SET_ROTATION, rotation)
+        p.setRotate(rotation, W, H)
+        Log.i(TAG, "open: %04x:%04x \"%s\" claimed=%s fdRet=%d range1=%b usb=%s".format(device.vendorId,
+            device.productId, runCatching { device.productName }.getOrNull(), claimed, fdRet, range1, usbDesc))
+        if (demoStart) Thread.sleep(DEMO_PAUSE_MS)
     }
+
+    /** Every interface (alternate settings count as their own) and its endpoints:
+     *  `if0/0 c255.0.0 [02bo 81bi 83bi]` — class.subclass.protocol, then address, b bulk /
+     *  i interrupt / s isochronous / c control, o out / i in. */
+    private fun describeInterfaces(): String = runCatching {
+        (0 until device.interfaceCount).joinToString(" | ") { i ->
+            val f = device.getInterface(i)
+            val eps = (0 until f.endpointCount).joinToString(" ") { e ->
+                val ep = f.getEndpoint(e)
+                "%02x%s%s".format(ep.address, when (ep.type) {
+                    android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_BULK -> "b"
+                    android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_INT -> "i"
+                    android.hardware.usb.UsbConstants.USB_ENDPOINT_XFER_ISOC -> "s"
+                    else -> "c"
+                }, if (ep.direction == android.hardware.usb.UsbConstants.USB_DIR_IN) "i" else "o")
+            }
+            "if${f.id}/${f.alternateSetting} c${f.interfaceClass}.${f.interfaceSubclass}.${f.interfaceProtocol} [$eps]"
+        }
+    }.getOrElse { "? (${it::class.java.simpleName})" }
 
     /** A NUL-padded string the SDK fills in (the demo uses 20 bytes); "?" when it fails. */
     private fun readText(read: (ByteArray) -> Int): String = runCatching {
@@ -161,8 +226,9 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         val p = proxy ?: throw IllegalStateException("camera not open")
         running.set(true)
         configured = false
-        frozenSince = 0L; sameFrames = 0; prevY16Hash = 0L; prevTempHash = 0L
+        stuckSince = 0L; sameFrames = 0; prevY16Hash = 0L; prevTempHash = 0L
         rawSame = 0; prevRawHash = 0L
+        rangeCalls = 0L; infoReads = 0; infoChanges = 0; infoRet = null
         p.registerImgCallBack(handle, callback, ByteArray(0), 1f)
         Log.i(TAG, "stream started")
     }
@@ -170,6 +236,7 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
     // a plain Kotlin interface in the SDK (no `fun interface`): no SAM lambda
     private val callback = object : INativeCallBack {
         override fun ImageCallBack(dataOutputIr: DataOutputIr?, param: ByteArray?) {
+            cbParamLen = param?.size ?: -1
             onFrame(dataOutputIr)
         }
     }
@@ -186,13 +253,28 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         if (!configured && cmd.tryLock()) {   // busy: the next frame tries again
             try {
                 configured = true
-                p.setImageParamsInt(handle, EnumImgParamType.SET_ROTATION, 0)
-                applyGain(p, wantGain)
+                // the demo sets its rotation once, before the stream
+                if (!demoStart) p.setImageParamsInt(handle, EnumImgParamType.SET_ROTATION, rotation)
                 applyEmissivity(p, wantEmissivity)
             } finally {
                 cmd.unlock()
             }
         }
+        // as the demo: range 1 on every frame; the native side sends it (USB command 5)
+        // only when the module reports another range
+        if (range1 && !is2T && cmd.tryLock()) {
+            try {
+                rangeRet = p.setMeasureRange(handle, DEMO_RANGE)
+                rangeCalls++
+            } catch (t: Throwable) {
+                Log.e(TAG, "setMeasureRange failed", t)
+            } finally {
+                cmd.unlock()
+            }
+        }
+        // firmware, serial and the info block: the library's copies of the last frame (no
+        // USB), on the 2nd frame and then once a second
+        if (callbacks == 2L || callbacks % FPS == 0L) readInfo(p)
         var mn = Int.MAX_VALUE; var mx = Int.MIN_VALUE; var hy = 1L
         for (i in 0 until n) {
             val v = y16[i].toInt()
@@ -230,8 +312,8 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         // a live sensor never sends the same frame twice, nor one value everywhere
         val stuck = hy == prevY16Hash || th == prevTempHash || tmn == tmx
         prevY16Hash = hy; prevTempHash = th
-        if (!stuck) { sameFrames = 0; frozenSince = 0L }
-        else { sameFrames++; if (frozenSince == 0L) frozenSince = SystemClock.elapsedRealtime() }
+        if (!stuck) { sameFrames = 0; stuckSince = 0L }
+        else { sameFrames++; if (stuckSince == 0L) stuckSince = SystemClock.elapsedRealtime() }
         lock.withLock { latestTemp = buf }
         frameCount++
         frameSignal.post()
@@ -245,16 +327,61 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         return o
     }
 
+    /** SDK thread: firmware / serial and the 512-byte info block, all copies the library
+     *  keeps of the last frame. */
+    private fun readInfo(p: ZX05AGuideInterfaceProxy) {
+        fwText = readText { p.getFirmwareVersion(handle, it) }
+        snText = readText { p.getSerialNumber(handle, it) }
+        val r = runCatching { nativeVideoInfo(info) }.getOrElse { -200 }
+        infoRet = r
+        if (r == 0) {
+            if (infoReads > 0 && !info.contentEquals(infoPrev)) infoChanges++
+            infoReads++
+            synchronized(infoPrev) { info.copyInto(infoPrev) }
+        }
+    }
+
+    private fun u16(b: ByteArray, o: Int) = (b[o].toInt() and 0xff) or ((b[o + 1].toInt() and 0xff) shl 8)
+    private fun s16(b: ByteArray, o: Int) = u16(b, o).toShort().toInt()
+
+    /** The info block's fields as the library's `parseHotData` reads them (offsets in hex;
+     *  temperatures in 0.01 °C), plus how many reads changed it. */
+    private fun infoLine(): String {
+        val r = infoRet ?: return "info -"
+        if (r != 0 || infoReads == 0) return "info ret=$r"
+        val b = synchronized(infoPrev) { infoPrev.copyOf() }
+        val nz = b.count { it.toInt() != 0 }
+        return "info nz=$nz reads=$infoReads chg=$infoChanges · @00 %04x @04 %dx%d\n"
+            .format(u16(b, 0), u16(b, 4), u16(b, 6)) +
+            "@10 %d %d %d %d · @18 %02x @1a %02x · @4c %d · @140 %d · @1f6 %d @1f8 %d".format(
+                s16(b, 0x10), s16(b, 0x12), s16(b, 0x14), s16(b, 0x16),
+                b[0x18].toInt() and 0xff, b[0x1a].toInt() and 0xff, u16(b, 0x4c),
+                s16(b, 0x140), u16(b, 0x1f6), u16(b, 0x1f8))
+    }
+
     override fun getTemperatureData(): IntArray? = lock.withLock { latestTemp }
 
     override fun diag(): String {
-        val fz = frozenSince
-        return "Guide ZX05A cb=$callbacks frame ${lastW}x$lastH y16=$lastY16Len claim=$claimed\n" +
+        val fz = stuckSince
+        return "Guide ZX05A cb=$callbacks frame ${lastW}x$lastH y16=$lastY16Len param=$cbParamLen\n" +
+            "test3 start=${if (demoStart) "demo" else "2.15"} rot=$rotation range=" +
+            (if (range1) "1/frame" else "none") + " claim=$claimed\n" +
             "fw $fwText · sn $snText\nraw $rawLen B · same $rawSame\n" +
             "y16 $y16Min..$y16Max · same $sameFrames" +
             (if (fz == 0L) "" else " · frozen %.1f s".format((SystemClock.elapsedRealtime() - fz) / 1000f)) +
-            "\nmatrix ret=$matrixRet %.1f ms · range ret=%s · af ret=%s · shutter ret=%s"
-                .format(matrixMs, rangeRet ?: "-", afRet ?: "-", shutterRet ?: "-")
+            "\nmatrix ret=$matrixRet %.1f ms · range ret=%s ×%d".format(matrixMs, rangeRet ?: "-", rangeCalls) +
+            "\n" + infoLine()
+    }
+
+    /** [diag] plus the USB interfaces and the whole info block in hex — for Copy report. */
+    override fun diagDump(): String = buildString {
+        append(diag())
+        append("\nusb ").append(usbDesc)
+        val b = synchronized(infoPrev) { infoPrev.copyOf() }
+        if (infoReads > 0) for (row in 0 until 32) {
+            append("\n%03x:".format(row * 16))
+            for (i in 0 until 16) append(" %02x".format(b[row * 16 + i].toInt() and 0xff))
+        }
     }
 
     override fun sensorTemp(): Int? = null
@@ -272,30 +399,8 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         Log.e(TAG, "SET_EMISS failed", t); false
     }
 
-    /** The 2S's two ranges as Guide's app lists them; the 2T has one (no gain chip). */
-    override fun gainSpan(g: Gain): ClosedFloatingPointRange<Float>? = if (is2T) null else when (g) {
-        Gain.HIGH -> -20f..150f
-        Gain.LOW -> 100f..600f
-    }
-
-    override fun setGain(g: Gain): Boolean {
-        wantGain = g
-        val p = proxy ?: return false
-        if (!configured) return true          // sent with the first frame
-        return applyGain(p, g)
-    }
-
-    private fun applyGain(p: ZX05AGuideInterfaceProxy, g: Gain): Boolean = if (is2T) true else try {
-        // the native side compares with the range the module reports (parsed before each
-        // frame reaches us): the same one is a no-op, another goes out as USB command 5
-        val r = cmd.withLock {
-            p.setMeasureRange(handle, if (g == Gain.HIGH) RANGE_NORMAL else RANGE_HIGH)
-        }
-        rangeRet = r
-        r >= 0
-    } catch (t: Throwable) {
-        Log.e(TAG, "setMeasureRange $g failed", t); false
-    }
+    // test3: no gain chip ([gainSpan] null for both) — the range is the Debug panel's
+    // [testRange1], so nothing else sends one
 
     override fun triggerFfc(): Boolean = try {
         val p = proxy
@@ -317,9 +422,10 @@ class MobirSource(val device: UsbDevice) : ThermalSource {
         Log.e(TAG, "SHUTTER_${if (open) "OPEN" else "CLOSE"} failed", t); false
     }
 
-    /** The SDK's device table marks the ZX05A modules (2S, 2T) as AF capable; the Plus
-     *  models are not ZX05A and never come here. */
-    override val canFocus = true
+    /** The SDK's device table marks the ZX05A modules (2S, 2T) as AF capable, but the demo
+     *  never lets a focus command through to one (lib_temp turns them into SET_ROTATION);
+     *  test3 sends none: no AF button, auto AF or volume-key focus. */
+    override val canFocus = false
 
     /** `AUTO_FOCUS` with 0, as the SDK demo's tap on the picture does. The demo goes through
      *  lib_temp's wrapper, which for a ZX05A turns every image parameter into SET_ROTATION,
