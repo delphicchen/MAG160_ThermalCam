@@ -727,6 +727,15 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Open or close the module's shutter by hand (MobIR debug test, 2.15.8). */
+    fun moduleShutter(open: Boolean) {
+        if (!connected) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = sdk.shutter(open)
+            status = str(R.string.st_shutter, (if (open) "open" else "close") + if (ok) " OK" else " failed")
+        }
+    }
+
     /** One autofocus pass on a camera with a focus motor ([canFocus]). */
     fun doAutoFocus() {
         if (!connected || !canFocus || afBusy) return
@@ -2727,7 +2736,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** [sdkLog] plus the camera's live diagnostics — what the Copy report button copies. */
     fun reportText(): String =
-        listOfNotNull(sdkLog, sdk.diag()?.takeIf { connected }).joinToString("\n")
+        listOfNotNull(sdkLog, sdk.diagDump()?.takeIf { connected }).joinToString("\n")
 
     // ---- factory SDK smoke test -----------------------------------------------
 

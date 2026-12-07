@@ -33,7 +33,7 @@ fusion whichever module it is.
 | InfiRay **Tiny2C** (AC020) | 256×192 | ✅ Supported (vendor AC020 SDK) |
 | InfiRay **Tiny1C** / **Tiny1B** (USB) | 256×192 | ✅ Supported (2.9, vendor IRUVC SDK) |
 | Hikvision **TB-4117-3/S** (USB) | 160×120 | ✅ Supported (2.9) — ~23 fps on newer firmware, ~3 fps on older V5.x |
-| Guide Sensmart **MobIR 2S** / **2T** (USB) | 256×192 | 🧪 Untested (vendor ZM11A SDK) |
+| Guide Sensmart **MobIR 2S** / **2T** (USB) | 256×192 | 🧪 Experimental — picture works on a 2S; no focus control (vendor ZM11A SDK) |
 
 ## 🤝 Help add more modules
 
@@ -108,6 +108,11 @@ SDK, and grew from there to other modules.
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
 
+### 2.15.8 — 2026-12-07
+- **MobIR 2S: no picture after 2.15.7 fixed** — 2.15.7 sent the 2S range 0, but the 2S has a single range, range 1; range 0 is an empty slot (its settings read blank), so the module streamed one flat value (16380) and the picture never came back, in Guide's own app either, because the module remembers the range. 2.15.8 sends range 1 again (only when the module reports another one), so plugging a 2S in brings its picture back. The 2T is still sent no range.
+- **MobIR 2S: no focus commands and no gain chip for now** — the AF button, auto AF and volume-key focus are off for the 2S / 2T. Focus worked, but the 2S they were used on measures one temperature everywhere since a later plug-in (Guide's own app too); until the cause is known, MagViewer sends the module only its range and FFC. The 2.15.6 frozen-picture watchdog is off for it as well.
+- The Debug overlay shows the module's own data for the MobIR (sensor temperatures, AD offset, range, firmware); the readout rate field has an **OK** button for keyboards without Done.
+
 ### 2.15.7 — 2026-12-05
 - **MobIR 2S flat picture fixed** — high gain (−20…150 °C) sent the wrong range number and put the module in its 100…600 °C range, where a room-temperature scene reads as one flat value; that is why the picture went flat while Guide's own app still worked. High gain now sends range 0, low gain range 1 (the 2S never switched to 100…600 °C before — the SDK refused the number sent). Plugging the camera in sets the right range again. The 2T is no longer sent a range at all.
 - **Slower readout refresh** — the MIN / MAX / CTR / ROI numbers now refresh at 2, 1 (default) or 0.5 Hz; live and 4 Hz were too fast to read. The MAX / MIN markers now move at the same pace.
@@ -141,7 +146,7 @@ Full notes and the APK for each version are in
 - **Gain switch for the InfiRay Tiny1C / Tiny1B / Tiny2C** — a chip above the picture picks high gain (finer, up to ~150 °C), low gain (up to ~550 °C) or auto, which switches like InfiRay's own app: low gain when 10 % of the picture stays above 130 °C for 5 s, back to high when 95 % stays below 110 °C. Remembered per camera; the manual range slider follows the gain's span.
 - **Guide Sensmart MobIR 2S / 2T (experimental)** — supported through the vendor's SDK, but not yet tried on a real camera. Reports welcome.
 - **Upscaling button at the bottom right** — Thermal SR (now the default), Anime4K, bicubic or the sensor's own resolution, each with its output size; the Thermal SR model sizes are in the same menu. The frame rate moved next to ε, beside the readouts.
-- **Readout refresh rate** (menu) — 2, 1 (default) or 0.5 Hz for the MIN / MAX / CTR / ROI numbers and the MAX / MIN markers, so they stay readable.
+- **Readout refresh rate** (menu) — typed in Hz, 0.1 – 10 (default 1), then **OK** (closes the keyboard), for the MIN / MAX / CTR / ROI numbers and the MAX / MIN markers, so they stay readable.
 - **Lighter on the phone** — recording no longer holds up the live picture; nothing is processed in the background unless recording; frame interpolation reuses its buffers and threads; the multi-frame Thermal SR history resets after a shutter (FFC) or a scene change, so it no longer blends in the old picture. A duplicate model and unused libraries are gone from the APK.
 - Simplified Chinese: FFC is now 打档刷新.
 

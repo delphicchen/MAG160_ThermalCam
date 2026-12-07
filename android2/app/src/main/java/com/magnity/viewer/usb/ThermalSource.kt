@@ -59,6 +59,9 @@ interface ThermalSource {
     /** Camera-specific lines for the debug overlay (what the SDK delivers), if any. */
     fun diag(): String? = null
 
+    /** [diag] with whatever is too long for the overlay — what Copy report copies. */
+    fun diagDump(): String? = diag()
+
     /** Posted when a frame (or a [videoSeq] picture) lands, so the viewer's loop wakes on
      *  it instead of polling every few ms; null = the loop polls. */
     val frameSignal: FrameSignal? get() = null
@@ -80,6 +83,10 @@ interface ThermalSource {
     /** Move the focus one step nearer or farther ([fine]: the small step, which a MobIR 2S
      *  ignores); a USB command, call off the main thread. True when the camera took it. */
     fun focusStep(near: Boolean, fine: Boolean): Boolean = false
+
+    /** Open or close the module's shutter by hand (MobIR, a debug test); a USB command,
+     *  call off the main thread. True when the camera took it. */
+    fun shutter(open: Boolean): Boolean = false
 }
 
 /**

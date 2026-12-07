@@ -33,9 +33,13 @@
     <string name="download_sr_model">下載 %1$s 的 Thermal SR 模型（%2$s MB）</string>
     <string name="sr_downloading">正在下載 SR 模型… %1$s / %2$s MB</string>
     <string name="readout_rate">溫度數值更新頻率</string>
-    <string name="readout_rate_hint">MIN / MAX / CTR / ROI 數字與最高 / 最低點標記多久更新一次。拍照與錄影不受影響。</string>
+    <string name="readout_rate_hint">0.1 – 10 Hz：MIN / MAX / CTR / ROI 數字與最高 / 最低點標記多久更新一次（0.5 = 每 2 秒）。拍照與錄影不受影響。</string>
     <string name="auto_focus">自動對焦</string>
     <string name="auto_focus_hint">連線後、以及鏡頭轉到新場景並停穩時自動對焦；FFC 旁的 AF 可隨時對焦，音量鍵手動對焦（上往遠、下往近；按一下走一步，按住每 0.3 秒一步）。</string>
+    <string name="module_shutter">模組快門（測試）</string>
+    <string name="shutter_open">快門開</string>
+    <string name="shutter_close">快門關</string>
+    <string name="module_shutter_hint">Debug 測試用：只動快門片，不改模組設定。結果顯示在 Debug 畫面（shutter ret）。</string>
     <string name="rotate">旋轉</string>
     <string name="mirror">鏡像 ↔</string>
     <string name="emissivity">發射率 ε</string>
@@ -130,6 +134,7 @@
     <string name="reset">重設</string>
     <string name="save_ellipsis">儲存…</string>
     <string name="done">完成</string>
+    <string name="confirm">確定</string>
     <string name="save_align_title">在此距離儲存對齊</string>
     <string name="save_align_prompt">剛才對齊的物體距離，單位公尺（或 ∞）：</string>
     <string name="lens_focus_saved">鏡頭對焦讀值 %1$.2f 會一併儲存（已預填）</string>
@@ -172,6 +177,7 @@
     <string name="st_ffc_failed">FFC 失敗</string>
     <string name="st_af_done">自動對焦完成</string>
     <string name="st_af_failed">自動對焦失敗</string>
+    <string name="st_shutter">快門指令：%1$s</string>
     <string name="n_focus_near">對焦往近</string>
     <string name="n_focus_far">對焦往遠</string>
     <string name="n_focus_failed">手動對焦失敗</string>

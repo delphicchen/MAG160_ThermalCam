@@ -34,9 +34,13 @@
     <string name="download_sr_model">Download Thermal SR model for %1$s (%2$s MB)</string>
     <string name="sr_downloading">Downloading SR model… %1$s / %2$s MB</string>
     <string name="readout_rate">Readout refresh</string>
-    <string name="readout_rate_hint">How often the MIN / MAX / CTR / ROI numbers and the MAX / MIN markers change. Snapshots and recordings are unaffected.</string>
+    <string name="readout_rate_hint">0.1 – 10 Hz: how often the MIN / MAX / CTR / ROI numbers and the MAX / MIN markers change (0.5 = every 2 s). Snapshots and recordings are unaffected.</string>
     <string name="auto_focus">Autofocus</string>
     <string name="auto_focus_hint">Focuses after connecting and when the camera holds still on a new scene; AF next to FFC focuses at once, the volume keys by hand (up farther, down nearer; a press is one step, hold to keep stepping).</string>
+    <string name="module_shutter">Module shutter (test)</string>
+    <string name="shutter_open">Open shutter</string>
+    <string name="shutter_close">Close shutter</string>
+    <string name="module_shutter_hint">Debug test: moves the shutter blade only, no module setting is changed. The Debug overlay shows the result (shutter ret).</string>
     <string name="rotate">Rotate</string>
     <string name="mirror">Mirror ↔</string>
     <string name="emissivity">Emissivity ε</string>
@@ -131,6 +135,7 @@
     <string name="reset">Reset</string>
     <string name="save_ellipsis">Save…</string>
     <string name="done">Done</string>
+    <string name="confirm">OK</string>
     <string name="save_align_title">Save alignment at distance</string>
     <string name="save_align_prompt">Distance to the object you just aligned on, in metres (or ∞):</string>
     <string name="lens_focus_saved">Lens focus reading %1$.2f is saved with it (pre-filled)</string>
@@ -173,6 +178,7 @@
     <string name="st_ffc_failed">FFC failed</string>
     <string name="st_af_done">Autofocus done</string>
     <string name="st_af_failed">Autofocus failed</string>
+    <string name="st_shutter">Shutter command: %1$s</string>
     <string name="n_focus_near">Focus nearer</string>
     <string name="n_focus_far">Focus farther</string>
     <string name="n_focus_failed">Focus step failed</string>
