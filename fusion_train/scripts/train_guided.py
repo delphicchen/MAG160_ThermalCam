@@ -152,6 +152,12 @@ def validate(net, vals, dev, it, out, amp_dtype):
     return summary
 
 
+# after calibration most frames are nearly right: no layers, sub-pixel shift, a whisper of zoom
+STILL_TRAIN = {'layer_probs': [1, 0, 0, 0], 'zoom_err': [0, 0.01], 'rot_deg': 0.2, 'shift_big_prob': 0,
+               'shift_small': [0, 1.0], 'af_sigma': 0, 'af_big_prob': 0, 'field_prob': 0.3, 'field_lr': 0.5,
+               'ramp_prob_bg': 0, 'far_disp': [0, 0]}
+
+
 def curriculum(it, n):
     """Small misregistrations first, the full range after n steps: matching thermal to visible
     from scratch over ±60 px does not get going (2026-12-07); over a few px it does."""
@@ -188,6 +194,9 @@ def main():
     ap.add_argument('--w-flow', type=float, default=0.2)
     ap.add_argument('--w-tex', type=float, default=0.5)
     ap.add_argument('--val-n', type=int, default=0, help='cap the validation crops (tests)')
+    ap.add_argument('--init', help='start from these weights (a latest.pth or ema_*.pth): fine-tuning')
+    ap.add_argument('--still-prob', type=float, default=0.0,
+                    help='share of batches with no or tiny misregistration (the calibrated case)')
     ap.add_argument('--curriculum', type=int, default=30000,
                     help='steps over which the misregistration grows from 20 %% to its full range (0 = off)')
     a = ap.parse_args()
@@ -224,6 +233,12 @@ def main():
         opt.load_state_dict(st['opt'])
         it = st['iter']
         say(f'resumed at {it}')
+    elif a.init:
+        st = torch.load(a.init, map_location=dev)
+        w = st['ema'] if isinstance(st, dict) and 'ema' in st else st
+        net.load_state_dict(w)
+        ema.load_state_dict(w)
+        say(f'initialised from {a.init}')
     say(f'params {sum(p.numel() for p in net.parameters()) / 1e3:.0f} k, '
         f'{count_macs(mk()) / 1e9:.2f} GMAC at 160x120, frames {FH}x640, '
         f'device {dev}, amp {amp_dtype}')
@@ -248,7 +263,8 @@ def main():
         if torch.rand(()) < 0.5:                 # portrait frames too (the parallax stays along y)
             pair = pair.transpose(2, 3)
         with torch.no_grad():
-            bt = make_batch(pair[:, :1], pair[:, 1:], opt=curriculum(it, a.curriculum))
+            still = a.still_prob > 0 and torch.rand(()) < a.still_prob
+            bt = make_batch(pair[:, :1], pair[:, 1:], opt=STILL_TRAIN if still else curriculum(it, a.curriculum))
         with torch.autocast(dev.type, dtype=amp_dtype, enabled=amp_dtype is not None):
             field, _, flows = net(bt['lr'], bt['vis'], with_flows=True)
         loss, parts = guided_loss(field.float(), [f.float() for f in flows], bt,
