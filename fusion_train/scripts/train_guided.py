@@ -156,7 +156,8 @@ def main():
     ap.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     ap.add_argument('--bf', type=int, default=48)
     ap.add_argument('--nb', type=int, default=8)
-    ap.add_argument('--w-flow', type=float, default=0.02)
+    ap.add_argument('--corr', type=int, default=6, help='cost-volume radius at /4 (0 = none)')
+    ap.add_argument('--w-flow', type=float, default=0.2)
     ap.add_argument('--w-tex', type=float, default=0.5)
     ap.add_argument('--val-n', type=int, default=0, help='cap the validation crops (tests)')
     a = ap.parse_args()
@@ -176,8 +177,8 @@ def main():
         print(msg, flush=True)
 
     S, B = a.crop, big_crop(a.crop)
-    net = GuidedSR(bf=a.bf, nb=a.nb).to(dev)
-    ema = GuidedSR(bf=a.bf, nb=a.nb).to(dev).eval()
+    net = GuidedSR(bf=a.bf, nb=a.nb, corr_r=a.corr).to(dev)
+    ema = GuidedSR(bf=a.bf, nb=a.nb, corr_r=a.corr).to(dev).eval()
     ema.load_state_dict(net.state_dict())
     for p in ema.parameters():
         p.requires_grad_(False)
@@ -193,7 +194,7 @@ def main():
         it = st['iter']
         say(f'resumed at {it}')
     say(f'params {sum(p.numel() for p in net.parameters()) / 1e3:.0f} k, '
-        f'{count_macs(GuidedSR(bf=a.bf, nb=a.nb)) / 1e9:.2f} GMAC at 160x120, crop {S} (big {B}), '
+        f'{count_macs(GuidedSR(bf=a.bf, nb=a.nb, corr_r=a.corr)) / 1e9:.2f} GMAC at 160x120, crop {S} (big {B}), '
         f'device {dev}, amp {amp_dtype}')
 
     data = Crops(a.pairs, B)

@@ -34,8 +34,11 @@ DEFAULTS = {
     'sensor_span_c': [0.5, 40.0], 'sensor_noise_c': [0.02, 0.20],
     'sensor_stripe_c': [0.0, 0.10], 'sensor_map_c': [0.0, 0.05], 'sensor_gain': [0.0, 0.004],
     'sensor_prob': 0.9,
-    'vis_gain': [0.25, 1.6], 'vis_gamma': [0.7, 1.5], 'dark_prob': 0.25, 'dark_gain': [0.03, 0.25],
-    'vis_read_noise': [1.0, 8.0], 'vis_shot': [0.3, 3.0],
+    # the camera's Y plane comes out of the ISP already denoised: mild noise in normal light;
+    # in low light the gain lifts the noise and the ISP smooths it (2026-12-07: the first run
+    # used the thermal path's noise levels here and drowned the visible frame)
+    'vis_gain': [0.4, 1.5], 'vis_gamma': [0.75, 1.35], 'dark_prob': 0.2, 'dark_gain': [0.08, 0.4],
+    'vis_read_noise': [0.3, 2.5], 'vis_shot': [0.03, 0.4], 'isp_sigma': [0.6, 1.6],
     'defocus_prob': 0.4, 'defocus_sigma': [0.5, 2.5], 'motion_prob': 0.2, 'motion_len': [3, 9],
     'footprint_up_prob': 0.7, 'footprint_up': [1.0, 3.0],
     'no_vis_prob': 0.08,
@@ -226,8 +229,13 @@ def make_batch(t_big, v_big, S, opt=None, gen=None, shift_override=None):
     shot = _uni(b, o['vis_shot'], gen, dev)[:, None, None, None]
     read = _uni(b, o['vis_read_noise'], gen, dev)[:, None, None, None] / 255
     v = v + (torch.sqrt(v.clamp_min(0) / 256) * shot + read) * _randn(v.shape, gen, dev)
-    iso = torch.where(dark, 1 / gain_v * _uni(b, [0.3, 1.0], gen, dev), torch.ones(b, device=dev))
+    iso = torch.where(dark, 1 / gain_v * _uni(b, [0.4, 1.0], gen, dev), torch.ones(b, device=dev))
     v = (v * iso[:, None, None, None]).clamp(0, 1)       # the camera's gain lifts noise and all
+    if dark.any():                                       # … and the ISP's denoiser smooths it
+        si = _uni(b, o['isp_sigma'], gen, dev)
+        ki = 2 * int(math.ceil(3 * o['isp_sigma'][1])) + 1
+        vd = _conv_per_sample(v, _gauss_kernels(si, si, torch.zeros(b, device=dev), ki))
+        v = torch.where(dark[:, None, None, None], vd, v)
     dfc = _rand((b,), gen, dev) < o['defocus_prob']
     if dfc.any():
         s = _uni(b, o['defocus_sigma'], gen, dev)

@@ -23,7 +23,7 @@ def charbonnier(x, eps=1e-3):
     return torch.sqrt(x * x + eps * eps)
 
 
-def guided_loss(field, flows, batch, w_fft=1.0, w_flow=0.02, w_tex=0.5, tex_margin=0.02):
+def guided_loss(field, flows, batch, w_fft=1.0, w_flow=0.2, w_tex=0.5, tex_margin=0.02):
     gt, valid = batch['gt'], batch['valid']
     m = F.interpolate(valid, scale_factor=4.0, mode='nearest')
     msum = m.sum().clamp_min(1.0)
