@@ -1,5 +1,5 @@
-# AI speed test (drawer): name|param|bin|stages — PLAN_WIDE_COLORIZE.md C5. S / M are
-# GuidedLite with random weights (speed does not depend on them), 120x160 (MAG160 upright).
-now 6.7G|guided/guided_120x160.param|guided/guided_120x160.bin|corr=118;f4=136;w1=146;w2=172;w3=187;body=214;w4=223;out=out0;cov=out1
-S 1.8G|guided_bench/lite_S_120x160.param|guided_bench/lite_S_120x160.bin|corr=111;f4=129;w1=143;w2=156;body=171;out=out0;cov=out1
+# AI speed test (drawer): name|param|bin|stages — PLAN_WIDE_COLORIZE.md C5. S is the trained
+# GuidedLite in guided/; M is GuidedLite with random weights (speed does not depend on them),
+# 120x160 (MAG160 upright).
+S 1.8G|guided/guided_120x160.param|guided/guided_120x160.bin|corr=111;f4=129;w1=143;w2=156;body=171;out=out0;cov=out1
 M 2.9G|guided_bench/lite_M_120x160.param|guided_bench/lite_M_120x160.bin|corr=111;f4=129;w1=143;w2=156;body=173;out=out0;cov=out1

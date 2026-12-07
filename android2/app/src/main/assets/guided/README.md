@@ -1,5 +1,6 @@
 Wide search's **AI colouring** model (`NcnnGuidedSr`, android2/PLAN_WIDE_COLORIZE.md, stage C3):
-the visible-guided thermal network of `fusion_train/guided` (GuidedSR, 756 k params, 6.7 GMAC).
+the visible-guided thermal network of `fusion_train/guided` (GuidedLite S, 208 k params, 1.8 GMAC —
+PLAN_WIDE_COLORIZE.md C5; 2.16-test1..3 had GuidedSR, 756 k params, 6.7 GMAC).
 
     guided_120x160.{param,bin}   portrait MAG160 frame (network input 120×160)
     guided_160x120.{param,bin}   landscape, and a portrait frame on a side-by-side rig (transposed)
@@ -10,12 +11,12 @@ the network corrects the residual misregistration (parallax of nearer / farther 
 zoom error) — and its coverage. The export has a fixed shape: one file pair per input size; a
 frame size without one (Tiny2C's 256×192) gets the plain wide view.
 
-Bundled 2026-12-07, MagViewer 2.16-test1: `fusion_train/runs/v4b_ft/ema_0020000.pth` (v4b 100k +
-20k calibrated-case fine-tune, fusion_train/README.md) exported with
+Bundled 2026-12-08, MagViewer 2.16-test4: `fusion_train/runs/c5_S_ft/ema_0020000.pth` (GuidedLite S
+100k with v4b_ft as distillation teacher + 20k calibrated-case fine-tune) exported with
 
-    python fusion_train/scripts/export_guided.py --ckpt fusion_train/runs/v4b_ft/ema_0020000.pth \
-        --sarg neutral --w 120 --h 160 --out <dir>      # and --w 160 --h 120
+    python fusion_train/scripts/export_guided.py --arch lite --sarg neutral \
+        --ckpt fusion_train/runs/c5_S_ft/ema_0020000.pth --w 120 --h 160 --out <dir>   # and --w 160 --h 120
 
 A pair in the app's `files/guided/` overrides these (for testing without rebuilding).
-`fusion_train/scripts/check_phone_dump.py` compares a phone run (fusion dump with AI colouring
+`fusion_train/scripts/check_phone_dump.py --arch lite` compares a phone run (fusion dump with AI colouring
 on) with PyTorch on the same inputs.
