@@ -42,13 +42,13 @@
     <string name="shutter_open">快门开</string>
     <string name="shutter_close">快门关</string>
     <string name="module_shutter_hint">Debug 测试用：只动快门片，不改模组设置。结果显示在 Debug 画面（shutter ret）。</string>
-    <string name="mobir_test">MobIR 测试 3（Debug）</string>
+    <string name="mobir_test">MobIR 测试 4（Debug）</string>
     <string name="mobir_start_demo">启动：照范例</string>
     <string name="mobir_start_old">启动：照 2.15</string>
-    <string name="mobir_range_1">范围：每帧送 1</string>
-    <string name="mobir_range_none">范围：不送</string>
     <string name="mobir_apply">应用并重连</string>
-    <string name="mobir_test_hint">下次连接时生效。这里不送对焦、快门或写入设置的指令；“复制报告”会复制 Debug 画面、USB 接口和模组的 512 字节状态数据。</string>
+    <string name="mobir_send_range">送一次范围 %1$d</string>
+    <string name="n_mobir_range">已送范围 %1$d（ret %2$s）</string>
+    <string name="mobir_test_hint">启动方式在下次连接时生效。连接时不送范围；按钮各送一次（模组会记住）。这里不送对焦或快门指令；“复制报告”会加上 USB 接口和模组的 512 字节状态数据。</string>
     <string name="rotate">旋转</string>
     <string name="mirror">镜像 ↔</string>
     <string name="emissivity">发射率 ε</string>

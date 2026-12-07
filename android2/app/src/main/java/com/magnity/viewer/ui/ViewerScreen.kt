@@ -1060,7 +1060,7 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                 Text(stringResource(R.string.module_shutter_hint), color = DIM, fontSize = 9.sp)
             }
         }
-        // MobIR test3 (2.15.8): start like the SDK demo or like 2.15, range 1 per frame or none
+        // MobIR test3/4 (2.15.8): start like the SDK demo or like 2.15; range 0 / 1 sent once
         if (vm.cameraKind == "mobir2s" && vm.debugOsd) Column {
             Text(stringResource(R.string.mobir_test), color = DIM, fontSize = 11.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1068,8 +1068,14 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                 MobirPick(!vm.mobirDemoStart, R.string.mobir_start_old, { vm.mobirDemoStart = false }, Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MobirPick(vm.mobirRange1, R.string.mobir_range_1, { vm.mobirRange1 = true }, Modifier.weight(1f))
-                MobirPick(!vm.mobirRange1, R.string.mobir_range_none, { vm.mobirRange1 = false }, Modifier.weight(1f))
+                OutlinedButton(onClick = { vm.mobirSendRange(0) }, enabled = vm.connected,
+                               modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.mobir_send_range, 0), fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = { vm.mobirSendRange(1) }, enabled = vm.connected,
+                               modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.mobir_send_range, 1), fontSize = 12.sp)
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { vm.mobirTestApply() }, enabled = vm.connected,
@@ -1855,7 +1861,7 @@ private fun CalibrationSection(vm: ViewerViewModel) {
 /** Bytes as "1.5" (MB, one decimal) for the model download labels. */
 private fun mb(bytes: Long): String = "%.1f".format(bytes / 1048576f)
 
-/** One of two choices of a MobIR test3 switch (Debug panel); the chosen one is lit. */
+/** One of two choices of a MobIR test switch (Debug panel); the chosen one is lit. */
 @Composable
 private fun MobirPick(on: Boolean, label: Int, onClick: () -> Unit, modifier: Modifier) {
     OutlinedButton(onClick = onClick, modifier = modifier,

@@ -727,16 +727,24 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** MobIR test3 switches (Debug panel); [mobirTestApply] hands them to the next connect. */
+    /** MobIR test switch (Debug panel); [mobirTestApply] hands it to the next connect. */
     var mobirDemoStart by mutableStateOf(com.magnity.viewer.usb.MobirSource.testDemoStart)
-    var mobirRange1 by mutableStateOf(com.magnity.viewer.usb.MobirSource.testRange1)
     @Volatile private var mobirRestart = false
 
-    /** Store the switches and reconnect (the stream loop drops the link, the poll reopens). */
+    /** Store the switch and reconnect (the stream loop drops the link, the poll reopens). */
     fun mobirTestApply() {
         com.magnity.viewer.usb.MobirSource.testDemoStart = mobirDemoStart
-        com.magnity.viewer.usb.MobirSource.testRange1 = mobirRange1
         if (connected) mobirRestart = true
+    }
+
+    /** MobIR test4: send range [r] (0 or 1) to the module once. */
+    fun mobirSendRange(r: Int) {
+        val src = sdk as? com.magnity.viewer.usb.MobirSource ?: return
+        if (!connected) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val ret = src.sendRange(r)
+            notice = str(R.string.n_mobir_range, r, ret?.toString() ?: "-")
+        }
     }
 
     /** Open or close the module's shutter by hand (MobIR debug test, 2.15.8). */
