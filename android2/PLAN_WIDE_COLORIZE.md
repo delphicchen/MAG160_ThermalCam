@@ -151,6 +151,8 @@
   - 字串改 3 份；抽屜計時列加一段；融合傾印多存 AI 輸出。
   - 融合傾印加「分享」：打包成 zip，走系統分享選單。之後收真實資料就不用 adb。
   - worktree 沒有 `local.properties` / `gradle.properties`，編譯前從主工作目錄複製過來。
+    `app/src/main/jniLibs/`（MAG160 的 `libcoresdk.so`，被 `*.so` 忽略）也要複製，不然照樣編得過，
+    但 App 會報「libcoresdk not found」（2.16-test1 就是這樣，test2 修正）。
 - **C3 結果（2026-12-07，2.16-test1）**：
   - 照上面做完，編譯通過；APK 是 debug 簽章（跟 2.15.8 同一把鑰匙），versionCode 61，可直接覆蓋安裝。
   - 可見光裁切就是 registration 算出的熱像框（`composeWide` 畫框的同一個矩形），不另加邊界：
