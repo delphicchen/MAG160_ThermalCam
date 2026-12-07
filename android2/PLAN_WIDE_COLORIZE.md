@@ -25,12 +25,16 @@
 2. **對位模組**：
    - 在 1/8 和 1/4 兩層，把熱像特徵和可見光特徵串接，用卷積回歸出平滑的位移場（金字塔，由粗到細）。
    - 不用 correlation / cost volume 層，因為 ncnn 沒有這個層。
-   - 用 GridSample 把熱像特徵 warp 過去。ncnn 有 GridSample 層，但 Vulkan 是否支援要在 C0 確認；
-     不支援的話，就拆成兩個網路，warp 改在 C++ 做。
+   - 用 GridSample 把熱像特徵 warp 過去。
+   - 已查（2026-12-07）：App 內建的 ncnn 20260526 只有 CPU 版的 GridSample，沒有 Vulkan 版。
+     手機上 ncnn 會在這一層自動退回 CPU，GPU↔CPU 來回搬一次資料。
+     → **warp 只做在 LR 格點**（160×120 × 少量通道），CPU 成本很小。不在 HR 上做 warp。
 3. **融合超分**：主體沿用 RepSRVGG（訓練完可摺疊），在 LR 跑。
    上採樣到 2× 和 4× 時，把可見光特徵串接進來再接卷積；輸出用 pixelshuffle，加上 warp 後熱像的最近鄰殘差。
-- **規模**：主體從 SR medium（48/10，215 k 參數）起步，再加可見光分支，目標每幀 ≤ 8 GMAC。
-  wide 模式開 AI 上色時，這個網路**取代**一般 SR，不是另外再加一個網路。
+- **規模**：主體從 SR medium（48/10，215 k 參數）起步，再加可見光分支，目標每幀 **≤ 7.3 GMAC**。
+  - 7.3 GMAC 是內建 SR full 的量，在你的手機上實測推論 47 ms（`sr_train/README.md`）。
+    所以不用手機，就能用 GMAC 換算手機上的時間，約 6.4 ms/GMAC。
+  - wide 模式開 AI 上色時，這個網路**取代**一般 SR，不是另外再加一個網路，所以幀時間和現在開 SR full 時相同。
 - 先做單幀；多幀（v6 式）之後再說。
 
 ## 訓練資料（App 為非商用授權：非商用 / 研究用途資料集可用，條款列進 `THIRD_PARTY_NOTICES.md`）
@@ -75,12 +79,23 @@
 - **手機**：ncnn Vulkan 在 Mali 上的推論時間。
 
 ## 分次執行
-- **C0 可行性**（本機）：
-  1. 資料集：下載、抽查對齊品質、確認可見光存在、記錄授權條款 → `fusion_train/scripts/prepare_pairs.py`。
-  2. ncnn 運算元：確認 GridSample 在 Vulkan 上能跑。用 pnnx 匯出一個示範網路，在手機上跑通，
-     並用 `verify_ncnn.py` 的方式和 PyTorch 輸出對拍。
-  3. 評估工具：`fusion_train/scripts/render_wide.py`，用傾印重現 `composeWide`，產生現況的基準圖。
-  - **決策點**：資料夠、運算元能用 → 進 C1。否則回報卡點，不硬做。
+**手機限制（2026-12-07）**：使用者目前不用 adb。C0–C2 完全不需要手機；C3 之後的安裝和測試也改走不用 adb 的方式。
+
+- **C0 可行性**（Colab + 本機，不用手機）：
+  1. **資料集（Colab）**：
+     - 在 CPU 執行階段下載，本機不佔空間。
+     - 抽查對齊品質、確認可見光存在、記錄授權條款。
+     - 只把抽樣對照圖（每個資料集約 20 對）拉回本機給你看。
+     - 腳本：`fusion_train/scripts/prepare_pairs.py`。
+  2. **ncnn 匯出（本機）**：
+     - 用 pnnx 匯出一個含 LR GridSample 的示範網路，用本機 x86 的 ncnn（CPU）跑，
+       照 `verify_ncnn.py` 的方式和 PyTorch 輸出對拍。
+     - 手機上的 Vulkan 和 CPU 退回不在這一步驗，留到 C3 第一個測試版。
+  3. **評估工具（本機）**：`fusion_train/scripts/render_wide.py`，用 `recon/triangulation/` 既有的約 155 組傾印
+     重現 `composeWide`，產生現況的基準圖。
+  4. **運算預算（本機）**：統計示範網路的 MAC，用 6.4 ms/GMAC 換算手機時間。
+  - **決策點**：資料夠、匯出能用、預算合理 → 進 C1。否則回報卡點，不硬做。
+  - 新的真實傾印（紋理多、多深度）等可以用手機時再拍。在那之前，真實資料只用既有的 155 組。
 - **C1**：新目錄 `fusion_train/`（結構仿 `sr_train/`）。寫好合成資料、網路、loss，
   在本機小規模訓練跑通（loss 有下降、輸出合理）。
 - **C2**：Colab 正式訓練（背景執行、checkpoint 同步、可續訓），做評估表、挑模型。
@@ -91,8 +106,11 @@
   - 執行緒：在 render 執行緒取代原本的 SR 步驟（工作量級相同）。超時的話改成背景 worker + ready flag，先沿用上一次的結果。
   - 沒有 Vulkan、模型載入失敗 → 退回現況 `composeWide`。
   - 字串改 3 份；抽屜計時列加一段；融合傾印多存 AI 輸出。
+  - 融合傾印加「分享」：打包成 zip，走系統分享選單。之後收真實資料就不用 adb。
   - worktree 沒有 `local.properties` / `gradle.properties`，編譯前從主工作目錄複製過來。
 - **C4**：實機測試 → 測試版 → 發佈（README ×3 的功能表、changelog、致謝，以及 `THIRD_PARTY_NOTICES.md`）。
+  - 不用 adb 的安裝方式：本機編好 APK，直接傳檔案給你，在手機上點開安裝。
+  - 手機上的速度：你截圖抽屜的計時列給我。
 
 ## 風險
 - **合成錯位不等於真實錯位**：真實視差跟深度有關，還疊加校正誤差。真實傾印的驗證是關卡。
@@ -102,6 +120,8 @@
 - **可見光細節有限**：可見光 640×480 時，熱像框內只有約 270×200 px，等於可見光其實被放大了。
   C3 評估 wide 模式改用 1280×960。
 - **運算量**：可見光 HR 分支在 640×480 上跑，成本可能偏高。
+- **手機實測要等到 C3**：Vulkan 加 GridSample 退回 CPU 的實際耗時，到第一個測試版才知道。
+  在那之前只能用 GMAC 換算。
 - **框外沒有熱像**：可見光 FOV 比熱像大，框外沒辦法上色。
 
 ## 暫不做
