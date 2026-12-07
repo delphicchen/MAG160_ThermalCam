@@ -727,26 +727,6 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** MobIR test switch (Debug panel); [mobirTestApply] hands it to the next connect. */
-    var mobirDemoStart by mutableStateOf(com.magnity.viewer.usb.MobirSource.testDemoStart)
-    @Volatile private var mobirRestart = false
-
-    /** Store the switch and reconnect (the stream loop drops the link, the poll reopens). */
-    fun mobirTestApply() {
-        com.magnity.viewer.usb.MobirSource.testDemoStart = mobirDemoStart
-        if (connected) mobirRestart = true
-    }
-
-    /** MobIR test4: send range [r] (0 or 1) to the module once. */
-    fun mobirSendRange(r: Int) {
-        val src = sdk as? com.magnity.viewer.usb.MobirSource ?: return
-        if (!connected) return
-        viewModelScope.launch(Dispatchers.IO) {
-            val ret = src.sendRange(r)
-            notice = str(R.string.n_mobir_range, r, ret?.toString() ?: "-")
-        }
-    }
-
     /** Open or close the module's shutter by hand (MobIR debug test, 2.15.8). */
     fun moduleShutter(open: Boolean) {
         if (!connected) return
@@ -1629,12 +1609,6 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
                 val fc = sdk.frameCount
                 val now = System.currentTimeMillis()
-                if (mobirRestart) {
-                    mobirRestart = false
-                    recover()
-                    status = str(R.string.st_mobir_restart)
-                    break
-                }
                 if (sdk.stallRecovery && fc == 0L && now - startedAt > 8000) {
                     Log.w(TAG, "SDK delivered no frames — recovering")
                     recover(); break

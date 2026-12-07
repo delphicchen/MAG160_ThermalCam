@@ -1060,39 +1060,6 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                 Text(stringResource(R.string.module_shutter_hint), color = DIM, fontSize = 9.sp)
             }
         }
-        // MobIR test3/4 (2.15.8): start like the SDK demo or like 2.15; range 0 / 1 sent once
-        if (vm.cameraKind == "mobir2s" && vm.debugOsd) Column {
-            Text(stringResource(R.string.mobir_test), color = DIM, fontSize = 11.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MobirPick(vm.mobirDemoStart, R.string.mobir_start_demo, { vm.mobirDemoStart = true }, Modifier.weight(1f))
-                MobirPick(!vm.mobirDemoStart, R.string.mobir_start_old, { vm.mobirDemoStart = false }, Modifier.weight(1f))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { vm.mobirSendRange(0) }, enabled = vm.connected,
-                               modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.mobir_send_range, 0), fontSize = 12.sp)
-                }
-                OutlinedButton(onClick = { vm.mobirSendRange(1) }, enabled = vm.connected,
-                               modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.mobir_send_range, 1), fontSize = 12.sp)
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { vm.mobirTestApply() }, enabled = vm.connected,
-                       modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.mobir_apply), fontSize = 12.sp)
-                }
-                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                val copied = stringResource(R.string.n_report_copied)
-                OutlinedButton(onClick = {
-                    clipboard.setText(androidx.compose.ui.text.AnnotatedString(vm.reportText()))
-                    vm.notice = copied
-                }, enabled = vm.connected, modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.copy_report), fontSize = 12.sp)
-                }
-            }
-            Text(stringResource(R.string.mobir_test_hint), color = DIM, fontSize = 9.sp)
-        }
 
         HorizontalDivider(color = Color(0xFF30363D))
 
@@ -1860,13 +1827,3 @@ private fun CalibrationSection(vm: ViewerViewModel) {
 
 /** Bytes as "1.5" (MB, one decimal) for the model download labels. */
 private fun mb(bytes: Long): String = "%.1f".format(bytes / 1048576f)
-
-/** One of two choices of a MobIR test switch (Debug panel); the chosen one is lit. */
-@Composable
-private fun MobirPick(on: Boolean, label: Int, onClick: () -> Unit, modifier: Modifier) {
-    OutlinedButton(onClick = onClick, modifier = modifier,
-                   colors = ButtonDefaults.outlinedButtonColors(
-                       containerColor = if (on) Color(0xFF1F3A5F) else Color.Transparent)) {
-        Text(stringResource(label), fontSize = 12.sp, color = if (on) ACCENT else FG)
-    }
-}

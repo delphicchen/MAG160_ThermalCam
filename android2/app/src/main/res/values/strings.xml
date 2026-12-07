@@ -41,13 +41,6 @@
     <string name="shutter_open">Open shutter</string>
     <string name="shutter_close">Close shutter</string>
     <string name="module_shutter_hint">Debug test: moves the shutter blade only, no module setting is changed. The Debug overlay shows the result (shutter ret).</string>
-    <string name="mobir_test">MobIR test 4 (debug)</string>
-    <string name="mobir_start_demo">Start like the demo</string>
-    <string name="mobir_start_old">Start like 2.15</string>
-    <string name="mobir_apply">Apply + reconnect</string>
-    <string name="mobir_send_range">Send range %1$d once</string>
-    <string name="n_mobir_range">Range %1$d sent (ret %2$s)</string>
-    <string name="mobir_test_hint">Start: applies on the next connect. No range is sent on connect; each button sends one once (the module keeps it). Nothing here sends focus or shutter commands. Copy report adds the USB interfaces and the module\'s 512-byte info block.</string>
     <string name="rotate">Rotate</string>
     <string name="mirror">Mirror ↔</string>
     <string name="emissivity">Emissivity ε</string>
@@ -191,7 +184,6 @@
     <string name="n_focus_failed">Focus step failed</string>
     <string name="n_frozen_ffc">Picture frozen — FFC</string>
     <string name="st_frozen_reconnect">Picture frozen — reconnecting the camera…</string>
-    <string name="st_mobir_restart">Reconnecting with the test settings…</string>
     <string name="st_cali_download">Downloading calibration from the camera… %1$d%%</string>
     <string name="fusion_dump">Save fusion debug burst, 10 frames (%1$d saved)</string>
     <string name="n_fusion_dumped">Fusion debug burst #%1$d saved</string>
