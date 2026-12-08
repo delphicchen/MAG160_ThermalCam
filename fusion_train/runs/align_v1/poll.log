@@ -1,0 +1,4 @@
+22:43 
+22:48 
+22:52 flir_aligned_val: 1013 pairs 640x512 (test) dropped {'off_size': 0}
+22:56 llvip_train: 4009 pairs 640x512 (train) dropped {'off_size': 0}

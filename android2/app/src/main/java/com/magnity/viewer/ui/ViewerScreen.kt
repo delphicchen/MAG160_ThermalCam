@@ -1043,22 +1043,7 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                 Checkbox(vm.autoFocus, onCheckedChange = { vm.autoFocus = it })
                 Text(stringResource(R.string.auto_focus), color = FG)
             }
-            Text(stringResource(R.string.auto_focus_hint), color = DIM, fontSize = 9.sp)
-            // MobIR debug test (2.15.8): shutter by hand, for the 2S whose frames froze
-            if (vm.debugOsd) {
-                Text(stringResource(R.string.module_shutter), color = DIM, fontSize = 11.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.moduleShutter(true) }, enabled = vm.connected,
-                                   modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.shutter_open))
-                    }
-                    OutlinedButton(onClick = { vm.moduleShutter(false) }, enabled = vm.connected,
-                                   modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.shutter_close))
-                    }
-                }
-                Text(stringResource(R.string.module_shutter_hint), color = DIM, fontSize = 9.sp)
-            }
+
         }
 
         HorizontalDivider(color = Color(0xFF30363D))
@@ -1157,10 +1142,19 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
             }
             if (vm.fusionMode == Fusion.Mode.SEARCH) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(vm.wideAi, onCheckedChange = { vm.wideAi = it })
+                    Checkbox(vm.wideAi, onCheckedChange = { vm.wideAi = it; if (it) vm.wideAiAlign = false })
                     Column {
                         Text(stringResource(R.string.wide_ai), color = FG, fontSize = 13.sp)
                         Text(stringResource(R.string.wide_ai_hint), color = DIM, fontSize = 10.sp)
+                    }
+                }
+                // AI 對齊 + SR (TinyAlignNet, A方案) — mutually exclusive with AI 上色
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(vm.wideAiAlign && !vm.wideAi,
+                             onCheckedChange = { vm.wideAiAlign = it; if (it) vm.wideAi = false })
+                    Column {
+                        Text("AI 對齊 + SR", color = FG, fontSize = 13.sp)
+                        Text("TinyAlignNet 校正偏移，SR 照跑，不抖", color = DIM, fontSize = 10.sp)
                     }
                 }
                 if (vm.wideAi) {

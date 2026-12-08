@@ -1,0 +1,17 @@
+18:32 
+18:36 
+18:40 llvip_train: 4009 pairs 640x512 (train) dropped {'off_size': 0}
+18:44 10:44:06 it 550 lr 4.99e-05 pix 0.0585 fft 0.0182 flow 6.0366 tex 0.0000 kd 0.0254 | 5.91 it/s
+18:48 10:48:09 it 2000 lr 4.88e-05 pix 0.0651 fft 0.0192 flow 7.1524 tex 0.0000 kd 0.0283 | 5.99 it/s
+18:52 10:52:09 it 3400 lr 4.65e-05 pix 0.0617 fft 0.0185 flow 7.1162 tex 0.0000 kd 0.0264 | 6.00 it/s
+18:56 10:56:16 it 4850 lr 4.31e-05 pix 0.0620 fft 0.0181 flow 6.5362 tex 0.0000 kd 0.0276 | 6.03 it/s
+19:02 poll failed: RuntimeError: Connection was lost.
+19:03 11:03:27 it 7400 lr 3.49e-05 pix 0.0617 fft 0.0187 flow 6.6581 tex 0.0000 kd 0.0254 | 5.98 it/s
+19:07 11:07:50 it 8950 lr 2.91e-05 pix 0.0641 fft 0.0193 flow 7.0774 tex 0.0000 kd 0.0273 | 5.99 it/s
+19:11 11:11:49 it 10350 lr 2.36e-05 pix 0.0614 fft 0.0185 flow 6.9927 tex 0.0000 kd 0.0264 | 5.98 it/s
+19:16 11:16:08 it 11900 lr 1.77e-05 pix 0.0609 fft 0.0186 flow 6.3458 tex 0.0000 kd 0.0242 | 6.02 it/s
+19:20 11:20:07 it 13300 lr 1.26e-05 pix 0.0645 fft 0.0185 flow 7.6573 tex 0.0000 kd 0.0282 | 5.97 it/s
+19:26 poll failed: RuntimeError: Connection was lost.
+19:30 11:30:46 it 17050 lr 2.64e-06 pix 0.0630 fft 0.0191 flow 6.8687 tex 0.0000 kd 0.0254 | 6.01 it/s
+19:34 11:34:45 it 18450 lr 7.38e-07 pix 0.0601 fft 0.0185 flow 5.7419 tex 0.0000 kd 0.0238 | 6.01 it/s
+19:41 poll failed: RuntimeError: Connection was lost.

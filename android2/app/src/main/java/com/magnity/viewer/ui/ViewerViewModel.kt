@@ -41,6 +41,7 @@ import com.magnity.viewer.pipeline.Fusion
 import com.magnity.viewer.pipeline.FusionCalibration
 import com.magnity.viewer.pipeline.ImageOps
 import com.magnity.viewer.pipeline.DetailEnhance
+import com.magnity.viewer.pipeline.NcnnAlignNet
 import com.magnity.viewer.pipeline.NcnnGuidedSr
 import com.magnity.viewer.pipeline.NcnnUpscaler
 import com.magnity.viewer.pipeline.Palettes
@@ -413,6 +414,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     /** AI colouring on the GPU (Vulkan); off = the CPU, which was faster on the user's phone
      *  (Mali-G720: 63 vs 104 ms, 2.16-test4). Takes effect at the next frame. */
     var wideAiGpu: Boolean by pref("wide_ai_gpu", false) { guidedCpu = false }
+    /** Use TinyAlignNet for alignment-only correction; thermal SR still runs (test7). */
+    var wideAiAlign: Boolean by pref("wide_ai_align", false)
     /** Snap/Rec also write the per-pixel temperatures as a .mgt file. */
     var saveThermalData: Boolean by pref("save_thermal_data", false)
     /** Timing overlay on the thermal image (the main screen's Debug button). */
@@ -1575,7 +1578,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         // AI colouring lined the thermal image up with one visible frame: draw that one
         val fr = gd?.fr ?: rgbCamera.latest() ?: return null
         val invZ = gd?.invZ ?: currentInvZ()
-        val reg = gd?.reg ?: registration(invZ)
+        // alignment-only mode: apply TinyAlignNet EMA correction to the registration
+        val baseReg = gd?.reg ?: registration(invZ)
+        val reg = if (gd == null && wideAiAlign && fusionMode == Fusion.Mode.SEARCH)
+            baseReg.copy(dx = baseReg.dx + alignEmaX, dy = baseReg.dy + alignEmaY)
+        else baseReg
         lastFuse = Triple(fr, reg, invZ)
         val wide = fusionMode == Fusion.Mode.SEARCH
         val view = wideView
@@ -2090,6 +2097,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         // wide search's AI colouring replaces the upscaler; null = off, no visible frame
         // yet, no model for this size or a failure — the plain path draws
         val gd = if (fusionOn && wideAi && fusionMode == Fusion.Mode.SEARCH) guidedRender(p) else null
+        // alignment-only mode: update EMA offset; SR still runs in render() below
+        if (fusionOn && wideAiAlign && gd == null && fusionMode == Fusion.Mode.SEARCH) alignRender(p)
         var img = gd?.res?.img ?: render(p.shown, ow, oh, slo, shi, p.history)
         t = lap(ST_UP, t)
         var inset: android.graphics.RectF? = null
@@ -2291,6 +2300,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- wide search's AI colouring (render thread; PLAN_WIDE_COLORIZE.md, C3) ---------
 
+    // TinyAlignNet: alignment-only mode (A方案); SR still runs; EMA-smoothed (ddx, ddy)
+    private var alignNet: NcnnAlignNet? = null
+    private var alignEmaX = 0f; private var alignEmaY = 0f
+    private val ALIGN_ALPHA = 0.3f
+
     private var guided: NcnnGuidedSr? = null
     private var guidedSize = 0 to 0
     /** [guided] was opened for the GPU (asked for: it may have none and run on the CPU). */
@@ -2345,6 +2359,42 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         /** The thermal frame's arrival (Prepared.t0) and the lag setting [fr] was picked with. */
         val tThermal: Long, val lagMs: Int,
     )
+
+    /**
+     * Alignment-only AI correction (TinyAlignNet, A方案, test7): runs the network on
+     * downsampled thermal + visible, gets (ddx, ddy), applies temporal EMA, stores in
+     * [alignEmaX]/[alignEmaY] for [fuse] to add to the registration.
+     * The existing render() / Thermal SR / frame interp are unaffected.
+     */
+    private fun alignRender(p: Prepared) {
+        val ctx = getApplication<Application>()
+        val net = alignNet?.takeIf { NcnnAlignNet.isAvailable(ctx) }
+            ?: NcnnAlignNet.open(ctx)?.also { alignNet = it }
+            ?: return
+        // downsample thermal to 30×40, normalise by display range
+        val tw = NcnnAlignNet.T_W; val th = NcnnAlignNet.T_H
+        val tField = FloatArray(tw * th)
+        val srcW = p.ow; val srcH = p.oh
+        val range = (p.hi - p.lo).coerceAtLeast(0.01f)
+        for (ty in 0 until th) for (tx in 0 until tw) {
+            val sy = (ty * srcH / th).coerceIn(0, srcH - 1)
+            val sx = (tx * srcW / tw).coerceIn(0, srcW - 1)
+            tField[ty * tw + tx] = ((p.shown[sy * srcW + sx] - p.lo) / range).coerceIn(0f, 1f)
+        }
+        // downsample visible luma to 60×80
+        val vw = NcnnAlignNet.V_W; val vh = NcnnAlignNet.V_H
+        val vLuma = FloatArray(vw * vh)
+        val fr = rgbCamera.nearest(p.t0 - wideAiLagMs * 1_000_000L) ?: rgbCamera.latest() ?: return
+        for (vy in 0 until vh) for (vx in 0 until vw) {
+            val sy = (vy * fr.height / vh).coerceIn(0, fr.height - 1)
+            val sx = (vx * fr.width  / vw).coerceIn(0, fr.width  - 1)
+            vLuma[vy * vw + vx] = (fr.data[sy * fr.width + sx].toInt() and 0xFF) / 255f
+        }
+        val pred = net.run(tField, vLuma) ?: return
+        // EMA: blend toward new prediction
+        alignEmaX += ALIGN_ALPHA * (pred[0] - alignEmaX)
+        alignEmaY += ALIGN_ALPHA * (pred[1] - alignEmaY)
+    }
 
     /**
      * AI colouring of this frame: the thermal field and the visible frame over the
