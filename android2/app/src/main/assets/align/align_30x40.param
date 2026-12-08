@@ -1,0 +1,24 @@
+7767517
+22 22
+Input                    in0                      0 1 in0
+Input                    in1                      0 1 in1
+Interp                   upsample_0               1 1 in1 2 0=2 3=30 4=40 6=0
+Convolution              conv_1                   1 1 in0 3 0=16 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=144
+PReLU                    prelu_10                 1 1 3 4 0=16
+Convolution              conv_2                   1 1 4 5 0=32 1=3 11=3 12=1 13=2 14=1 2=1 3=2 4=1 5=1 6=4608
+PReLU                    prelu_11                 1 1 5 6 0=32
+Convolution              conv_3                   1 1 6 7 0=32 1=3 11=3 12=1 13=2 14=1 2=1 3=2 4=1 5=1 6=9216
+PReLU                    prelu_12                 1 1 7 8 0=32
+Convolution              conv_4                   1 1 2 9 0=16 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=144
+PReLU                    prelu_13                 1 1 9 10 0=16
+Convolution              conv_5                   1 1 10 11 0=32 1=3 11=3 12=1 13=2 14=1 2=1 3=2 4=1 5=1 6=4608
+PReLU                    prelu_14                 1 1 11 12 0=32
+Convolution              conv_6                   1 1 12 13 0=32 1=3 11=3 12=1 13=2 14=1 2=1 3=2 4=1 5=1 6=9216
+PReLU                    prelu_15                 1 1 13 14 0=32
+Concat                   cat_0                    2 1 8 14 15 0=0
+Convolution              conv_7                   1 1 15 16 0=32 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=18432
+PReLU                    prelu_16                 1 1 16 17 0=32
+Convolution              conv_8                   1 1 17 18 0=16 1=3 11=3 12=1 13=1 14=1 2=1 3=1 4=1 5=1 6=4608
+PReLU                    prelu_17                 1 1 18 19 0=16
+Reduction                mean_18                  1 1 19 20 0=3 1=0 -23303=2,-2,-1 4=0 5=1
+InnerProduct             linear_9                 1 1 20 out0 0=3 1=1 2=48
