@@ -61,28 +61,53 @@ class Warp(nn.Module):
         return F.grid_sample(x, g, mode='bilinear', padding_mode=padding, align_corners=True)
 
 
+class CSum(nn.Module):
+    """Σ over the channels (keepdim) as a fixed 1×1 conv: ncnn's Convolution, which is fast on
+    the phone's GPU and CPU, where its generic Reduction is not (C5, 2026-12-08). The weight is
+    a non-persistent buffer, so checkpoints are unchanged."""
+
+    def __init__(self, c):
+        super().__init__()
+        self.register_buffer('w', torch.ones(1, c, 1, 1), persistent=False)
+
+    def forward(self, x):
+        return F.conv2d(x, self.w)
+
+
 class Edges(nn.Module):
     """Normalised gradient magnitude: |∇x| over its local mean. Thermal and visible share
     edges but not polarity or contrast; this keeps only where the edges are (MIND / NGF-like),
     so the matching encoder sees comparable images from the start. Fixed Sobel conv + pooling:
     exports as Convolution / UnaryOp / Pooling / BinaryOp."""
 
-    def __init__(self):
+    def __init__(self, csum=False):
         super().__init__()
         self.sobel = nn.Conv2d(1, 2, 3, 1, 1, bias=False)
         k = torch.tensor([[-1.0, 0, 1], [-2, 0, 2], [-1, 0, 1]]) / 8
         self.sobel.weight.data.copy_(torch.stack([k, k.t()])[:, None])
         self.sobel.weight.requires_grad_(False)
+        self.csum = CSum(2) if csum else None
 
     def forward(self, x):
         g = self.sobel(x)
-        m = torch.sqrt((g * g).sum(1, keepdim=True) + 1e-6)
+        m = torch.sqrt((self.csum(g * g) if self.csum is not None else (g * g).sum(1, keepdim=True)) + 1e-6)
         return m / (F.avg_pool2d(m, 7, 1, 3, count_include_pad=False) + 0.01)
 
 
 def _unit(x):
     """Unit length along channels (cosine similarity in the volume)."""
     return x / torch.sqrt((x * x).sum(1, keepdim=True) + 1e-6)
+
+
+class Unit(nn.Module):
+    """[_unit] with the channel sum as a [CSum]."""
+
+    def __init__(self, c):
+        super().__init__()
+        self.csum = CSum(c)
+
+    def forward(self, x):
+        return x / torch.sqrt(self.csum(x * x) + 1e-6)
 
 
 class Corr(nn.Module):
@@ -102,6 +127,49 @@ class Corr(nn.Module):
         k = (2 * self.ry + 1) * (2 * self.rx + 1)
         u = F.unfold(th, (2 * self.ry + 1, 2 * self.rx + 1), padding=(self.ry, self.rx)).view(b, c, k, h, w)
         return (vis.view(b, c, 1, h, w) * u).sum(1)
+
+
+class CorrShift(nn.Module):
+    """[Corr] (same volume, same offset order) from ops ncnn runs fast on the phone's GPU and CPU:
+    the c feature channels interleaved along x (Permute + Reshape: (1, h, w·c)), every offset
+    a Crop of one zero-padded map (x offsets first: 2rx+1 crops, then 2ry+1 crops of those), the
+    product with the visible map a channel-broadcast BinaryOp, and the sum over the c channels a
+    1×c average pool × c. ncnn's Unfold, 4D multiply and Reduction cost 49 ms on the user's
+    Mali-G720; grouped one-hot convs were slower still on the CPU (2026-12-08). Also the
+    'neutral' mean over the offsets inside the frame. No weights: checkpoints are unchanged."""
+
+    def __init__(self, ry, rx, c):
+        super().__init__()
+        self.ry, self.rx, self.c = ry, rx, c
+        self.k = (2 * ry + 1) * (2 * rx + 1)
+        self.pool = nn.AvgPool2d((1, c), (1, c))        # a fixed kernel: pnnx cannot take one from a shape
+        self.csum_k = CSum(self.k)
+        self._inside = {}
+
+    def forward(self, vis, th):
+        b, _, h, w = vis.shape
+        c, ry, rx = self.c, self.ry, self.rx
+        vi = vis.permute(0, 2, 3, 1).reshape(b, 1, h, w * c)
+        tp = F.pad(th.permute(0, 2, 3, 1).reshape(b, 1, h, w * c), (rx * c, rx * c, ry, ry))
+        sx = torch.cat([tp[:, :, :, j * c:j * c + w * c] for j in range(2 * rx + 1)], 1)
+        s = torch.cat([sx[:, :, i:i + h] for i in range(2 * ry + 1)], 1)
+        return self.pool(s * vi) * float(c)
+
+    def inside(self, h, w, dev, dtype):
+        """Which offsets land inside the frame (b=1, k, h, w) and 1 / their count: constants of
+        the export."""
+        key = (h, w, dev, dtype)
+        if key not in self._inside:
+            ins = F.unfold(torch.ones(1, 1, h, w, device=dev, dtype=dtype),
+                           (2 * self.ry + 1, 2 * self.rx + 1), padding=(self.ry, self.rx)).view(1, self.k, h, w)
+            self._inside[key] = (ins, 1.0 / ins.sum(1, keepdim=True))
+        return self._inside[key]
+
+    def neutral(self, cv):
+        """The volume less its mean over the offsets inside the frame (zero outside)."""
+        ins, inv_n = self.inside(cv.shape[2], cv.shape[3], cv.device, cv.dtype)
+        mu = self.csum_k(cv * ins) * inv_n
+        return (cv - mu) * ins
 
 
 class GuidedSR(nn.Module):
@@ -200,6 +268,10 @@ class GuidedLite(nn.Module):
       - every conv input of the big grids a multiple of 8 channels: t1 and e4 have vf − 1, so
         [t, t1, ones] + e4 and [warped t1, e4, flow] come to 2·vf
       - a lighter body (bf × nb at the field grid) and output stage
+    test4 on the phone (Mali-G720): 104 ms on Vulkan, 49 of them up to the cost volume — ncnn's
+    Unfold / 4D BinaryOp / Reduction are slow there. Since then the volume and every channel sum
+    are crops, a broadcast multiply, pooling and 1×1 convs ([CorrShift], [CSum]): the same
+    numbers, so the same checkpoints.
     """
 
     def __init__(self, vf=24, bf=32, nb=3, corr=(15, 3), cf=8, mf=24, cvc=30, c2=8, sarg='neutral',
@@ -208,9 +280,10 @@ class GuidedLite(nn.Module):
         assert (2 * vf) % 8 == 0 and (2 * vf + cvc + 2) % 8 == 0 and (c2 + 16) % 8 == 0
         self.sarg_mode = sarg
         ry, rx = corr
-        self.corr = Corr(ry, rx)
+        self.corr = CorrShift(ry, rx, cf)
         nc = (2 * ry + 1) * (2 * rx + 1)
-        self.edges = Edges()
+        self.edges = Edges(csum=True)
+        self.unit = Unit(cf)
         self.menc = nn.Sequential(block(1, 16), block(16, mf, 2), block(mf, mf), block(mf, mf, 2), conv(mf, cf))
         dy, dx = torch.meshgrid(torch.arange(-ry, ry + 1.0), torch.arange(-rx, rx + 1.0), indexing='ij')
         self.sarg = nn.Conv2d(nc, 2, 1, bias=False)
@@ -239,13 +312,11 @@ class GuidedLite(nn.Module):
         e16 = self.e16(e4)
         t1 = self.t1(t)
         t4 = self.t4(t1)
-        mv = _unit(self.menc(self.edges(F.avg_pool2d(v, 4))))
-        mt = _unit(self.menc(self.edges(t)))
+        mv = self.unit(self.menc(self.edges(F.avg_pool2d(v, 4))))
+        mt = self.unit(self.menc(self.edges(t)))
         cv = self.corr(mv, mt)
         if self.sarg_mode == 'neutral':                          # as GuidedSR
-            inside = self.corr(torch.ones_like(mv[:, :1]), torch.ones_like(mt[:, :1]))
-            mu = (cv * inside).sum(1, keepdim=True) / inside.sum(1, keepdim=True)
-            cv = (cv - mu) * inside
+            cv = self.corr.neutral(cv)
         f0 = self.sarg(torch.softmax(cv * self.beta, 1))
         f4 = f0 + self.f4(torch.cat([t4, e16, self.cvc(cv * 4.0), f0], 1))
         f = F.interpolate(f4, scale_factor=4.0, mode='bilinear', align_corners=False) * 4.0

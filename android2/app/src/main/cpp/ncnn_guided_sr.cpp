@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -333,6 +334,40 @@ double median(std::vector<double> v) {
 
 /** One model of the speed test: whole runs on Vulkan, the same blob by blob along [stages],
  *  then whole runs on the CPU. */
+/** Every layer's output extracted in graph order (cumulative, so each layer's own time plus
+ *  its extract: on Vulkan that includes the download), mean of 3 runs: the [top] slowest. */
+std::string topLayers(Session* s, const ncnn::Mat& in0, const ncnn::Mat& in1, int top) {
+    const std::vector<ncnn::Layer*>& layers = s->net.layers();
+    std::vector<double> acc(layers.size(), 0.0);
+    const int reps = 3;
+    for (int r = 0; r < reps; r++) {
+        ncnn::Extractor ex = s->net.create_extractor();
+        ex.input("in0", in0);
+        ex.input("in1", in1);
+        for (size_t i = 0; i < layers.size(); i++) {
+            if (layers[i]->tops.empty() || layers[i]->type == "Input") continue;
+            auto t0 = std::chrono::steady_clock::now();
+            ncnn::Mat m;
+            ex.extract(layers[i]->tops[0], m);
+            acc[i] += msSince(t0);
+        }
+    }
+    std::vector<size_t> idx(layers.size());
+    for (size_t i = 0; i < idx.size(); i++) idx[i] = i;
+    std::sort(idx.begin(), idx.end(), [&](size_t a, size_t b) { return acc[a] > acc[b]; });
+    double sum = 0;
+    for (double a : acc) sum += a;
+    char buf[128];
+    snprintf(buf, sizeof buf, " [layers %.0f ms:", sum / reps);
+    std::string out = buf;
+    for (int k = 0; k < top && k < (int) idx.size(); k++) {
+        snprintf(buf, sizeof buf, " %s %s %.1f", layers[idx[k]]->type.c_str(),
+                 layers[idx[k]]->name.c_str(), acc[idx[k]] / reps);
+        out += buf;
+    }
+    return out + "]";
+}
+
 std::string benchOne(AAssetManager* mgr, const std::string& name, const std::string& param,
                      const std::string& bin, const std::string& stages, int w, int h) {
     ncnn::Mat in0(w, h, 1), in1(4 * w, 4 * h, 1);
@@ -349,6 +384,10 @@ std::string benchOne(AAssetManager* mgr, const std::string& name, const std::str
         if (q != std::string::npos) st.emplace_back(kv.substr(0, q), kv.substr(q + 1));
         p = e + 1;
     }
+    // "top=N": also the N slowest layers, on both
+    int top = 0;
+    for (size_t k = 0; k < st.size(); k++)
+        if (st[k].first == "top") { top = atoi(st[k].second.c_str()); st.erase(st.begin() + k); break; }
     std::string out = name + ":";
     char buf[96];
     for (int gpu = 1; gpu >= 0; gpu--) {
@@ -373,7 +412,7 @@ std::string benchOne(AAssetManager* mgr, const std::string& name, const std::str
         for (int i = 0; i < n; i++) t.push_back(whole());
         snprintf(buf, sizeof buf, " %s %.0f ms", gpu ? "Vulkan" : "CPU", median(t));
         out += buf;
-        if (gpu && !st.empty()) {
+        if (!st.empty()) {
             std::vector<double> acc(st.size(), 0.0);
             const int reps = 3;
             for (int r = 0; r < reps; r++) {
@@ -394,6 +433,7 @@ std::string benchOne(AAssetManager* mgr, const std::string& name, const std::str
             }
             out += ")";
         }
+        if (top > 0) out += topLayers(s, in0, in1, top);
         out += ";";
         delete s;
     }
@@ -405,8 +445,9 @@ std::string benchOne(AAssetManager* mgr, const std::string& name, const std::str
 /**
  * Drawer → AI speed test: each model of [params] / [bins] (asset paths, exported for a w×h
  * field) on a fixed pseudo-random input — the time does not depend on the content. On Vulkan:
- * 3 warm-up runs, the median of 7; then 3 runs blob by blob along its [stages] entry
- * ("label=blob;…", the export's blob names), each stage's mean. On the CPU: the median of 3.
+ * 3 warm-up runs, the median of 7; on the CPU 1 and the median of 3. Then, on both, 3 runs
+ * blob by blob along its [stages] entry ("label=blob;…", the export's blob names), each
+ * stage's mean, and with "top=N" in it the N slowest layers ([topLayers]).
  * Returns one line per model.
  */
 extern "C" JNIEXPORT jstring JNICALL

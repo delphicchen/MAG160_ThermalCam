@@ -406,6 +406,13 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      *  the visible camera sees, in place of the plain inset (PLAN_WIDE_COLORIZE.md).
      *  Switching it on tries again after a missing model or a failure. */
     var wideAi: Boolean by pref("wide_ai", false) { guidedSkip = null; guidedCpu = false }
+    /** How long a thermal frame takes from the sensor to [prepare], in ms: AI colouring pairs
+     *  it with the visible frame taken that much before it arrived, not the newest one — two
+     *  moments apart are what ghosts when anything moves (PLAN_WIDE_COLORIZE.md C5). */
+    var wideAiLagMs: Int by pref("wide_ai_lag_ms", 60)
+    /** AI colouring on the GPU (Vulkan); off = the CPU, which was faster on the user's phone
+     *  (Mali-G720: 63 vs 104 ms, 2.16-test4). Takes effect at the next frame. */
+    var wideAiGpu: Boolean by pref("wide_ai_gpu", false) { guidedCpu = false }
     /** Snap/Rec also write the per-pixel temperatures as a .mgt file. */
     var saveThermalData: Boolean by pref("save_thermal_data", false)
     /** Timing overlay on the thermal image (the main screen's Debug button). */
@@ -1409,7 +1416,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             ",\"ai\":{\"net_w\":$nw,\"net_h\":$nh,\"transpose\":${gd.transpose}," +
                 "\"crop\":[${gd.crop.joinToString(",")}],\"lo\":$lo,\"hi\":$hi," +
                 "\"vulkan\":${g?.vulkan},\"imported\":${g?.fromFiles},\"kept\":${kept != null}," +
-                "\"ms\":[${g?.lastTimings()?.joinToString(",")}]}"
+                "\"ms\":[${g?.lastTimings()?.joinToString(",")}]," +
+                "\"t_thermal_ns\":${gd.tThermal},\"t_visible_ns\":${gd.fr.tNs}," +
+                "\"t_latest_ns\":${rgbCamera.latest()?.tNs},\"lag_ms\":${gd.lagMs}}"
         }
         val meta = "{\"thermal_w\":$ow,\"thermal_h\":$oh,\"visible_w\":$uw,\"visible_h\":$uh," +
             "\"fusion_rotation\":$rot,\"thermal_rotation\":$rotation,\"thermal_mirror\":$mirror," +
@@ -2284,6 +2293,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     private var guided: NcnnGuidedSr? = null
     private var guidedSize = 0 to 0
+    /** [guided] was opened for the GPU (asked for: it may have none and run on the CPU). */
+    private var guidedGpu = false
     /** The GPU put out NaN / Inf: the CPU until the switch is flipped again. */
     @Volatile private var guidedCpu = false
     /** The thermal frame size with no model or a failure: the plain path draws it, until
@@ -2331,6 +2342,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val res: NcnnGuidedSr.Result, val fr: RgbCamera.LumaFrame, val reg: Registration,
         val invZ: Float, val crop: FloatArray, val transpose: Boolean,
         val kept: NcnnGuidedSr.Kept?,
+        /** The thermal frame's arrival (Prepared.t0) and the lag setting [fr] was picked with. */
+        val tThermal: Long, val lagMs: Int,
     )
 
     /**
@@ -2342,7 +2355,10 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private fun guidedRender(p: Prepared): Guided? {
         val size = p.ow to p.oh
         if (guidedSkip == size) return null
-        val fr = rgbCamera.latest() ?: return null
+        // the visible frame of the moment this thermal frame was taken: it reached prepare()
+        // (p.t0) wideAiLagMs after that; the newest visible frame is later still
+        val lagMs = wideAiLagMs
+        val fr = rgbCamera.nearest(p.t0 - lagMs * 1_000_000L) ?: return null
         val invZ = currentInvZ()
         val reg = registration(invZ)
         val rot = fusionRotation
@@ -2360,11 +2376,12 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val nw = if (transpose) p.oh else p.ow
         val nh = if (transpose) p.ow else p.oh
         srRendered = false              // not Thermal SR: keep its speed guard out of this
+        val wantGpu = wideAiGpu && !guidedCpu
         try {
-            val g = guided?.takeIf { guidedSize == nw to nh }
-                ?: NcnnGuidedSr.open(getApplication<Application>(), nw, nh, !guidedCpu)?.also {
+            val g = guided?.takeIf { guidedSize == nw to nh && guidedGpu == wantGpu }
+                ?: NcnnGuidedSr.open(getApplication<Application>(), nw, nh, wantGpu)?.also {
                     runCatching { guided?.close() }
-                    guided = it; guidedSize = nw to nh
+                    guided = it; guidedSize = nw to nh; guidedGpu = wantGpu
                     notice = str(R.string.n_guided_loaded, if (it.vulkan) "Vulkan" else "CPU")
                 }
             if (g == null) {
@@ -2376,8 +2393,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             val r = g.render(p.shown, p.ow, p.oh, p.lo, p.hi, fr.data, fr.width, fr.height, rot,
                              crop, transpose, displayLut(), keep)
             noteGuidedTimings(g)
-            renderPath = "AI colour ${r.img.w}×${r.img.h}"
-            return Guided(r, fr, reg, invZ, crop, transpose, if (keep) g.kept(nw, nh) else null)
+            renderPath = "AI colour ${r.img.w}×${r.img.h} · visible %+.0f ms".format((fr.tNs - p.t0) / 1e6)
+            return Guided(r, fr, reg, invZ, crop, transpose, if (keep) g.kept(nw, nh) else null,
+                          p.t0, lagMs)
         } catch (e: Throwable) {
             val gpu = guided?.vulkan == true
             runCatching { guided?.close() }

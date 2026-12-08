@@ -193,6 +193,10 @@
     <string name="n_fusion_dumps_cleared">已刪除 %1$d 個除錯檔</string>
     <string name="wide_ai">AI 上色（測試）</string>
     <string name="wide_ai_hint">由網路把熱影像對齊到相機看到的位置（近物也行），並以可見光的邊緣畫成 4 倍解析度。此視圖下取代 Thermal SR。</string>
+    <string name="wide_ai_lag">熱像延遲</string>
+    <string name="wide_ai_lag_hint">熱像從拍下到送進來晚了多少：AI 上色會拿同一時間拍的可見光來配，移動時鬼影會變少。平移手機，調到輪廓最不重影的位置。</string>
+    <string name="wide_ai_gpu">AI 用 GPU（Vulkan）計算</string>
+    <string name="wide_ai_gpu_hint">關掉就用 CPU。看「AI 速度測試」哪個在這支手機上比較快。</string>
     <string name="n_guided_loaded">AI 上色已載入（%1$s）</string>
     <string name="n_guided_missing">沒有 %1$s 畫面的 AI 上色模型，改用一般大視野</string>
     <string name="n_guided_failed">AI 上色失敗（%1$s），改用一般大視野</string>

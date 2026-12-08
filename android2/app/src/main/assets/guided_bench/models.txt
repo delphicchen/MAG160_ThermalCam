@@ -1,5 +1,7 @@
-# AI speed test (drawer): name|param|bin|stages — PLAN_WIDE_COLORIZE.md C5. S is the trained
-# GuidedLite in guided/; M is GuidedLite with random weights (speed does not depend on them),
-# 120x160 (MAG160 upright).
-S 1.8G|guided/guided_120x160.param|guided/guided_120x160.bin|corr=111;f4=129;w1=143;w2=156;body=171;out=out0;cov=out1
-M 2.9G|guided_bench/lite_M_120x160.param|guided_bench/lite_M_120x160.bin|corr=111;f4=129;w1=143;w2=156;body=173;out=out0;cov=out1
+# AI speed test (drawer): name|param|bin|stages — PLAN_WIDE_COLORIZE.md C5. 120x160 (MAG160 upright).
+# S: the bundled model (cost volume from crops / pooling, 2.16-test5); S unfold: the same weights
+# in test4's graph (ncnn Unfold / Reduction); M: GuidedLite bf48 nb4, random weights (speed does
+# not depend on them). top=N: also the N slowest layers.
+S|guided/guided_120x160.param|guided/guided_120x160.bin|corr=193;f4=211;w1=225;w2=238;body=253;out=out0;cov=out1;top=8
+S unfold|guided_bench/S_unfold_120x160.param|guided_bench/S_unfold_120x160.bin|corr=111;f4=129;w1=143;w2=156;body=171;out=out0;cov=out1
+M|guided_bench/lite_M_120x160.param|guided_bench/lite_M_120x160.bin|corr=193;f4=211;w1=225;w2=238;body=255;out=out0;cov=out1

@@ -1163,6 +1163,24 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                         Text(stringResource(R.string.wide_ai_hint), color = DIM, fontSize = 10.sp)
                     }
                 }
+                if (vm.wideAi) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.wide_ai_lag), color = FG, fontSize = 13.sp,
+                             modifier = Modifier.weight(1f))
+                        Text("${vm.wideAiLagMs} ms", color = DIM, fontSize = 11.sp)
+                    }
+                    Slider(vm.wideAiLagMs.toFloat(),
+                           onValueChange = { vm.wideAiLagMs = (it / 10f).roundToInt() * 10 },
+                           valueRange = 0f..300f, steps = 29)
+                    Text(stringResource(R.string.wide_ai_lag_hint), color = DIM, fontSize = 10.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(vm.wideAiGpu, onCheckedChange = { vm.wideAiGpu = it })
+                        Column {
+                            Text(stringResource(R.string.wide_ai_gpu), color = FG, fontSize = 13.sp)
+                            Text(stringResource(R.string.wide_ai_gpu_hint), color = DIM, fontSize = 10.sp)
+                        }
+                    }
+                }
                 // C5: candidate lighter networks timed on this phone (PLAN_WIDE_COLORIZE.md)
                 OutlinedButton(onClick = { vm.requestGuidedBench() }, modifier = Modifier.fillMaxWidth(),
                                contentPadding = PaddingValues(horizontal = 8.dp)) {

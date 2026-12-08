@@ -195,6 +195,10 @@
     <string name="n_fusion_dumps_cleared">已删除 %1$d 个调试文件</string>
     <string name="wide_ai">AI 上色（测试）</string>
     <string name="wide_ai_hint">由网络把热成像对齐到相机看到的位置（近物也行），并按可见光的边缘画成 4 倍分辨率。此视图下取代热成像超分。</string>
+    <string name="wide_ai_lag">热像延迟</string>
+    <string name="wide_ai_lag_hint">热像从拍下到送进来晚了多少：AI 上色会拿同一时间拍的可见光来配，移动时鬼影会变少。平移手机，调到轮廓最不重影的位置。</string>
+    <string name="wide_ai_gpu">AI 用 GPU（Vulkan）计算</string>
+    <string name="wide_ai_gpu_hint">关掉就用 CPU。看「AI 速度测试」哪个在这台手机上比较快。</string>
     <string name="n_guided_loaded">AI 上色已加载（%1$s）</string>
     <string name="n_guided_missing">没有 %1$s 画面的 AI 上色模型，改用普通大视野</string>
     <string name="n_guided_failed">AI 上色失败（%1$s），改用普通大视野</string>

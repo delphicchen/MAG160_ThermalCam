@@ -194,6 +194,10 @@
     <string name="n_fusion_dumps_cleared">%1$d dump files deleted</string>
     <string name="wide_ai">AI colouring (test)</string>
     <string name="wide_ai_hint">A network lines the thermal image up with what the camera sees, near objects included, and draws it at 4× with the visible edges. Replaces Thermal SR in this view.</string>
+    <string name="wide_ai_lag">Thermal delay</string>
+    <string name="wide_ai_lag_hint">How much later the thermal frame arrives than it was taken: AI colouring pairs it with the visible frame of that moment, so moving scenes ghost less. Pan the phone and set it where outlines double least.</string>
+    <string name="wide_ai_gpu">AI on the GPU (Vulkan)</string>
+    <string name="wide_ai_gpu_hint">Off: on the CPU. Pick whichever the AI speed test shows faster on this phone.</string>
     <string name="n_guided_loaded">AI colouring loaded (%1$s)</string>
     <string name="n_guided_missing">No AI colouring model for %1$s frames, plain Wide view</string>
     <string name="n_guided_failed">AI colouring failed (%1$s), plain Wide view</string>

@@ -11,7 +11,8 @@ the network corrects the residual misregistration (parallax of nearer / farther 
 zoom error) — and its coverage. The export has a fixed shape: one file pair per input size; a
 frame size without one (Tiny2C's 256×192) gets the plain wide view.
 
-Bundled 2026-12-08, MagViewer 2.16-test4: `fusion_train/runs/c5_S_ft/ema_0020000.pth` (GuidedLite S
+Bundled 2026-12-08, MagViewer 2.16-test4 (test5: the same weights, the cost volume exported as
+crops / pooling — `CorrShift` — instead of Unfold / Reduction): `fusion_train/runs/c5_S_ft/ema_0020000.pth` (GuidedLite S
 100k with v4b_ft as distillation teacher + 20k calibrated-case fine-tune) exported with
 
     python fusion_train/scripts/export_guided.py --arch lite --sarg neutral \
