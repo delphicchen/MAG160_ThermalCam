@@ -1,15 +1,12 @@
-"""TinyAlignNet — estimates a residual (ddx, ddy, dinvZ) on top of the existing
-FusionCalibration, so the existing render() + Thermal SR pipeline runs unchanged.
+"""Global alignment residual nets for approach A: predict (ddx, ddy) on top of the
+FusionCalibration so the existing render() + Thermal SR pipeline runs unchanged.
 
-Architecture:
-  thermal (1×H×W) + visible (1×H×W) → shared encoder → global pool → 3 outputs
-  Input resolution: 40×30 (downsampled from 160×120 / 480×640)
-  Parameters: ~18 K
-  Inference: < 3 ms on A55
-
-Training:  photometric self-supervised loss — warp thermal into visible space by
-  (calib + ΔΔ), minimise gradient-weighted MAE vs the visible frame.
-  Also optionally supervised by mean-flow from a GuidedLite teacher.
+Inputs (any range; each is standardised per sample inside the net):
+  t  (B, 1, 30, 40)  thermal under the calibrated footprint, landscape
+  v  (B, 1, 60, 80)  visible crop of that footprint, same orientation
+Output (B, 3): [ddx, ddy, 0] — where thermal content shows up in the visible crop,
+  as a fraction of the crop's width / height: content at thermal x sits at visible
+  x + ddx·W. The app adds ddx / zoom to the registration's dx (dy likewise).
 """
 import torch
 import torch.nn as nn
@@ -20,96 +17,62 @@ def _cv(cin, cout, s=1):
     return nn.Sequential(nn.Conv2d(cin, cout, 3, s, 1, bias=False), nn.BatchNorm2d(cout), nn.PReLU(cout))
 
 
-class TinyAlignNet(nn.Module):
-    """
-    Inputs (all in range [0,1]):
-      t  (B, 1, Ht, Wt)  thermal, normalised
-      v  (B, 1, Hv, Wv)  visible luma, normalised (may be different size)
-    Output:
-      (B, 3)  — [ddx, ddy, dinvZ] in the same units as FusionCalibration
-                 ddx / ddy are normalised offsets (field pixels / visible_width)
-                 dinvZ in m⁻¹ (same scale as calibration invZ)
-    """
+def _std(x):
+    m = x.mean((2, 3), keepdim=True)
+    d = x - m
+    return d / torch.sqrt((d * d).mean((2, 3), keepdim=True) + 1e-4)
 
-    def __init__(self, t_ch=1, v_ch=1, base=16):
+
+class TinyAlignNet(nn.Module):
+    """Concat both encodings, convolve, global pool, linear head."""
+
+    def __init__(self, base=16):
         super().__init__()
-        # small shared encoders
-        self.enc_t = nn.Sequential(_cv(t_ch, base, 1), _cv(base, base * 2, 2), _cv(base * 2, base * 2, 2))
-        self.enc_v = nn.Sequential(_cv(v_ch, base, 1), _cv(base, base * 2, 2), _cv(base * 2, base * 2, 2))
-        # fuse channels, global pool, head
-        fused = base * 4
-        self.fuse = nn.Sequential(_cv(fused, base * 2, 1), _cv(base * 2, base, 1))
+        self.enc_t = nn.Sequential(_cv(1, base, 1), _cv(base, base * 2, 2), _cv(base * 2, base * 2, 2))
+        self.enc_v = nn.Sequential(_cv(1, base, 2), _cv(base, base * 2, 2), _cv(base * 2, base * 2, 2))
+        self.fuse = nn.Sequential(_cv(base * 4, base * 2, 1), _cv(base * 2, base, 1))
         self.head = nn.Linear(base, 3)
-        # zero-init the head so the residual starts at (0, 0, 0)
         nn.init.zeros_(self.head.weight)
         nn.init.zeros_(self.head.bias)
 
     def forward(self, t, v):
-        # resize visible to same spatial size as thermal for channel-wise concat
-        if v.shape[-2:] != t.shape[-2:]:
-            v = F.interpolate(v, size=t.shape[-2:], mode='bilinear', align_corners=False)
-        et = self.enc_t(t)
-        ev = self.enc_v(v)
-        f = self.fuse(torch.cat([et, ev], 1))
-        f = f.mean((-2, -1))               # global average pool
-        return self.head(f)                 # (B, 3)
+        f = self.fuse(torch.cat([self.enc_t(_std(t)), self.enc_v(_std(v))], 1))
+        return self.head(f.mean((-2, -1)))
 
 
-# ─── photometric loss helper ──────────────────────────────────────────────────
+class CorrAlignNet(nn.Module):
+    """Explicit global correlation: cosine similarity of the two 15×20 feature maps at
+    every displacement within ±R cells, averaged over the overlap, soft-argmax."""
 
-def warp_thermal_to_visible(t, reg_dx, reg_dy, reg_zoom, reg_invZ,
-                             ddx, ddy, dinvZ,
-                             field_w, field_h, vis_w, vis_h):
-    """
-    Warp the thermal field into the visible frame using the calibration + ΔΔ.
-    All dx/dy in [−1, 1] normalised visible coords; invZ in m⁻¹.
+    def __init__(self, base=16, R=4, fh=15, fw=20):
+        super().__init__()
+        self.R = R
+        self.enc_t = nn.Sequential(_cv(1, base, 1), _cv(base, base * 2, 2), _cv(base * 2, base * 2, 1),
+                                   nn.Conv2d(base * 2, base * 2, 3, 1, 1))
+        self.enc_v = nn.Sequential(_cv(1, base, 2), _cv(base, base * 2, 2), _cv(base * 2, base * 2, 1),
+                                   nn.Conv2d(base * 2, base * 2, 3, 1, 1))
+        self.temp = nn.Parameter(torch.tensor(20.0))
+        d = torch.arange(-R, R + 1, dtype=torch.float32)
+        dy, dx = torch.meshgrid(d, d, indexing='ij')
+        self.register_buffer('gx', (dx.reshape(1, -1) / fw))
+        self.register_buffer('gy', (dy.reshape(1, -1) / fh))
+        # the zero padding leaves (fh-|dy|)(fw-|dx|) overlapping cells per displacement
+        self.register_buffer('inv_n', 1.0 / ((fh - dy.abs()) * (fw - dx.abs())).reshape(1, -1))
 
-    Returns: warped thermal (B, 1, vis_h, vis_w), mask (B, 1, vis_h, vis_w)
-    """
-    B = t.shape[0]
-    # effective registration
-    dx = reg_dx + ddx           # (B,)
-    dy = reg_dy + ddy
-    invZ = (reg_invZ + dinvZ).clamp(min=0.0)
-    zoom = reg_zoom             # keep zoom fixed (not estimated) for now
-
-    # build sampling grid in visible space → find source in thermal space
-    gy = torch.linspace(-1, 1, vis_h, device=t.device)
-    gx = torch.linspace(-1, 1, vis_w, device=t.device)
-    grid_y, grid_x = torch.meshgrid(gy, gx, indexing='ij')
-    grid_x = grid_x[None].expand(B, -1, -1)
-    grid_y = grid_y[None].expand(B, -1, -1)
-
-    # parallax shift: along y by dy_shift = invZ * parallax_scale
-    # (using the same 35 thermal px per m⁻¹ from calibration, normalised)
-    parallax_y = invZ * (35.0 / field_h)   # ~35 thermal px / (1/m) normalised to field
-    parallax_x = invZ * (4.7 / field_w)
-
-    # source coords in thermal normalised space
-    src_x = (grid_x - dx[:, None, None]) / zoom[:, None, None] - parallax_x[:, None, None]
-    src_y = (grid_y - dy[:, None, None]) / zoom[:, None, None] - parallax_y[:, None, None]
-
-    grid = torch.stack([src_x, src_y], -1)
-    # mask: source inside [−1, 1]
-    mask = ((src_x.abs() <= 1.0) & (src_y.abs() <= 1.0)).unsqueeze(1).float()
-    warped = F.grid_sample(t, grid, mode='bilinear', padding_mode='zeros', align_corners=True)
-    return warped, mask
+    def forward(self, t, v):
+        ft = F.normalize(self.enc_t(_std(t)), dim=1)
+        fv = F.normalize(self.enc_v(_std(v)), dim=1)
+        H, W = ft.shape[-2:]
+        R = self.R
+        fvp = F.pad(fv, (R, R, R, R))
+        cs = [(ft * fvp[:, :, i:i + H, j:j + W]).sum(1, keepdim=True)
+              for i in range(2 * R + 1) for j in range(2 * R + 1)]
+        s = torch.cat(cs, 1).sum((2, 3)) * self.inv_n * self.temp
+        p = F.softmax(s, 1)
+        dx = (p * self.gx).sum(1, keepdim=True)
+        dy = (p * self.gy).sum(1, keepdim=True)
+        return torch.cat([dx, dy, dx * 0], 1)
 
 
-def photometric_loss(warped, mask, v, edge_weight=True):
-    """
-    Gradient-weighted MAE between warped thermal and visible.
-    Only over mask (source inside thermal FOV).
-    """
-    if v.shape[-2:] != warped.shape[-2:]:
-        v = F.interpolate(v, size=warped.shape[-2:], mode='bilinear', align_corners=False)
-    diff = (warped - v).abs() * mask
-    if edge_weight:
-        gx = (v[:, :, :, 1:] - v[:, :, :, :-1]).abs()
-        gy = (v[:, :, 1:, :] - v[:, :, :-1, :]).abs()
-        gx = F.pad(gx, (0, 1))
-        gy = F.pad(gy, (0, 0, 0, 1))
-        w = (1.0 + 5.0 * (gx + gy)).detach()
-        diff = diff * w
-    n = mask.sum().clamp(min=1.0)
-    return diff.sum() / n
+def make(arch):
+    return {'tiny': TinyAlignNet, 'corr': CorrAlignNet}[arch]()

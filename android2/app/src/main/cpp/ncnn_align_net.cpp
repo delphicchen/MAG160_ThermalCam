@@ -1,9 +1,9 @@
-// ncnn bridge for TinyAlignNet: estimates a residual (ddx, ddy) offset correction
+// ncnn bridge for the alignment net: estimates a residual (ddx, ddy) offset correction
 // to add on top of FusionCalibration so the existing SR pipeline runs unchanged.
 //
-// in0  thermal field downsampled to T_H×T_W (30×40), float 0–1
-// in1  visible luma downsampled to V_H×V_W (60×80), float 0–1
-// out  3 floats: [ddx, ddy, _] in normalised visible coords
+// in0  thermal frame, 30×40
+// in1  visible crop of the calibrated footprint, 60×80
+// out  3 floats: [ddx, ddy, 0] in crop fractions
 
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
@@ -24,6 +24,13 @@ struct AlignSession {
     ncnn::Net net;
 };
 
+// the soft-argmax over 81 displacements is too touchy for fp16; the net costs ~nothing
+void fp32(ncnn::Option& o) {
+    o.use_fp16_packed = false;
+    o.use_fp16_storage = false;
+    o.use_fp16_arithmetic = false;
+}
+
 } // namespace
 
 extern "C" {
@@ -35,6 +42,7 @@ Java_com_magnity_viewer_pipeline_NcnnAlignNet_nativeInitFile(
         jstring jParamPath, jstring jBinPath) {
     auto* s = new AlignSession();
     s->net.opt.use_vulkan_compute = false;
+    fp32(s->net.opt);
     const char* p = env->GetStringUTFChars(jParamPath, nullptr);
     const char* b = env->GetStringUTFChars(jBinPath,   nullptr);
     int rp = s->net.load_param(p), rb = s->net.load_model(b);
@@ -55,6 +63,7 @@ Java_com_magnity_viewer_pipeline_NcnnAlignNet_nativeInitAsset(
     AAssetManager* mgr = AAssetManager_fromJava(env, assetMgr);
     auto* s = new AlignSession();
     s->net.opt.use_vulkan_compute = false;
+    fp32(s->net.opt);
     const char* p = env->GetStringUTFChars(jParamName, nullptr);
     const char* b = env->GetStringUTFChars(jBinName,   nullptr);
     int rp = s->net.load_param(mgr, p), rb = s->net.load_model(mgr, b);

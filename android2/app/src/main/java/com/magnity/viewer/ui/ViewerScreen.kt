@@ -1148,13 +1148,13 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                         Text(stringResource(R.string.wide_ai_hint), color = DIM, fontSize = 10.sp)
                     }
                 }
-                // AI 對齊 + SR (TinyAlignNet, A方案) — mutually exclusive with AI 上色
+                // AI 對齊 + SR (alignment net, approach A) — mutually exclusive with AI 上色
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(vm.wideAiAlign && !vm.wideAi,
                              onCheckedChange = { vm.wideAiAlign = it; if (it) vm.wideAi = false })
                     Column {
                         Text("AI 對齊 + SR", color = FG, fontSize = 13.sp)
-                        Text("TinyAlignNet 校正偏移，SR 照跑，不抖", color = DIM, fontSize = 10.sp)
+                        Text("網路校正熱影像偏移，SR 照跑", color = DIM, fontSize = 10.sp)
                     }
                 }
                 if (vm.wideAi) {

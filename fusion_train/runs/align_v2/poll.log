@@ -1,0 +1,6 @@
+00:36   prep:  
+00:40   prep:  
+00:44   prep: llvip_test: 1155 pairs 640x512 (test) dropped {'off_size': 0} 
+00:48   prep: DONE corr: it  3000 lr 9.46e-04 train 0.0244 | 105s / it  3500 lr 9.26e-04 train 0.0242 | 121s tiny: it 10500 lr 4.61e-04 train 0.0388 | 125s / it 11000 lr 4.22e-04 train 0.0389 | 131s 
+00:52   prep: DONE corr: val real 0.0154  visible-shuffled 0.0924  predict-zero 0.0759 / it 12500 lr 3.09e-04 train 0.0192 | 365s tiny: it 20000 lr 0.00e+00 train 0.0377 | 232s / val real 0.0349  visible-shuffled 0.0808  predict-zero 0.0759 
+00:56   prep: DONE corr: it 20000 lr 0.00e+00 train 0.0178 | 536s / val real 0.0145  visible-shuffled 0.0917  predict-zero 0.0759 tiny: it 20000 lr 0.00e+00 train 0.0377 | 232s / val real 0.0349  visible-shuffled 0.0808  predict-zero 0.0759 

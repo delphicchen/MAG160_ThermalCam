@@ -1423,12 +1423,17 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 "\"t_thermal_ns\":${gd.tThermal},\"t_visible_ns\":${gd.fr.tNs}," +
                 "\"t_latest_ns\":${rgbCamera.latest()?.tNs},\"lag_ms\":${gd.lagMs}}"
         }
+        // alignment-only mode: the net's own inputs (net geometry) and its correction
+        val alIn = if (gd == null && wideAiAlign && alignNet != null) alignT.copyOf() to alignV.copyOf() else null
+        val al = if (alIn == null) "" else
+            ",\"align\":{\"pred\":[${alignPred[0]},${alignPred[1]}],\"ema\":[$alignEmaX,$alignEmaY]," +
+                "\"transpose\":$alignTransposed,\"ms\":${alignNet?.lastMs()}}"
         val meta = "{\"thermal_w\":$ow,\"thermal_h\":$oh,\"visible_w\":$uw,\"visible_h\":$uh," +
             "\"fusion_rotation\":$rot,\"thermal_rotation\":$rotation,\"thermal_mirror\":$mirror," +
             "\"zoom\":${reg.zoom},\"dx\":${reg.dx},\"dy\":${reg.dy},\"invZ\":$invZ," +
             "\"distance_source\":\"${effectiveDistanceSource()}\",\"focus_diopters\":${rgbCamera.focusDiopters}," +
             "\"af_state\":${rgbCamera.afState}," +
-            "\"calib\":${FusionCalibration.encodeSamples(calibSamples)}$ai}\n"
+            "\"calib\":${FusionCalibration.encodeSamples(calibSamples)}$ai$al}\n"
         val dir = java.io.File(getApplication<Application>().getExternalFilesDir(null), "fusion_dump")
         val stamp = "${fusionDumpStamp}_$k"
         fun f32(a: FloatArray) = java.nio.ByteBuffer.allocate(a.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
@@ -1445,6 +1450,10 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                     java.io.File(dir, "fd_$stamp.ai_v.u8").writeBytes(kept.v)
                     java.io.File(dir, "fd_$stamp.ai_out.u8").writeBytes(kept.field)
                     java.io.File(dir, "fd_$stamp.ai_cov.u8").writeBytes(kept.cover)
+                }
+                alIn?.let { (t, v) ->
+                    java.io.File(dir, "fd_$stamp.al_t.f32").writeBytes(f32(t))
+                    java.io.File(dir, "fd_$stamp.al_v.f32").writeBytes(f32(v))
                 }
                 png?.let { (px, w, h) ->
                     val bmp = android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888)
@@ -1653,7 +1662,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         // ncnn and Anime4K belong to the render thread: close them there, after whatever
         // frame it is still finishing
         streamGen++
-        runCatching { renderExec.execute { anime4k?.close(); ncnn?.close(); guided?.close() } }
+        runCatching { renderExec.execute { anime4k?.close(); ncnn?.close(); guided?.close(); alignNet?.close() } }
         renderExec.shutdown()
         presentExec.shutdownNow()
         runCatching { sdk.close() }
@@ -2302,8 +2311,14 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     // TinyAlignNet: alignment-only mode (A方案); SR still runs; EMA-smoothed (ddx, ddy)
     private var alignNet: NcnnAlignNet? = null
+    private var alignFailed = false
     private var alignEmaX = 0f; private var alignEmaY = 0f
     private val ALIGN_ALPHA = 0.3f
+    private val alignT = FloatArray(NcnnAlignNet.T_W * NcnnAlignNet.T_H)
+    private val alignV = FloatArray(NcnnAlignNet.V_W * NcnnAlignNet.V_H)
+    /** Last prediction in upright visible-normalised units; whether the net ran transposed. */
+    private val alignPred = FloatArray(2)
+    private var alignTransposed = false
 
     private var guided: NcnnGuidedSr? = null
     private var guidedSize = 0 to 0
@@ -2361,39 +2376,64 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     /**
-     * Alignment-only AI correction (TinyAlignNet, A方案, test7): runs the network on
-     * downsampled thermal + visible, gets (ddx, ddy), applies temporal EMA, stores in
-     * [alignEmaX]/[alignEmaY] for [fuse] to add to the registration.
+     * Alignment-only AI correction (approach A): runs the net on the thermal frame and the
+     * visible crop of the calibrated footprint, turns its (ddx, ddy) into registration
+     * units, smooths it into [alignEmaX]/[alignEmaY] for [fuse] to add.
      * The existing render() / Thermal SR / frame interp are unaffected.
      */
     private fun alignRender(p: Prepared) {
-        val ctx = getApplication<Application>()
-        val net = alignNet?.takeIf { NcnnAlignNet.isAvailable(ctx) }
-            ?: NcnnAlignNet.open(ctx)?.also { alignNet = it }
-            ?: return
-        // downsample thermal to 30×40, normalise by display range
-        val tw = NcnnAlignNet.T_W; val th = NcnnAlignNet.T_H
-        val tField = FloatArray(tw * th)
-        val srcW = p.ow; val srcH = p.oh
+        if (alignFailed) return
+        val net = alignNet ?: NcnnAlignNet.open(getApplication<Application>())?.also { alignNet = it }
+            ?: run { alignFailed = true; return }
+        val fr = rgbCamera.nearest(p.t0 - wideAiLagMs * 1_000_000L) ?: return
+        // open loop: the plain registration's footprint (guidedRender's crop), not the
+        // corrected one — the net measures the whole residual every frame
+        val reg = registration(currentInvZ())
+        val rot = fusionRotation
+        val lw = fr.width; val lh = fr.height
+        val uw = if (rot == 90 || rot == 270) lh else lw
+        val uh = if (rot == 90 || rot == 270) lw else lh
+        val z = reg.zoom.coerceAtLeast(0.05f)
+        val cropL = (0.5f + reg.dx - 0.5f / z) * uw; val cropT = (0.5f + reg.dy - 0.5f / z) * uh
+        val cropW = uw / z; val cropH = uh / z
+        // the net is landscape: a portrait frame goes in transposed (net x = upright y)
+        val tr = p.oh > p.ow
         val range = (p.hi - p.lo).coerceAtLeast(0.01f)
-        for (ty in 0 until th) for (tx in 0 until tw) {
-            val sy = (ty * srcH / th).coerceIn(0, srcH - 1)
-            val sx = (tx * srcW / tw).coerceIn(0, srcW - 1)
-            tField[ty * tw + tx] = ((p.shown[sy * srcW + sx] - p.lo) / range).coerceIn(0f, 1f)
+        // box-filter both into the net's size: 4×4 point samples per cell (training: area resize)
+        fun cells(nw: Int, nh: Int, out: FloatArray, sample: (Float, Float) -> Float) {
+            for (ny in 0 until nh) for (nx in 0 until nw) {
+                var s = 0f
+                for (j in 0 until 4) for (i in 0 until 4) {
+                    val a = (nx + (i + 0.5f) / 4) / nw; val b = (ny + (j + 0.5f) / 4) / nh
+                    s += if (tr) sample(b, a) else sample(a, b)
+                }
+                out[ny * nw + nx] = s / 16
+            }
         }
-        // downsample visible luma to 60×80
-        val vw = NcnnAlignNet.V_W; val vh = NcnnAlignNet.V_H
-        val vLuma = FloatArray(vw * vh)
-        val fr = rgbCamera.nearest(p.t0 - wideAiLagMs * 1_000_000L) ?: rgbCamera.latest() ?: return
-        for (vy in 0 until vh) for (vx in 0 until vw) {
-            val sy = (vy * fr.height / vh).coerceIn(0, fr.height - 1)
-            val sx = (vx * fr.width  / vw).coerceIn(0, fr.width  - 1)
-            vLuma[vy * vw + vx] = (fr.data[sy * fr.width + sx].toInt() and 0xFF) / 255f
+        cells(NcnnAlignNet.T_W, NcnnAlignNet.T_H, alignT) { fx, fy ->
+            val x = (fx * p.ow).toInt().coerceIn(0, p.ow - 1); val y = (fy * p.oh).toInt().coerceIn(0, p.oh - 1)
+            ((p.shown[y * p.ow + x] - p.lo) / range).coerceIn(0f, 1f)
         }
-        val pred = net.run(tField, vLuma) ?: return
-        // EMA: blend toward new prediction
-        alignEmaX += ALIGN_ALPHA * (pred[0] - alignEmaX)
-        alignEmaY += ALIGN_ALPHA * (pred[1] - alignEmaY)
+        cells(NcnnAlignNet.V_W, NcnnAlignNet.V_H, alignV) { fx, fy ->
+            val ux = (cropL + fx * cropW).toInt().coerceIn(0, uw - 1)
+            val uy = (cropT + fy * cropH).toInt().coerceIn(0, uh - 1)
+            val i = when (rot) {                       // uprightLuma's sensor index
+                90 -> uy + (lh - 1 - ux) * lw
+                180 -> (lh - 1 - uy) * lw + (lw - 1 - ux)
+                270 -> (lw - 1 - uy) + ux * lw
+                else -> uy * lw + ux
+            }
+            (fr.data[i].toInt() and 0xFF) / 255f
+        }
+        val pred = net.run(alignT, alignV) ?: return
+        // net: where thermal content sits in the crop, in crop fractions of its own axes;
+        // the crop is 1/zoom of the visible frame, so the registration moves by pred / zoom
+        val lim = 0.2f
+        val px = (if (tr) pred[1] else pred[0]).coerceIn(-lim, lim) / z
+        val py = (if (tr) pred[0] else pred[1]).coerceIn(-lim, lim) / z
+        alignPred[0] = px; alignPred[1] = py; alignTransposed = tr
+        alignEmaX += ALIGN_ALPHA * (px - alignEmaX)
+        alignEmaY += ALIGN_ALPHA * (py - alignEmaY)
     }
 
     /**

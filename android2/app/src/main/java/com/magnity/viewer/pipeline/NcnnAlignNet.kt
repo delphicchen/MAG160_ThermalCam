@@ -5,13 +5,13 @@ import android.util.Log
 import java.io.File
 
 /**
- * TinyAlignNet — estimates a residual (ddx, ddy) offset correction on top of the
- * FusionCalibration, so the existing render() + Thermal SR pipeline runs unchanged.
+ * Alignment net (fusion_train/guided/align_net.py) — estimates a residual (ddx, ddy) on top
+ * of the FusionCalibration, so the existing render() + Thermal SR pipeline runs unchanged.
  *
- * Input: thermal field (1×Ht×Wt, float 0–1) + visible luma (1×Hv×Wv, float 0–1),
- * both pre-downsampled by the caller to the network's fixed size (30×40 and 60×80).
- * Output: FloatArray(2) — [ddx, ddy] in normalised visible coords (same units as
- * FusionCalibration's dx/dy); the caller applies a temporal EMA and adds to registration.
+ * Input: the thermal frame (30×40) and the visible crop of its calibrated footprint
+ * (60×80), both landscape (a portrait frame goes in transposed), any range — the net
+ * standardises each. Output: [ddx, ddy], where thermal content sits in the crop, as a
+ * fraction of the crop's width / height; the caller divides by zoom for dx/dy.
  *
  * Assets: `assets/align/align_30x40.{param,bin}`  (or external files dir).
  * Runs on the render thread (same as NcnnGuidedSr).
@@ -21,7 +21,7 @@ class NcnnAlignNet private constructor() : AutoCloseable {
     private var handle = 0L
     private var timeMs = 0f
 
-    /** [ddx, ddy] output of the last [run] call, in normalised visible coords. */
+    /** [ddx, ddy] output of the last [run] call, in crop fractions. */
     val lastOut = FloatArray(2)
 
     fun lastMs(): Float = timeMs
@@ -63,9 +63,9 @@ class NcnnAlignNet private constructor() : AutoCloseable {
 
     /**
      * Run the network.
-     * @param tField  thermal field, [T_H × T_W] floats in [0, 1]
-     * @param vLuma   visible luma, [V_H × V_W] floats in [0, 1]
-     * @return [ddx, ddy] in normalised visible coords, or null on failure
+     * @param tField  thermal, [T_H × T_W] floats
+     * @param vLuma   visible crop luma, [V_H × V_W] floats
+     * @return [ddx, ddy] in crop fractions, or null on failure
      */
     fun run(tField: FloatArray, vLuma: FloatArray): FloatArray? {
         val t0 = System.nanoTime()
