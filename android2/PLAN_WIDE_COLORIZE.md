@@ -199,6 +199,23 @@
       x86 CPU 上 corr 18 → 15.5 ms；手機 GPU 要看 test5 的速度測試（含最慢的幾層）。
     - M（bf48 nb4）在 Colab 訓練，Colab 暫時沒 GPU（503），背景每 10 分鐘重試。
   - 鬼影：模型變快之後再看。如果移動時還是明顯，再加「依時間戳挑對應的可見光幀」（LumaFrame 目前沒有時間戳）。
+  - 2026-12-08 test5 傾印（書架、拍腿）：靜止也有鬼影；熱像延遲調多少都差不多，但調大畫面就變鈍
+    （底圖是 AI 配對的那張可見光，延遲越大整個畫面越慢）。M 沒訓練：A100 / L4 三小時都要不到。
+    - 主因是 S 在本來就對齊的遠景亂搬熱源（黑盒子的熱畫到左上、插頭的熱點變兩團），v4b_ft 放得對。
+      驗證也看得出來：flat 24.75 dB，比不修正的 25.43 還低。近距離（拍腿，偏約 11 熱像點）S 修得好。
+    - 手機 CPU 的 fp16 運算讓結果比 PyTorch 平均差 2–5 級、p99 到 66 級（x86 ncnn fp32 0.05、
+      PyTorch fp16 0.25），多出雙重熱點。test3 的 Vulkan GuidedSR 是 0.3–1.8。
+    - 搜尋範圍：cost volume 在 /4 格上 ±15 格，等於 ±60 熱像點（約 ±1.7 diopter，校正斜率約 35 點 / D）；
+      S 實際可靠的大約 6–10 點。
+  - test6：
+    - S 再微調 20k（c6_S_ft，L4）：一半 batch 是已對齊（`--still-prob 0.5`），該處 flow loss 權重
+      1.0（`--w-flow-still`，其他 0.2），仍以 v4b_ft 蒸餾。
+    - CPU 改 fp32、只用大核心（`set_cpu_powersave(2)`，執行緒數 = 大核數）；GPU 仍 fp16。
+    - int8（`fusion_train/scripts/quantize_guided.py`，ncnn2table ACIQ + ncnn2int8）：只有 body 和
+      輸出段（up2）轉 int8，平均誤差約 1 級、p99 5–9；encoder 轉 int8 會讓 flow 跑掉（1.6–2.9、
+      p99 17–45），KL 校準都比 ACIQ 差。x86 上幾乎沒變快，手機（sdot / i8mm）看速度測試，先只放在速度測試裡。
+    - 速度測試：S（GPU + CPU fp32 大核，含分段與最慢 8 層）、S fp16（test5 的 CPU）、S 全核心、
+      S int8（含分段）、S int8 fp16。
 - **C4**：實機測試 → 測試版 → 發佈（README ×3 的功能表、changelog、致謝，以及 `THIRD_PARTY_NOTICES.md`）。
   - 不用 adb 的安裝方式：本機編好 APK，直接傳檔案給你，在手機上點開安裝。
   - 手機上的速度：你截圖抽屜的計時列給我。

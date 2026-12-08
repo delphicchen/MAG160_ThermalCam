@@ -137,7 +137,7 @@ BinaryOp                 mul_21                   2 1 186 184 187 0=2
 BinaryOp                 sub_22                   2 1 179 187 188 0=1
 BinaryOp                 mul_23                   2 1 188 183 189 0=2
 Split                    splitncnn_15             1 2 189 190 191
-BinaryOp                 mul_24                   1 1 190 192 0=2 1=1 2=8.94891739
+BinaryOp                 mul_24                   1 1 190 192 0=2 1=1 2=8.80586433
 Softmax                  softmax_8                1 1 192 193 0=0 1=1
 Convolution              conv_39                  1 1 193 194 0=2 1=1 11=1 12=1 13=1 14=0 2=1 3=1 4=0 5=0 6=434
 Split                    splitncnn_16             1 2 194 195 196

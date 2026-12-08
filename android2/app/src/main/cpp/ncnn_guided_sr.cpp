@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "cpu.h"
 #include "net.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MagViewerGuided", __VA_ARGS__)
@@ -37,6 +38,8 @@ namespace {
 struct Session {
     ncnn::Net net;
     bool vulkan = false;
+    // CPU only: run on the big cores ([newSession], [bindCores])
+    bool big = false;
     // last nativeRun split, ms: input fill (crop + resample), network, palette + copy-out
     float prepMs = 0.f, netMs = 0.f, postMs = 0.f;
     std::vector<jint> argb;      // output staging, kept across frames
@@ -56,17 +59,31 @@ Session* load(Session* s, int rc, const char* what, const char* param) {
     return s;
 }
 
-Session* newSession(bool useVulkan) {
+/** [fp32] off: fp16 as the SR models run. On the CPU that is fp16 arithmetic, and the
+ *  2026-12-08 dump put the phone's field 2–5 levels (8-bit) off PyTorch on average, up to 66
+ *  (PyTorch in fp16: 0.25) — doubled hot spots; so the app runs the CPU in fp32 (an int8
+ *  model's int8 convs accumulate in int32 either way). On the GPU fp16 stays (test3: 0.3–1.8).
+ *  [big]: the CPU work on the big cores only, as many threads as there are. The dump's kept
+ *  inputs / outputs let us compare a phone run against the PyTorch model offline. A
+ *  non-finite output makes the Kotlin side reopen the model on the CPU. */
+Session* newSession(bool useVulkan, bool fp32, bool big) {
     auto* s = new Session();
-    // fp16 as the SR models run; the dump's kept inputs / outputs let us compare a phone
-    // run against the PyTorch model offline. A non-finite output makes the Kotlin side
-    // reopen the model on the CPU.
     s->net.opt.use_vulkan_compute = useVulkan;
-    s->net.opt.use_fp16_packed = true;
-    s->net.opt.use_fp16_storage = true;
-    s->net.opt.use_fp16_arithmetic = true;
-    s->net.opt.num_threads = 4;
+    s->net.opt.use_fp16_packed = !fp32;
+    s->net.opt.use_fp16_storage = !fp32;
+    s->net.opt.use_fp16_arithmetic = !fp32;
+    s->big = big && !useVulkan && ncnn::get_big_cpu_count() > 0;
+    s->net.opt.num_threads = s->big ? ncnn::get_big_cpu_count() : 4;
     return s;
+}
+
+/** [Session.big]: the calling thread and its ncnn (OpenMP) workers on the big cores, or back
+ *  on all — before each CPU run, since the speed test switches it. ncnn binds the workers of
+ *  the thread that asks; only this file's runs (render thread) ask. */
+void bindCores(Session* s) {
+    if (s->vulkan) return;
+    const int want = s->big ? 2 : 0;
+    if (ncnn::get_cpu_powersave() != want) ncnn::set_cpu_powersave(want);
 }
 
 /** Sensor index of upright pixel (ux, uy) under mounting rotation [rot] — as
@@ -92,7 +109,7 @@ Java_com_magnity_viewer_pipeline_NcnnGuidedSr_nativeInit(
         JNIEnv* env, jobject, jstring jparam, jstring jbin, jboolean useVulkan) {
     const char* param = env->GetStringUTFChars(jparam, nullptr);
     const char* bin = env->GetStringUTFChars(jbin, nullptr);
-    Session* s = newSession(useVulkan == JNI_TRUE);
+    Session* s = newSession(useVulkan == JNI_TRUE, useVulkan != JNI_TRUE, useVulkan != JNI_TRUE);
     s = load(s, s->net.load_param(param), "load_param", param);
     if (s != nullptr) s = load(s, s->net.load_model(bin), "load_model", bin);
     if (s != nullptr) {
@@ -116,7 +133,7 @@ Java_com_magnity_viewer_pipeline_NcnnGuidedSr_nativeInitAsset(
     }
     const char* param = env->GetStringUTFChars(jparam, nullptr);
     const char* bin = env->GetStringUTFChars(jbin, nullptr);
-    Session* s = newSession(useVulkan == JNI_TRUE);
+    Session* s = newSession(useVulkan == JNI_TRUE, useVulkan != JNI_TRUE, useVulkan != JNI_TRUE);
     s = load(s, s->net.load_param(mgr, param), "asset load_param", param);
     if (s != nullptr) s = load(s, s->net.load_model(mgr, bin), "asset load_model", bin);
     if (s != nullptr) {
@@ -237,6 +254,7 @@ Java_com_magnity_viewer_pipeline_NcnnGuidedSr_nativeRun(
 
     const auto t1 = clock::now();
     ncnn::Mat o0, o1;
+    bindCores(s);
     {
         ncnn::Extractor ex = s->net.create_extractor();
         ex.set_light_mode(true);
@@ -384,15 +402,27 @@ std::string benchOne(AAssetManager* mgr, const std::string& name, const std::str
         if (q != std::string::npos) st.emplace_back(kv.substr(0, q), kv.substr(q + 1));
         p = e + 1;
     }
-    // "top=N": also the N slowest layers, on both
-    int top = 0;
-    for (size_t k = 0; k < st.size(); k++)
-        if (st[k].first == "top") { top = atoi(st[k].second.c_str()); st.erase(st.begin() + k); break; }
+    // options: "top=N" also the N slowest layers, on both; "cpu=1" the CPU only; "fp=16|32"
+    // and "big=0|1" the CPU's precision and cores (default: as the app runs it, fp32 on the
+    // big cores; the GPU always fp16)
+    int top = 0, fp = 32, big = 1;
+    bool cpuOnly = false;
+    for (size_t k = 0; k < st.size();) {
+        const std::string& key = st[k].first;
+        const int v = atoi(st[k].second.c_str());
+        if (key == "top") top = v;
+        else if (key == "cpu") cpuOnly = v != 0;
+        else if (key == "fp") fp = v;
+        else if (key == "big") big = v;
+        else { k++; continue; }
+        st.erase(st.begin() + k);
+    }
     std::string out = name + ":";
     char buf[96];
     for (int gpu = 1; gpu >= 0; gpu--) {
+        if (gpu && cpuOnly) continue;
         if (gpu && ncnn::get_gpu_count() == 0) { out += " no GPU;"; continue; }
-        Session* s = newSession(gpu == 1);
+        Session* s = newSession(gpu == 1, gpu == 0 && fp == 32, gpu == 0 && big != 0);
         s = load(s, s->net.load_param(mgr, param.c_str()), "bench load_param", param.c_str());
         if (s != nullptr) s = load(s, s->net.load_model(mgr, bin.c_str()), "bench load_model", bin.c_str());
         if (s == nullptr) { out += " load failed;"; return out; }
@@ -406,11 +436,14 @@ std::string benchOne(AAssetManager* mgr, const std::string& name, const std::str
             ex.extract("out1", o1);
             return msSince(t0);
         };
+        bindCores(s);
         int warm = gpu ? 3 : 1, n = gpu ? 7 : 3;
         for (int i = 0; i < warm; i++) whole();
         std::vector<double> t;
         for (int i = 0; i < n; i++) t.push_back(whole());
-        snprintf(buf, sizeof buf, " %s %.0f ms", gpu ? "Vulkan" : "CPU", median(t));
+        if (gpu) snprintf(buf, sizeof buf, " Vulkan %.0f ms", median(t));
+        else snprintf(buf, sizeof buf, " CPU %s%s %.0f ms", s->net.opt.use_fp16_arithmetic ? "fp16" : "fp32",
+                      s->big ? " big" : "", median(t));
         out += buf;
         if (!st.empty()) {
             std::vector<double> acc(st.size(), 0.0);
@@ -447,7 +480,9 @@ std::string benchOne(AAssetManager* mgr, const std::string& name, const std::str
  * field) on a fixed pseudo-random input — the time does not depend on the content. On Vulkan:
  * 3 warm-up runs, the median of 7; on the CPU 1 and the median of 3. Then, on both, 3 runs
  * blob by blob along its [stages] entry ("label=blob;…", the export's blob names), each
- * stage's mean, and with "top=N" in it the N slowest layers ([topLayers]).
+ * stage's mean, and with "top=N" in it the N slowest layers ([topLayers]); "cpu=1", "fp=16"
+ * and "big=0" in it: the CPU only, in fp16, on all cores ([benchOne]).
+ * The app's own CPU session goes back to its cores at its next run ([bindCores]).
  * Returns one line per model.
  */
 extern "C" JNIEXPORT jstring JNICALL

@@ -1415,7 +1415,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             val g = guided
             ",\"ai\":{\"net_w\":$nw,\"net_h\":$nh,\"transpose\":${gd.transpose}," +
                 "\"crop\":[${gd.crop.joinToString(",")}],\"lo\":$lo,\"hi\":$hi," +
-                "\"vulkan\":${g?.vulkan},\"imported\":${g?.fromFiles},\"kept\":${kept != null}," +
+                "\"vulkan\":${g?.vulkan},\"int8\":${g?.int8},\"imported\":${g?.fromFiles},\"kept\":${kept != null}," +
                 "\"ms\":[${g?.lastTimings()?.joinToString(",")}]," +
                 "\"t_thermal_ns\":${gd.tThermal},\"t_visible_ns\":${gd.fr.tNs}," +
                 "\"t_latest_ns\":${rgbCamera.latest()?.tNs},\"lag_ms\":${gd.lagMs}}"
@@ -2382,7 +2382,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 ?: NcnnGuidedSr.open(getApplication<Application>(), nw, nh, wantGpu)?.also {
                     runCatching { guided?.close() }
                     guided = it; guidedSize = nw to nh; guidedGpu = wantGpu
-                    notice = str(R.string.n_guided_loaded, if (it.vulkan) "Vulkan" else "CPU")
+                    notice = str(R.string.n_guided_loaded, if (it.vulkan) "Vulkan" else if (it.int8) "CPU int8" else "CPU")
                 }
             if (g == null) {
                 guidedSkip = size
@@ -2416,7 +2416,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private fun noteGuidedTimings(g: NcnnGuidedSr) {
         val t = g.lastTimings()
         for (i in 0..2) srMs[i] += STAGE_EMA * (t[i] - srMs[i])
-        srLabel = "AI colour ${if (g.vulkan) "Vulkan" else "CPU"} · " +
+        srLabel = "AI colour ${if (g.vulkan) "Vulkan" else if (g.int8) "CPU int8" else "CPU"} · " +
             (if (g.fromFiles) "imported" else "built-in")
         srVulkan = g.vulkan
         srFrame = true

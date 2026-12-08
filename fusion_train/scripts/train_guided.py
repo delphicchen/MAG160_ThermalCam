@@ -193,6 +193,8 @@ def main():
     ap.add_argument('--sarg', default='raw', choices=['raw', 'neutral'])
     ap.add_argument('--beta0', type=float, default=10.0)
     ap.add_argument('--w-flow', type=float, default=0.2)
+    ap.add_argument('--w-flow-still', type=float,
+                    help='flow-loss weight on --still-prob batches (default --w-flow): moving an aligned frame costs more')
     ap.add_argument('--w-tex', type=float, default=0.5)
     ap.add_argument('--val-n', type=int, default=0, help='cap the validation crops (tests)')
     ap.add_argument('--init', help='start from these weights (a latest.pth or ema_*.pth): fine-tuning')
@@ -281,7 +283,8 @@ def main():
         with torch.autocast(dev.type, dtype=amp_dtype, enabled=amp_dtype is not None):
             field, _, flows = net(bt['lr'], bt['vis'], with_flows=True)
         loss, parts = guided_loss(field.float(), [f.float() for f in flows], bt,
-                                  w_flow=a.w_flow, w_tex=a.w_tex)
+                                  w_flow=a.w_flow_still if still and a.w_flow_still is not None else a.w_flow,
+                                  w_tex=a.w_tex)
         if teacher is not None:
             with torch.no_grad(), torch.autocast(dev.type, dtype=amp_dtype, enabled=amp_dtype is not None):
                 tf, _ = teacher(bt['lr'], bt['vis'])

@@ -17,7 +17,8 @@ import java.io.File
  * The export has a fixed shape, so there is one model per network input size:
  * `guided_<w>x<h>.{param,bin}`, in `<files>/guided/` (pushed or imported for testing —
  * it wins) or the APK's `assets/guided/`. A frame size with neither (a Tiny2C's) gets the
- * plain wide view.
+ * plain wide view. On the CPU `guided_int8_<w>x<h>` comes first where there is one: the
+ * same network with most convs in int8, the matching part in fp32 (test6).
  *
  * Like [NcnnUpscaler], inference runs on whatever thread calls [render] — the ViewModel's
  * render thread.
@@ -28,6 +29,8 @@ class NcnnGuidedSr private constructor() : AutoCloseable {
     var vulkan = false; private set
     /** Loaded from the external files dir, not the APK. */
     var fromFiles = false; private set
+    /** The int8 model (CPU). */
+    var int8 = false; private set
     private val timings = FloatArray(3)
     private var out = IntArray(0)
     private var cover = ByteArray(0)
@@ -54,7 +57,10 @@ class NcnnGuidedSr private constructor() : AutoCloseable {
 
         fun modelDir(ctx: Context): File = File(ctx.getExternalFilesDir(null), DIR)
 
-        private fun names(w: Int, h: Int) = "guided_${w}x$h.param" to "guided_${w}x$h.bin"
+        private fun names(w: Int, h: Int, int8: Boolean = false): Pair<String, String> {
+            val stem = if (int8) "guided_int8_${w}x$h" else "guided_${w}x$h"
+            return "$stem.param" to "$stem.bin"
+        }
 
         private fun inAssets(ctx: Context, name: String): Boolean =
             runCatching { ctx.assets.open("$DIR/$name").close() }.isSuccess
@@ -68,25 +74,29 @@ class NcnnGuidedSr private constructor() : AutoCloseable {
 
         /** Null when there is no model for this input size or it fails to load. */
         fun open(ctx: Context, w: Int, h: Int, useVulkan: Boolean = true): NcnnGuidedSr? {
-            val (p, b) = names(w, h)
+            val g = NcnnGuidedSr()
+            g.vulkan = useVulkan && g.nativeGpuAvailable()
             val dir = modelDir(ctx)
-            val fp = File(dir, p); val fb = File(dir, b)
-            val fromFiles = fp.isFile && fb.isFile
-            if (!fromFiles && !inAssets(ctx, p)) {
+            // files before assets; on the CPU the int8 model before the float one
+            val kinds = if (g.vulkan) listOf(false) else listOf(true, false)
+            val pick = kinds.firstOrNull { q -> names(w, h, q).let { (p, b) -> File(dir, p).isFile && File(dir, b).isFile } }
+                ?.let { it to true }
+                ?: kinds.firstOrNull { q -> inAssets(ctx, names(w, h, q).first) }?.let { it to false }
+            if (pick == null) {
                 Log.i(TAG, "no guided model for ${w}x$h")
                 return null
             }
-            val g = NcnnGuidedSr()
-            g.vulkan = useVulkan && g.nativeGpuAvailable()
-            g.handle = if (fromFiles) g.nativeInit(fp.absolutePath, fb.absolutePath, g.vulkan)
+            val (q, fromFiles) = pick
+            val (p, b) = names(w, h, q)
+            g.handle = if (fromFiles) g.nativeInit(File(dir, p).absolutePath, File(dir, b).absolutePath, g.vulkan)
                        else g.nativeInitAsset(ctx.assets, "$DIR/$p", "$DIR/$b", g.vulkan)
             if (g.handle == 0L) {
                 Log.e(TAG, "guided model failed to load")
                 return null
             }
             g.fromFiles = fromFiles
-            Log.i(TAG, "guided model ${w}x$h (${if (fromFiles) "files" else "assets"}), " +
-                "vulkan=${g.vulkan}")
+            g.int8 = q
+            Log.i(TAG, "guided model $p (${if (fromFiles) "files" else "assets"}), vulkan=${g.vulkan}")
             return g
         }
 
