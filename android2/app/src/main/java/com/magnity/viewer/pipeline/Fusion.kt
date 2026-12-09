@@ -91,7 +91,7 @@ object Fusion {
         }
 
     /** Row part of the raw sensor index of upright (ux, uy); see [colPart]. */
-    private fun rowPart(uy: Int, rotation: Int, lw: Int, lh: Int) = when (rotation) {
+    internal fun rowPart(uy: Int, rotation: Int, lw: Int, lh: Int) = when (rotation) {
         90 -> uy
         180 -> (lh - 1 - uy) * lw
         270 -> lw - 1 - uy
@@ -99,7 +99,7 @@ object Fusion {
     }
 
     /** Column part: rowPart(uy) + colPart(ux) is the raw index for every rotation. */
-    private fun colPart(ux: Int, rotation: Int, lw: Int, lh: Int) = when (rotation) {
+    internal fun colPart(ux: Int, rotation: Int, lw: Int, lh: Int) = when (rotation) {
         90 -> (lh - 1 - ux) * lw
         180 -> lw - 1 - ux
         270 -> ux * lw

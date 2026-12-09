@@ -95,9 +95,11 @@ Java_com_magnity_viewer_pipeline_NcnnAlignNet_nativeRun(
     jfloat* tData = env->GetFloatArrayElements(jTField, nullptr);
     jfloat* vData = env->GetFloatArrayElements(jVLuma,  nullptr);
 
-    // ncnn Mat is W×H (cols×rows)
-    ncnn::Mat inT = ncnn::Mat(tW, tH, (void*)tData, sizeof(float));
-    ncnn::Mat inV = ncnn::Mat(vW, vH, (void*)vData, sizeof(float));
+    // ncnn Mat is W×H×C. 3-D with c = 1, as pnnx exported the graph: its first per-sample
+    // mean reduces axes (h, w) of a 3-D blob — on a 2-D Mat it took the wrong axes
+    // (wrong output on x86, NaN on the phone; test9)
+    ncnn::Mat inT = ncnn::Mat(tW, tH, 1, (void*)tData, sizeof(float));
+    ncnn::Mat inV = ncnn::Mat(vW, vH, 1, (void*)vData, sizeof(float));
 
     ncnn::Extractor ex = s->net.create_extractor();
     ex.input("in0", inT);

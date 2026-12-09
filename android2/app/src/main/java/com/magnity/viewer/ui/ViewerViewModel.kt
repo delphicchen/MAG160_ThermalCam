@@ -1427,7 +1427,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val alIn = if (gd == null && wideAiAlign && alignNet != null) alignT.copyOf() to alignV.copyOf() else null
         val al = if (alIn == null) "" else
             ",\"align\":{\"pred\":[${alignPred[0]},${alignPred[1]}],\"ema\":[$alignEmaX,$alignEmaY]," +
-                "\"transpose\":$alignTransposed,\"v_size\":[${NcnnAlignNet.V_W},${NcnnAlignNet.V_H}],\"ms\":${alignNet?.lastMs()}}"
+                "\"transpose\":$alignTransposed,\"bad\":$alignBad,\"v_size\":[${NcnnAlignNet.V_W},${NcnnAlignNet.V_H}],\"ms\":${alignNet?.lastMs()}}"
         val meta = "{\"thermal_w\":$ow,\"thermal_h\":$oh,\"visible_w\":$uw,\"visible_h\":$uh," +
             "\"fusion_rotation\":$rot,\"thermal_rotation\":$rotation,\"thermal_mirror\":$mirror," +
             "\"zoom\":${reg.zoom},\"dx\":${reg.dx},\"dy\":${reg.dy},\"invZ\":$invZ," +
@@ -2319,6 +2319,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     /** Last prediction in upright visible-normalised units; whether the net ran transposed. */
     private val alignPred = FloatArray(2)
     private var alignTransposed = false
+    /** Net answers dropped for being NaN / Inf (dumped). */
+    private var alignBad = 0
 
     private var guided: NcnnGuidedSr? = null
     private var guidedSize = 0 to 0
@@ -2402,33 +2404,25 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val cropW = uw / z * (1 + 2 * mx); val cropH = uh / z * (1 + 2 * my)
         val cropL = (0.5f + reg.dx) * uw - cropW / 2; val cropT = (0.5f + reg.dy) * uh - cropH / 2
         val range = (p.hi - p.lo).coerceAtLeast(0.01f)
-        // box-filter both into the net's size: 4×4 point samples per cell (training: area resize)
-        fun cells(nw: Int, nh: Int, out: FloatArray, sample: (Float, Float) -> Float) {
-            for (ny in 0 until nh) for (nx in 0 until nw) {
-                var s = 0f
-                for (j in 0 until 4) for (i in 0 until 4) {
-                    val a = (nx + (i + 0.5f) / 4) / nw; val b = (ny + (j + 0.5f) / 4) / nh
-                    s += if (tr) sample(b, a) else sample(a, b)
-                }
-                out[ny * nw + nx] = s / 16
-            }
-        }
-        cells(NcnnAlignNet.T_W, NcnnAlignNet.T_H, alignT) { fx, fy ->
-            val x = (fx * p.ow).toInt().coerceIn(0, p.ow - 1); val y = (fy * p.oh).toInt().coerceIn(0, p.oh - 1)
-            ((p.shown[y * p.ow + x] - p.lo) / range).coerceIn(0f, 1f)
-        }
-        cells(NcnnAlignNet.V_W, NcnnAlignNet.V_H, alignV) { fx, fy ->
-            val ux = (cropL + fx * cropW).toInt().coerceIn(0, uw - 1)
-            val uy = (cropT + fy * cropH).toInt().coerceIn(0, uh - 1)
-            val i = when (rot) {                       // uprightLuma's sensor index
-                90 -> uy + (lh - 1 - ux) * lw
-                180 -> (lh - 1 - uy) * lw + (lw - 1 - ux)
-                270 -> (lw - 1 - uy) + ux * lw
-                else -> uy * lw + ux
-            }
-            (fr.data[i].toInt() and 0xFF) / 255f
-        }
+        // each net axis's sub-samples → its part of the source index (transposed: net x
+        // runs along upright y)
+        val ow = p.ow; val oh = p.oh
+        fun tCol(f: Float) = (f * ow).toInt().coerceIn(0, ow - 1)
+        fun tRow(f: Float) = (f * oh).toInt().coerceIn(0, oh - 1) * ow
+        val tXs = axisParts(NcnnAlignNet.T_W) { if (tr) tRow(it) else tCol(it) }
+        val tYs = axisParts(NcnnAlignNet.T_H) { if (tr) tCol(it) else tRow(it) }
+        val shown = p.shown; val lo = p.lo
+        boxCells(NcnnAlignNet.T_W, NcnnAlignNet.T_H, alignT, tXs, tYs) { ((shown[it] - lo) / range).coerceIn(0f, 1f) }
+        // upright (ux, uy) → sensor index: rowPart(uy) + colPart(ux), as uprightLuma
+        fun vCol(f: Float) = Fusion.colPart((cropL + f * cropW).toInt().coerceIn(0, uw - 1), rot, lw, lh)
+        fun vRow(f: Float) = Fusion.rowPart((cropT + f * cropH).toInt().coerceIn(0, uh - 1), rot, lw, lh)
+        val vXs = axisParts(NcnnAlignNet.V_W) { if (tr) vRow(it) else vCol(it) }
+        val vYs = axisParts(NcnnAlignNet.V_H) { if (tr) vCol(it) else vRow(it) }
+        val luma = fr.data
+        boxCells(NcnnAlignNet.V_W, NcnnAlignNet.V_H, alignV, vXs, vYs) { (luma[it].toInt() and 0xFF) / 255f }
         val pred = net.run(alignT, alignV) ?: return
+        // a non-finite answer would stick in the EMA and blank the whole wide view: skip it
+        if (!pred[0].isFinite() || !pred[1].isFinite()) { alignBad++; return }
         // net: where thermal content sits from the footprint, in footprint fractions of its
         // own axes; the footprint is 1/zoom of the visible frame → registration moves pred / zoom
         val lim = 0.4f
@@ -2437,6 +2431,24 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         alignPred[0] = px; alignPred[1] = py; alignTransposed = tr
         alignEmaX += ALIGN_ALPHA * (px - alignEmaX)
         alignEmaY += ALIGN_ALPHA * (py - alignEmaY)
+    }
+
+    /** One net axis of n cells, 4 point samples each at (k + 0.5) / 4n: [part] of the
+     *  source index there. */
+    private inline fun axisParts(n: Int, part: (Float) -> Int) = IntArray(n * 4) { part((it + 0.5f) / (n * 4)) }
+
+    /** Box-filter into an nw×nh net input, 4×4 point samples per cell (training: area
+     *  resize); sample (i, j) reads source index xs[i] + ys[j]. */
+    private inline fun boxCells(nw: Int, nh: Int, out: FloatArray, xs: IntArray, ys: IntArray,
+                                value: (Int) -> Float) {
+        for (ny in 0 until nh) for (nx in 0 until nw) {
+            var s = 0f
+            for (j in 0 until 4) {
+                val y = ys[ny * 4 + j]
+                for (i in 0 until 4) s += value(xs[nx * 4 + i] + y)
+            }
+            out[ny * nw + nx] = s / 16
+        }
     }
 
     /**
