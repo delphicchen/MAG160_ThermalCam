@@ -16,7 +16,7 @@ import java.io.File
  * by zoom for dx/dy.
  *
  * Assets: `assets/align/align_30x40.{param,bin}`  (or external files dir).
- * Runs on the render thread (same as NcnnGuidedSr).
+ * Runs on its own thread (ViewerViewModel's align thread), two ncnn threads.
  */
 class NcnnAlignNet private constructor() : AutoCloseable {
 

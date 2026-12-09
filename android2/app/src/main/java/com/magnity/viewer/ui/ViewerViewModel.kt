@@ -1449,11 +1449,14 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 "\"t_latest_ns\":${rgbCamera.latest()?.tNs},\"lag_ms\":${gd.lagMs}}"
         }
         // alignment-only mode: the net's own inputs (net geometry) and its correction
-        val alIn = if (gd == null && wideAiAlign && alignNet != null) alignT.copyOf() to alignV.copyOf() else null
-        val al = if (alIn == null) "" else
+        // (the last answer's job: the one in flight is the other)
+        val aj = if (gd == null && wideAiAlign) alignLast else null
+        val alIn = aj?.let { it.t.copyOf() to it.v.copyOf() }
+        val al = if (aj == null) "" else
             ",\"align\":{\"pred\":[${alignPred[0]},${alignPred[1]}],\"off\":[$alignOffX,$alignOffY]," +
-                "\"conf\":$alignConf,\"img_invz\":${imgInvZ},\"src_invz\":${sourceInvZ()}," +
-                "\"transpose\":$alignTransposed,\"bad\":$alignBad,\"v_size\":[${NcnnAlignNet.V_W},${NcnnAlignNet.V_H}],\"ms\":${alignNet?.lastMs()}}"
+                "\"conf\":$alignConf,\"img_invz\":${imgInvZ},\"src_invz\":${sourceInvZ()},\"job_invz\":${aj.invZ}," +
+                "\"transpose\":$alignTransposed,\"bad\":$alignBad,\"v_size\":[${NcnnAlignNet.V_W},${NcnnAlignNet.V_H}]," +
+                "\"ms\":${aj.ms},\"frames\":${aj.frames}}"
         val meta = "{\"thermal_w\":$ow,\"thermal_h\":$oh,\"visible_w\":$uw,\"visible_h\":$uh," +
             "\"fusion_rotation\":$rot,\"thermal_rotation\":$rotation,\"thermal_mirror\":$mirror," +
             "\"zoom\":${reg.zoom},\"dx\":${reg.dx},\"dy\":${reg.dy},\"invZ\":$invZ," +
@@ -1689,8 +1692,10 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         // ncnn and Anime4K belong to the render thread: close them there, after whatever
         // frame it is still finishing
         streamGen++
-        runCatching { renderExec.execute { anime4k?.close(); ncnn?.close(); guided?.close(); alignNet?.close() } }
+        runCatching { renderExec.execute { anime4k?.close(); ncnn?.close(); guided?.close() } }
         renderExec.shutdown()
+        runCatching { alignExec.execute { alignNet?.close(); alignNet = null } }
+        alignExec.shutdown()
         presentExec.shutdownNow()
         runCatching { sdk.close() }
     }
@@ -2136,8 +2141,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         // AI 對齊: update the image distance / offset; SR still runs in render() below.
         // Leaving the mode drops both — the next entry starts from the distance source
         if (gd == null && imageRanging()) alignRender(p)
-        else if (imgInvZ != null || alignOffX != 0f || alignOffY != 0f) {
+        else if (imgInvZ != null || alignOffX != 0f || alignOffY != 0f || alignInFlight != null) {
             imgInvZ = null; alignOffX = 0f; alignOffY = 0f; alignLow = 0; alignProbe = null
+            // an answer still on its way belongs to the old run: dropped when it lands
+            if (alignInFlight?.let { alignDone.compareAndSet(it, null) } == true) alignInFlight = null
+            alignGen++
         }
         var img = gd?.res?.img ?: render(p.shown, ow, oh, slo, shi, p.history)
         t = lap(ST_UP, t)
@@ -2344,15 +2352,44 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     // what is still off against the registration in effect. Along the calibration's
     // parallax line that moves [imgInvZ] — the image's own distance, which then replaces
     // the focus reading; across it [alignOffX]/[alignOffY] (calibration error, slow).
+    // The net itself runs on [alignExec]; the loop's state stays on the render thread.
+    /** Align thread only. */
     private var alignNet: NcnnAlignNet? = null
-    private var alignFailed = false
+    @Volatile private var alignFailed = false
     /** 1/Z from the image (m⁻¹); null = no lock, the distance source rules. */
     @Volatile private var imgInvZ: Float? = null
     private var alignOffX = 0f; private var alignOffY = 0f
     /** Where the net looks while nothing matches (1/Z off [ALIGN_LADDER]); null = at the overlay. */
     private var alignProbe: Float? = null
-    private val alignT = FloatArray(NcnnAlignNet.T_W * NcnnAlignNet.T_H)
-    private val alignV = FloatArray(NcnnAlignNet.V_W * NcnnAlignNet.V_H)
+
+    /** One run of the align net: its inputs, the 1/Z and geometry its crop was placed
+     *  with, its answer. Two, used in turn: one on [alignExec], the other the last answer
+     *  (the fusion dump saves its inputs). */
+    private class AlignJob {
+        val t = FloatArray(NcnnAlignNet.T_W * NcnnAlignNet.T_H)
+        val v = FloatArray(NcnnAlignNet.V_W * NcnnAlignNet.V_H)
+        val out = FloatArray(3)
+        var ok = false
+        var invZ = 0f; var z = 1f; var tr = false
+        /** [alignGen] at submit: an older one's answer is dropped. */
+        var gen = 0
+        /** Net time on the align thread; render frames from submit to use. */
+        var ms = 0f; var frames = 0
+    }
+    private val alignJobs = arrayOf(AlignJob(), AlignJob())
+    private var alignNextJob = 0
+    /** Render thread: the job on [alignExec] whose answer is not used yet. */
+    private var alignInFlight: AlignJob? = null
+    /** Render thread: the last answer used (dumped). */
+    private var alignLast: AlignJob? = null
+    private var alignGen = 0
+    /** The align thread hands its finished job over here. */
+    private val alignDone = java.util.concurrent.atomic.AtomicReference<AlignJob?>(null)
+    /** The align net's own thread: the bigger net (~2× search24) no longer holds up the
+     *  frame — the loop updates whenever an answer is in, one job at a time. */
+    private val alignExec = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "align")
+    }
     /** Last prediction in upright visible-normalised units; whether the net ran transposed. */
     private val alignPred = FloatArray(2)
     private var alignTransposed = false
@@ -2423,12 +2460,21 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      * registration units and splits it: along the calibration's parallax line it moves
      * [imgInvZ] (the distance), across it [alignOffX]/[alignOffY]; gain by confidence.
      * The existing render() / Thermal SR / frame interp are unaffected.
+     *
+     * Render thread. The net runs on [alignExec]: this frame uses the answer that came in
+     * (if any) and then hands the next crop over, placed with the state that answer left —
+     * so each answer is measured against what the loop drew, as when it ran inline.
      */
     private fun alignRender(p: Prepared) {
         if (alignFailed) return
-        val net = alignNet ?: NcnnAlignNet.open(getApplication<Application>())?.also { alignNet = it }
-            ?: run { alignFailed = true; return }
+        alignInFlight?.let { j ->
+            j.frames++
+            if (!alignDone.compareAndSet(j, null)) return        // still running
+            alignInFlight = null
+            if (j.gen == alignGen && j.ok) { alignLast = j; alignApply(j) }
+        }
         val fr = rgbCamera.nearest(p.t0 - wideAiLagMs * 1_000_000L) ?: return
+        val j = alignJobs[alignNextJob]
         // closed loop: the crop sits where the overlay is drawn (image distance + off-line
         // offset), so the net measures what is still off — near zero, where it is sharpest.
         // While nothing matches it sits at a probe distance instead (see the scan below);
@@ -2456,17 +2502,45 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val tXs = axisParts(NcnnAlignNet.T_W) { if (tr) tRow(it) else tCol(it) }
         val tYs = axisParts(NcnnAlignNet.T_H) { if (tr) tCol(it) else tRow(it) }
         val shown = p.shown; val lo = p.lo
-        boxCells(NcnnAlignNet.T_W, NcnnAlignNet.T_H, alignT, tXs, tYs) { ((shown[it] - lo) / range).coerceIn(0f, 1f) }
+        boxCells(NcnnAlignNet.T_W, NcnnAlignNet.T_H, j.t, tXs, tYs) { ((shown[it] - lo) / range).coerceIn(0f, 1f) }
         // upright (ux, uy) → sensor index: rowPart(uy) + colPart(ux), as uprightLuma
         fun vCol(f: Float) = Fusion.colPart((cropL + f * cropW).toInt().coerceIn(0, uw - 1), rot, lw, lh)
         fun vRow(f: Float) = Fusion.rowPart((cropT + f * cropH).toInt().coerceIn(0, uh - 1), rot, lw, lh)
         val vXs = axisParts(NcnnAlignNet.V_W) { if (tr) vRow(it) else vCol(it) }
         val vYs = axisParts(NcnnAlignNet.V_H) { if (tr) vCol(it) else vRow(it) }
         val luma = fr.data
-        boxCells(NcnnAlignNet.V_W, NcnnAlignNet.V_H, alignV, vXs, vYs) { (luma[it].toInt() and 0xFF) / 255f }
-        val pred = net.run(alignT, alignV) ?: return
+        boxCells(NcnnAlignNet.V_W, NcnnAlignNet.V_H, j.v, vXs, vYs) { (luma[it].toInt() and 0xFF) / 255f }
+        j.invZ = invZ; j.z = z; j.tr = tr; j.gen = alignGen; j.frames = 0; j.ok = false
+        alignNextJob = 1 - alignNextJob
+        alignInFlight = j
+        try {
+            alignExec.execute { alignRun(j) }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            alignInFlight = null                                 // closing
+        }
+    }
+
+    /** Align thread: run the net on [j] and hand it back through [alignDone]. */
+    private fun alignRun(j: AlignJob) {
+        try {
+            val net = alignNet ?: NcnnAlignNet.open(getApplication<Application>())?.also { alignNet = it }
+            if (net == null) { alignFailed = true; return }
+            val r = net.run(j.t, j.v)
+            if (r != null) { r.copyInto(j.out); j.ok = true }
+            j.ms = net.lastMs()
+        } catch (e: Throwable) {
+            Log.e(TAG, "align net failed", e)
+        } finally {
+            alignDone.set(j)
+        }
+    }
+
+    /** Render thread: one answer of the net into the image distance and the offset. */
+    private fun alignApply(j: AlignJob) {
+        val pred = j.out
         // a non-finite answer would stick in the EMA and blank the whole wide view: skip it
         if (!pred[0].isFinite() || !pred[1].isFinite()) { alignBad++; return }
+        val invZ = j.invZ; val z = j.z; val tr = j.tr
         // net: where thermal content sits from the footprint, in footprint fractions of its
         // own axes; the footprint is 1/zoom of the visible frame → registration moves pred / zoom
         val lim = 0.4f

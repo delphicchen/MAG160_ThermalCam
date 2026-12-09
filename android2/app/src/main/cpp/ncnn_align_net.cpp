@@ -43,6 +43,8 @@ Java_com_magnity_viewer_pipeline_NcnnAlignNet_nativeInitFile(
         jstring jParamPath, jstring jBinPath) {
     auto* s = new AlignSession();
     s->net.opt.use_vulkan_compute = false;
+    // its own thread, beside the render thread's SR: two cores, the frame does not wait on it
+    s->net.opt.num_threads = 2;
     fp32(s->net.opt);
     const char* p = env->GetStringUTFChars(jParamPath, nullptr);
     const char* b = env->GetStringUTFChars(jBinPath,   nullptr);
@@ -64,6 +66,8 @@ Java_com_magnity_viewer_pipeline_NcnnAlignNet_nativeInitAsset(
     AAssetManager* mgr = AAssetManager_fromJava(env, assetMgr);
     auto* s = new AlignSession();
     s->net.opt.use_vulkan_compute = false;
+    // its own thread, beside the render thread's SR: two cores, the frame does not wait on it
+    s->net.opt.num_threads = 2;
     fp32(s->net.opt);
     const char* p = env->GetStringUTFChars(jParamName, nullptr);
     const char* b = env->GetStringUTFChars(jBinName,   nullptr);
