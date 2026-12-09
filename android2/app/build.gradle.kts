@@ -31,8 +31,10 @@ android {
     }
 
     androidResources {
-        // ncnn model weights must not be compressed — they are mmap'd from the APK
-        noCompress += listOf("param", "bin", "tflite")
+        // ncnn model weights must not be compressed — they are mmap'd from the APK.
+        // "so": native libs stored as-is although extracted at install (useLegacyPackaging
+        // below would deflate them) — the 7z'd test APK stays under the 30 MB upload limit
+        noCompress += listOf("param", "bin", "tflite", "so")
     }
 
     defaultConfig.manifestPlaceholders["appLabel"] = "MagViewer"
