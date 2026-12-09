@@ -154,7 +154,10 @@ def _resample(n, sigma):
 class ScaleSearchAlignNet(SearchAlignNet):
     """SearchAlignNet that also measures scale (v5): the thermal feature map is resampled
     at K zooms e^gs (fixed matrices: two MatMuls each) and every one is matched against the
-    search window — one dynamic-weight convolution — with one softmax over (zoom, dy, dx).
+    search window — one dynamic-weight convolution. The shift: one softmax over (zoom, dy, dx)
+    as before. The zoom has its own: each zoom's score where the shift matched, sharpened by
+    its own temperature — 4 % of zoom moves the map's edge by under a cell and its centre not
+    at all, so under the shift's temperature every zoom looked alike (v5a learnt ~nothing).
     Outputs [ddx, ddy, c, ds]: ds = E[gs], ln of how much bigger the footprint is than the
     thermal content; c = the peak over displacements of the zoom-summed softmax (comparable
     to SearchAlignNet's).
@@ -176,6 +179,8 @@ class ScaleSearchAlignNet(SearchAlignNet):
         self.register_buffer('gs', ls.repeat_interleave(nd).reshape(1, -1))
         self.register_buffer('gxs', self.gx.repeat(1, scales))
         self.register_buffer('gys', self.gy.repeat(1, scales))
+        self.register_buffer('gsk', ls.reshape(1, -1))
+        self.log_ts = nn.Parameter(torch.tensor(math.log(100.0)))   # zoom temperature, e^
 
     def forward(self, t, v):
         ft = F.normalize(self.enc_t(_std(t)), dim=1)
@@ -185,12 +190,15 @@ class ScaleSearchAlignNet(SearchAlignNet):
         # every template against the window: a correlation is a convolution with it
         s = F.conv2d(fv.reshape(1, B * C, fv.shape[2], fv.shape[3]),
                      fk.reshape(B * self.K, C, self.fh, self.fw), groups=B)
-        s = s.reshape(B, -1) * self.inv_cov * self.temp
-        p = F.softmax(s, 1)
+        s = s.reshape(B, -1) * self.inv_cov                      # cosine per cell
+        p = F.softmax(s * self.temp, 1)
         dx = (p * self.gxs).sum(1, keepdim=True)
         dy = (p * self.gys).sum(1, keepdim=True)
-        ds = (p * self.gs).sum(1, keepdim=True)
-        c = p.reshape(B, self.K, -1).sum(1).amax(1, keepdim=True)
+        pm = p.reshape(B, self.K, -1).sum(1, keepdim=True)        # where it matched, any zoom
+        sk = (s.reshape(B, self.K, -1) * pm).sum(2)               # each zoom's score there
+        q = F.softmax(sk * torch.exp(self.log_ts), 1)
+        ds = (q * self.gsk).sum(1, keepdim=True)
+        c = pm.amax(2)
         return torch.cat([dx, dy, c, ds], 1)
 
 

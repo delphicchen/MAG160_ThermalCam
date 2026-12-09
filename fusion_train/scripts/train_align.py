@@ -112,10 +112,10 @@ class PairsAlignDataset(torch.utils.data.Dataset):
         return t, v, torch.tensor([ddx, ddy, lns], dtype=torch.float32)
 
 
-def loss_fn(out, y, scale):
-    """L1 on the shift; a scale net also on ln s (its 4th output)."""
+def loss_fn(out, y, scale, sw=1.0):
+    """L1 on the shift; a scale net also on ln s (its 4th output), weighted sw."""
     l = F.l1_loss(out[:, :2], y[:, :2])
-    return l + F.l1_loss(out[:, 3], y[:, 2]) if scale else l
+    return l + sw * F.l1_loss(out[:, 3], y[:, 2]) if scale else l
 
 
 @torch.no_grad()
@@ -150,6 +150,7 @@ def main():
     ap.add_argument('--batch', type=int, default=32)
     ap.add_argument('--workers', type=int, default=2)
     ap.add_argument('--init', help='checkpoint to warm-start from (weights whose names match)')
+    ap.add_argument('--sw', type=float, default=1.0, help='scale nets: weight of the ln s loss')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -177,7 +178,7 @@ def main():
     t0 = time.time(); it = 0; run = 0.0
     for t, v, y in loader:
         t, v, y = t.to(device), v.to(device), y.to(device)
-        loss = loss_fn(model(t, v), y, scale)
+        loss = loss_fn(model(t, v), y, scale, a.sw)
         opt.zero_grad(); loss.backward(); opt.step(); sched.step()
         it += 1
         run = loss.item() if it == 1 else 0.98 * run + 0.02 * loss.item()
