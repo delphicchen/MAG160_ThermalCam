@@ -11,7 +11,7 @@ import glob, json, sys
 import numpy as np, torch
 
 sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__))))
-from guided.align_net import make
+from guided.align_net import make, margins, v_size
 
 
 def grid(nw, nh, tr):
@@ -26,7 +26,7 @@ def pool(x, nw, nh):
     return x.reshape(nh, 4, nw, 4).mean((1, 3))
 
 
-def app_inputs(th, up, j, ex=0.0, ey=0.0):
+def app_inputs(m, th, up, j, ex=0.0, ey=0.0):
     ow, oh, uw, uh, z = j['thermal_w'], j['thermal_h'], j['visible_w'], j['visible_h'], j['zoom']
     tr = oh > ow
     lo, hi = np.percentile(th, 1), np.percentile(th, 99)
@@ -35,13 +35,18 @@ def app_inputs(th, up, j, ex=0.0, ey=0.0):
                 / max(hi - lo, 0.01), 0, 1)
     dx, dy = j['dx'] + ex / z, j['dy'] + ey / z
     L, T, W, H = (0.5 + dx - 0.5 / z) * uw, (0.5 + dy - 0.5 / z) * uh, uw / z, uh / z
-    fx, fy = grid(80, 60, tr)
+    # a search net's window reaches past the footprint by its margins (net axes)
+    mx, my = margins(m)
+    ux, uy = (my, mx) if tr else (mx, my)
+    L, T, W, H = L - ux * W, T - uy * H, W * (1 + 2 * ux), H * (1 + 2 * uy)
+    vh, vw = v_size(m)
+    fx, fy = grid(vw, vh, tr)
     v = up[np.clip((T + fy * H).astype(int), 0, uh - 1), np.clip((L + fx * W).astype(int), 0, uw - 1)] / 255.0
-    return pool(t, 40, 30), pool(v, 80, 60), tr
+    return pool(t, 40, 30), pool(v, vw, vh), tr
 
 
 def predict(m, th, up, j, ex=0.0, ey=0.0):
-    t, v, tr = app_inputs(th, up, j, ex, ey)
+    t, v, tr = app_inputs(m, th, up, j, ex, ey)
     with torch.no_grad():
         q = m(torch.from_numpy(t).float()[None, None], torch.from_numpy(v).float()[None, None])[0, :2].numpy()
     return np.array([q[1], q[0]]) if tr else q                    # upright, thermal-frame fractions
@@ -59,7 +64,8 @@ def main():
     ck, dirs = sys.argv[1], sys.argv[2:]
     st = torch.load(ck, map_location='cpu')
     m = make(st['arch']).eval(); m.load_state_dict(st['model'])
-    es = np.array([-0.10, -0.05, 0.0, 0.05, 0.10])
+    es = np.array([-0.2, -0.1, -0.05, 0.0, 0.05, 0.1, 0.2])
+    e0 = 3
     print(f'{st["arch"]} it {st["it"]}')
     print(f'{"burst":<22} {"slope x":>8} {"slope y":>8} {"fit err":>8} | {"residual now (thermal px)":>26} {"jitter px":>10}')
     sx_all, sy_all, err_all = [], [], []
@@ -77,7 +83,7 @@ def main():
         px = np.array([predict(m, th, up, j, e, 0)[0] for e in es])
         py = np.array([predict(m, th, up, j, 0, e)[1] for e in es])
         sx, sy = np.polyfit(es, px, 1)[0], np.polyfit(es, py, 1)[0]
-        err = np.sqrt(np.mean(np.r_[px - px[2] + es, py - py[2] + es] ** 2))
+        err = np.sqrt(np.mean(np.r_[px - px[e0] + es, py - py[e0] + es] ** 2))
         b = np.array(base) * (j['thermal_w'], j['thermal_h'])
         print(f'{stem.split("/")[-1][3:25]:<22} {sx:+8.2f} {sy:+8.2f} {err:8.3f} | '
               f'{b[:, 0].mean():+11.1f} ,{b[:, 1].mean():+6.1f}{"":>7} {b.std(0).max():8.2f}')

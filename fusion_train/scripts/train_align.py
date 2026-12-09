@@ -8,7 +8,7 @@ the thermal with border padding and learned to read the offset off the smeared e
 Validation also reruns every sample with the visible of another sample: a net that
 looks at the visible does far worse there; one that doesn't scores the same.
 
-  python scripts/train_align.py --pairs /content/pairs --arch corr --out /content/exp/align_v2_corr
+  python scripts/train_align.py --pairs /content/pairs --arch search --out /content/exp/align_v3_search
 """
 import argparse, json, os, sys, time
 import cv2
@@ -18,17 +18,22 @@ import torch.nn.functional as F
 
 WT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, WT)
-from guided.align_net import make
+from guided.align_net import ARCHS, make, margins, v_size
 
 T_SIZE = (40, 30)      # cv2 dsize (w, h)
-V_SIZE = (80, 60)
 
 
 class PairsAlignDataset(torch.utils.data.Dataset):
-    MAX_OFF = 0.15
+    """v_size: the visible input's (h, w); mx, my: how far the visible window reaches past
+    the footprint on each side, in footprint fractions (0: the footprint itself, as
+    CorrAlignNet takes it); lx, ly: the largest label. Half the samples keep the label
+    within ±0.08 — most real residuals are small."""
 
-    def __init__(self, pairs_root, kinds, length, seed=None, augment=True):
+    def __init__(self, pairs_root, kinds, length, v_size=(60, 80), mx=0.0, my=0.0, lx=0.15, ly=0.15,
+                 seed=None, augment=True):
         self.length, self.seed, self.augment = length, seed, augment
+        self.v_dsize = (v_size[1], v_size[0])
+        self.mx, self.my, self.lx, self.ly = mx, my, lx, ly
         idx = json.load(open(os.path.join(pairs_root, 'index.json')))
         self.sets = []
         for key, e in sorted(idx.items()):
@@ -46,22 +51,27 @@ class PairsAlignDataset(torch.utils.data.Dataset):
         return self.length
 
     def _windows(self, rng, H, W):
+        """Thermal window, visible window, and the label: where the thermal window's centre
+        sits from the footprint's centre (= the visible window's), in footprint fractions."""
+        gx, gy = 1 + 2 * self.mx, 1 + 2 * self.my
+        hi = min(0.75, 0.99 / (1.03 * gx), H / W / (0.75 * 1.03 * gy))
         while True:
-            cw = int(rng.uniform(0.3, 0.75) * W)
+            cw = int(rng.uniform(0.3, max(hi, 0.31)) * W)
             ch = int(round(cw * 0.75))
             s = rng.uniform(0.97, 1.03)
-            vw, vh = int(round(cw * s)), int(round(ch * s))
-            ox, oy = rng.uniform(-self.MAX_OFF, self.MAX_OFF, 2) * (cw, ch)
-            # visible window's offset from the thermal one: centre moved back by (ox, oy)
-            rx = cw / 2 - ox - vw / 2
-            ry = ch / 2 - oy - vh / 2
-            xlo, xhi = max(0, -rx), min(W - cw, W - vw - rx)
-            ylo, yhi = max(0, -ry), min(H - ch, H - vh - ry)
-            if xhi >= xlo and yhi >= ylo and ch <= H:
-                xt, yt = int(rng.uniform(xlo, xhi)), int(rng.uniform(ylo, yhi))
-                xv = min(max(int(round(xt + rx)), 0), W - vw)
-                yv = min(max(int(round(yt + ry)), 0), H - vh)
-                return (xt, yt, cw, ch), (xv, yv, vw, vh)
+            ws, hs = int(round(cw * s * gx)), int(round(ch * s * gy))
+            if ws > W or hs > H:
+                continue
+            fw, fh = ws / gx, hs / gy                     # the footprint, as the window has it
+            k = 0.08 if rng.random() < 0.5 else 1.0
+            ddx = rng.uniform(-1, 1) * min(self.lx, k)
+            ddy = rng.uniform(-1, 1) * min(self.ly, k)
+            xs, ys = int(rng.integers(0, W - ws + 1)), int(rng.integers(0, H - hs + 1))
+            xt = int(round(xs + ws / 2 + ddx * fw - cw / 2))
+            yt = int(round(ys + hs / 2 + ddy * fh - ch / 2))
+            if 0 <= xt <= W - cw and 0 <= yt <= H - ch:
+                return ((xt, yt, cw, ch), (xs, ys, ws, hs),
+                        (xt + cw / 2 - xs - ws / 2) / fw, (yt + ch / 2 - ys - hs / 2) / fh)
 
     def __getitem__(self, i):
         seed = self.seed + i if self.seed is not None else (torch.initial_seed() + i * 7919) % 2 ** 63
@@ -69,13 +79,10 @@ class PairsAlignDataset(torch.utils.data.Dataset):
         _, T, V = self.sets[rng.choice(len(self.sets), p=self.p)]
         k = rng.integers(T.shape[0])
         H, W = T.shape[1:]
-        (xt, yt, cw, ch), (xv, yv, vw, vh) = self._windows(rng, H, W)
-        # where the thermal window's centre lands inside the visible window, from its centre
-        ddx = (xt + cw / 2 - xv) / vw - 0.5
-        ddy = (yt + ch / 2 - yv) / vh - 0.5
+        (xt, yt, cw, ch), (xv, yv, vw, vh), ddx, ddy = self._windows(rng, H, W)
         t = cv2.resize(np.ascontiguousarray(T[k, yt:yt + ch, xt:xt + cw]), T_SIZE,
                        interpolation=cv2.INTER_AREA).astype(np.float32) / 255
-        v = cv2.resize(np.ascontiguousarray(V[k, yv:yv + vh, xv:xv + vw]), V_SIZE,
+        v = cv2.resize(np.ascontiguousarray(V[k, yv:yv + vh, xv:xv + vw]), self.v_dsize,
                        interpolation=cv2.INTER_AREA).astype(np.float32) / 255
         if rng.random() < 0.5:
             t, v, ddx = t[:, ::-1], v[:, ::-1], -ddx
@@ -110,7 +117,7 @@ def validate(model, loader, device):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--pairs', required=True, help='prepare_pairs.py output (index.json + *.npy)')
-    ap.add_argument('--arch', default='corr', choices=['tiny', 'corr'])
+    ap.add_argument('--arch', default='corr', choices=sorted(ARCHS))
     ap.add_argument('--out', required=True)
     ap.add_argument('--iters', type=int, default=20000)
     ap.add_argument('--lr', type=float, default=1e-3)
@@ -120,14 +127,19 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
-    ds = PairsAlignDataset(a.pairs, ('train',), a.iters * a.batch)
-    vs = PairsAlignDataset(a.pairs, ('test',), 1024, seed=12345, augment=False)
+    model = make(a.arch).to(device)
+    mx, my = margins(model)
+    # labels up to half a cell short of the search's edge; 0.15 for the footprint-fed nets
+    lx, ly = ((model.rx - 0.5) / model.fw, (model.ry - 0.5) / model.fh) if mx else (0.15, 0.15)
+    geo = dict(v_size=v_size(model), mx=mx, my=my, lx=lx, ly=ly)
+    print('geometry', geo)
+    ds = PairsAlignDataset(a.pairs, ('train',), a.iters * a.batch, **geo)
+    vs = PairsAlignDataset(a.pairs, ('test',), 1024, seed=12345, augment=False, **geo)
     print('train sets', [s[0] for s in ds.sets], ' val sets', [s[0] for s in vs.sets])
     loader = torch.utils.data.DataLoader(ds, batch_size=a.batch, num_workers=a.workers, drop_last=True,
                                          pin_memory=device == 'cuda', persistent_workers=True)
     vloader = torch.utils.data.DataLoader(vs, batch_size=64, num_workers=a.workers)
 
-    model = make(a.arch).to(device)
     print(f'{a.arch}: {sum(p.numel() for p in model.parameters()):,} params  device={device}')
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.iters)

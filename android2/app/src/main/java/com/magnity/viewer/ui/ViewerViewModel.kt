@@ -1427,7 +1427,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val alIn = if (gd == null && wideAiAlign && alignNet != null) alignT.copyOf() to alignV.copyOf() else null
         val al = if (alIn == null) "" else
             ",\"align\":{\"pred\":[${alignPred[0]},${alignPred[1]}],\"ema\":[$alignEmaX,$alignEmaY]," +
-                "\"transpose\":$alignTransposed,\"ms\":${alignNet?.lastMs()}}"
+                "\"transpose\":$alignTransposed,\"v_size\":[${NcnnAlignNet.V_W},${NcnnAlignNet.V_H}],\"ms\":${alignNet?.lastMs()}}"
         val meta = "{\"thermal_w\":$ow,\"thermal_h\":$oh,\"visible_w\":$uw,\"visible_h\":$uh," +
             "\"fusion_rotation\":$rot,\"thermal_rotation\":$rotation,\"thermal_mirror\":$mirror," +
             "\"zoom\":${reg.zoom},\"dx\":${reg.dx},\"dy\":${reg.dy},\"invZ\":$invZ," +
@@ -2394,10 +2394,13 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val uw = if (rot == 90 || rot == 270) lh else lw
         val uh = if (rot == 90 || rot == 270) lw else lh
         val z = reg.zoom.coerceAtLeast(0.05f)
-        val cropL = (0.5f + reg.dx - 0.5f / z) * uw; val cropT = (0.5f + reg.dy - 0.5f / z) * uh
-        val cropW = uw / z; val cropH = uh / z
         // the net is landscape: a portrait frame goes in transposed (net x = upright y)
         val tr = p.oh > p.ow
+        // its visible input is a search window: the footprint grown by the net's margins
+        val mx = if (tr) NcnnAlignNet.MARGIN_Y else NcnnAlignNet.MARGIN_X
+        val my = if (tr) NcnnAlignNet.MARGIN_X else NcnnAlignNet.MARGIN_Y
+        val cropW = uw / z * (1 + 2 * mx); val cropH = uh / z * (1 + 2 * my)
+        val cropL = (0.5f + reg.dx) * uw - cropW / 2; val cropT = (0.5f + reg.dy) * uh - cropH / 2
         val range = (p.hi - p.lo).coerceAtLeast(0.01f)
         // box-filter both into the net's size: 4×4 point samples per cell (training: area resize)
         fun cells(nw: Int, nh: Int, out: FloatArray, sample: (Float, Float) -> Float) {
@@ -2426,9 +2429,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             (fr.data[i].toInt() and 0xFF) / 255f
         }
         val pred = net.run(alignT, alignV) ?: return
-        // net: where thermal content sits in the crop, in crop fractions of its own axes;
-        // the crop is 1/zoom of the visible frame, so the registration moves by pred / zoom
-        val lim = 0.2f
+        // net: where thermal content sits from the footprint, in footprint fractions of its
+        // own axes; the footprint is 1/zoom of the visible frame → registration moves pred / zoom
+        val lim = 0.4f
         val px = (if (tr) pred[1] else pred[0]).coerceIn(-lim, lim) / z
         val py = (if (tr) pred[0] else pred[1]).coerceIn(-lim, lim) / z
         alignPred[0] = px; alignPred[1] = py; alignTransposed = tr

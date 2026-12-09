@@ -2,8 +2,9 @@
 // to add on top of FusionCalibration so the existing SR pipeline runs unchanged.
 //
 // in0  thermal frame, 30×40
-// in1  visible crop of the calibrated footprint, 60×80
-// out  3 floats: [ddx, ddy, 0] in crop fractions
+// in1  visible search window around the calibrated footprint, 100×136 (sizes come from
+//      NcnnAlignNet.kt: T_W/T_H, V_W/V_H)
+// out  3 floats: [ddx, ddy, 0] in footprint fractions
 
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
@@ -24,7 +25,7 @@ struct AlignSession {
     ncnn::Net net;
 };
 
-// the soft-argmax over 81 displacements is too touchy for fp16; the net costs ~nothing
+// the soft-argmax over 165 displacements is too touchy for fp16; the net costs ~nothing
 void fp32(ncnn::Option& o) {
     o.use_fp16_packed = false;
     o.use_fp16_storage = false;
@@ -80,18 +81,23 @@ Java_com_magnity_viewer_pipeline_NcnnAlignNet_nativeInitAsset(
 JNIEXPORT jboolean JNICALL
 Java_com_magnity_viewer_pipeline_NcnnAlignNet_nativeRun(
         JNIEnv* env, jobject thiz,
-        jfloatArray jTField, jfloatArray jVLuma,
+        jfloatArray jTField, jint tW, jint tH,
+        jfloatArray jVLuma, jint vW, jint vH,
         jfloatArray jOut) {
     auto* f = reinterpret_cast<jfieldID>(env->GetFieldID(env->GetObjectClass(thiz), "handle", "J"));
     auto* s = reinterpret_cast<AlignSession*>(env->GetLongField(thiz, f));
     if (!s) return JNI_FALSE;
+    if (env->GetArrayLength(jTField) < tW * tH || env->GetArrayLength(jVLuma) < vW * vH) {
+        LOGE("input arrays smaller than %dx%d / %dx%d", tW, tH, vW, vH);
+        return JNI_FALSE;
+    }
 
     jfloat* tData = env->GetFloatArrayElements(jTField, nullptr);
     jfloat* vData = env->GetFloatArrayElements(jVLuma,  nullptr);
 
-    // 30×40 thermal, 60×80 visible — ncnn Mat is W×H (cols×rows)
-    ncnn::Mat inT = ncnn::Mat(40, 30, (void*)tData, sizeof(float));
-    ncnn::Mat inV = ncnn::Mat(80, 60, (void*)vData, sizeof(float));
+    // ncnn Mat is W×H (cols×rows)
+    ncnn::Mat inT = ncnn::Mat(tW, tH, (void*)tData, sizeof(float));
+    ncnn::Mat inV = ncnn::Mat(vW, vH, (void*)vData, sizeof(float));
 
     ncnn::Extractor ex = s->net.create_extractor();
     ex.input("in0", inT);
