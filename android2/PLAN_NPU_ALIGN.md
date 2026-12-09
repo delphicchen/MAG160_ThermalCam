@@ -3,6 +3,17 @@
 目標：手機有可用的 NPU 時，對齊網路跑在 NPU 上，並換成較大的模型；沒有 NPU 時退回現行的
 ncnn search24（CPU）。使用者已同意必要時重新訓練（2026-12-09）。
 
+## 進度（2026-12-09）
+- **v4 sweep 完成**（Colab A100，6 萬步）：驗收中位誤差 search24 0.017 / search32 0.015 /
+  **search32d 0.014** / search48d 0.010（但 48d 在 001716_709 那組失準，斜率 y −0.71）。
+  電腦單執行緒：24 → 5.9 ms、32d → 11.0 ms、48d → 21.6 ms。
+- **test12 出貨 search32d**（482 K 參數），**階段 1b 已做**：對齊在獨立 "align" 執行緒跑
+  （ncnn 2 執行緒），一次一個工作，渲染執行緒收到答案才更新、再送下一個 → 畫面不等它。
+- **v5（縮放）**：ScaleSearchAlignNet，熱像特徵在 K 個縮放下重取樣（固定矩陣 = 2 個 MatMul），
+  相關改成**一個動態權重卷積**（ncnn 圖從 560 層降到 96 層，scale32d 單執行緒 9.4 ms，比 search32d 還快）。
+  第 4 個輸出 ds = ln(足跡 / 熱像內容) → app 的 zoom × e^ds。Colab 訓練中（align_v5）。
+- NPU：動態權重卷積（相關）不適合 NPU → 仍按階段 1：編碼器上 NPU、相關留 CPU。
+
 ## 現況（test10）
 - 模型：SearchAlignNet search24（105 K 參數、127 MFLOPs），ncnn CPU fp32，手機上每幀約 7–20 ms。
 - 輸入：熱像 30×40，可見光搜尋窗 100×136（landscape，portrait 轉置）。
@@ -13,6 +24,11 @@ ncnn search24（CPU）。使用者已同意必要時重新訓練（2026-12-09）
 - 已知：LiteRT `CompiledModel` + `Accelerator.NPU` 支援 MediaTek NeuroPilot；支援清單有 Dimensity 9300
   (MT6989)；可 AOT 或裝置上 JIT 編譯；NPU 不可用時可自動退回 GPU/CPU；NPU 需 API 31+；
   2.3.0 起 NPU runtime 有 Maven 套件（含 MediaTek）。
+- 補充（2026-12-09 查）：MediaTek 頁面支援清單含 MT6989；寫 AOT 與裝置上編譯都支援；文件只寫
+  PODAI / Play Feature Delivery 的部署方式，**沒寫側載**。第三方 PR 指出 Maven 的
+  `com.google.ai.edge.litert:litert-npu-runtime-mediatek:2.3.0` 只含 dispatch、不含編譯器 plugin
+  → 可能**只能跑 AOT 預編譯（針對 MT6989）**的模型；另有回報「顯示 NPU 但其實退回 CPU」，
+  所以階段 0 一定要量時間、比輸出，不能只看 API 回報。
 - 未知（決定成敗）：
   1. **側載 APK** 能否把 MediaTek NPU runtime 打包進 APK 使用（文件只講 Google Play 的 PODAI / Feature
      Delivery）。HyperOS 是否允許一般 app 載入 vendor 的 neuron 函式庫。
