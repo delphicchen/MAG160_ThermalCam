@@ -8,6 +8,10 @@ the thermal with border padding and learned to read the offset off the smeared e
 Validation also reruns every sample with the visible of another sample: a net that
 looks at the visible does far worse there; one that doesn't scores the same.
 
+A scale net (ScaleSearchAlignNet, v5) also gets the visible footprint's size over the
+thermal window's as a label, ln s within ±(srange − 0.01); the others see s in 0.97–1.03
+as plain jitter. --init warm-starts from another checkpoint (matching weights only).
+
   python scripts/train_align.py --pairs /content/pairs --arch search --out /content/exp/align_v3_search
 """
 import argparse, json, os, sys, time
@@ -18,7 +22,7 @@ import torch.nn.functional as F
 
 WT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, WT)
-from guided.align_net import ARCHS, make, margins, v_size
+from guided.align_net import ARCHS, ScaleSearchAlignNet, make, margins, v_size
 
 T_SIZE = (40, 30)      # cv2 dsize (w, h)
 
@@ -27,11 +31,12 @@ class PairsAlignDataset(torch.utils.data.Dataset):
     """v_size: the visible input's (h, w); mx, my: how far the visible window reaches past
     the footprint on each side, in footprint fractions (0: the footprint itself, as
     CorrAlignNet takes it); lx, ly: the largest label. Half the samples keep the label
-    within ±0.08 — most real residuals are small."""
+    within ±0.08 — most real residuals are small. ls: the largest |ln s| label (0: s is
+    unlabelled jitter in 0.97–1.03); half the samples keep it within ±0.02."""
 
     def __init__(self, pairs_root, kinds, length, v_size=(60, 80), mx=0.0, my=0.0, lx=0.15, ly=0.15,
-                 seed=None, augment=True):
-        self.length, self.seed, self.augment = length, seed, augment
+                 ls=0.0, seed=None, augment=True):
+        self.length, self.seed, self.augment, self.ls = length, seed, augment, ls
         self.v_dsize = (v_size[1], v_size[0])
         self.mx, self.my, self.lx, self.ly = mx, my, lx, ly
         idx = json.load(open(os.path.join(pairs_root, 'index.json')))
@@ -51,14 +56,19 @@ class PairsAlignDataset(torch.utils.data.Dataset):
         return self.length
 
     def _windows(self, rng, H, W):
-        """Thermal window, visible window, and the label: where the thermal window's centre
-        sits from the footprint's centre (= the visible window's), in footprint fractions."""
+        """Thermal window, visible window, and the labels: where the thermal window's centre
+        sits from the footprint's centre (= the visible window's), in footprint fractions,
+        and ln(footprint / thermal window)."""
         gx, gy = 1 + 2 * self.mx, 1 + 2 * self.my
-        hi = min(0.75, 0.99 / (1.03 * gx), H / W / (0.75 * 1.03 * gy))
+        smax = max(1.03, float(np.exp(self.ls)))
+        hi = min(0.75, 0.99 / (smax * gx), H / W / (0.75 * smax * gy))
         while True:
             cw = int(rng.uniform(0.3, max(hi, 0.31)) * W)
             ch = int(round(cw * 0.75))
-            s = rng.uniform(0.97, 1.03)
+            if self.ls:
+                s = float(np.exp(rng.uniform(-1, 1) * (0.02 if rng.random() < 0.5 else self.ls)))
+            else:
+                s = rng.uniform(0.97, 1.03)
             ws, hs = int(round(cw * s * gx)), int(round(ch * s * gy))
             if ws > W or hs > H:
                 continue
@@ -70,8 +80,10 @@ class PairsAlignDataset(torch.utils.data.Dataset):
             xt = int(round(xs + ws / 2 + ddx * fw - cw / 2))
             yt = int(round(ys + hs / 2 + ddy * fh - ch / 2))
             if 0 <= xt <= W - cw and 0 <= yt <= H - ch:
+                # the label is the scale the crops really have (rounding)
                 return ((xt, yt, cw, ch), (xs, ys, ws, hs),
-                        (xt + cw / 2 - xs - ws / 2) / fw, (yt + ch / 2 - ys - hs / 2) / fh)
+                        (xt + cw / 2 - xs - ws / 2) / fw, (yt + ch / 2 - ys - hs / 2) / fh,
+                        float(np.log(np.sqrt(fw * fh / (cw * ch)))))
 
     def __getitem__(self, i):
         seed = self.seed + i if self.seed is not None else (torch.initial_seed() + i * 7919) % 2 ** 63
@@ -79,7 +91,7 @@ class PairsAlignDataset(torch.utils.data.Dataset):
         _, T, V = self.sets[rng.choice(len(self.sets), p=self.p)]
         k = rng.integers(T.shape[0])
         H, W = T.shape[1:]
-        (xt, yt, cw, ch), (xv, yv, vw, vh), ddx, ddy = self._windows(rng, H, W)
+        (xt, yt, cw, ch), (xv, yv, vw, vh), ddx, ddy, lns = self._windows(rng, H, W)
         t = cv2.resize(np.ascontiguousarray(T[k, yt:yt + ch, xt:xt + cw]), T_SIZE,
                        interpolation=cv2.INTER_AREA).astype(np.float32) / 255
         v = cv2.resize(np.ascontiguousarray(V[k, yv:yv + vh, xv:xv + vw]), self.v_dsize,
@@ -97,21 +109,35 @@ class PairsAlignDataset(torch.utils.data.Dataset):
             v = np.clip(v, 0, 1) ** rng.uniform(0.5, 1.5) + rng.normal(0, rng.uniform(0, 0.03), v.shape)
         t = torch.from_numpy(np.ascontiguousarray(t, np.float32))[None]
         v = torch.from_numpy(np.ascontiguousarray(v, np.float32))[None]
-        return t, v, torch.tensor([ddx, ddy], dtype=torch.float32)
+        return t, v, torch.tensor([ddx, ddy, lns], dtype=torch.float32)
+
+
+def loss_fn(out, y, scale):
+    """L1 on the shift; a scale net also on ln s (its 4th output)."""
+    l = F.l1_loss(out[:, :2], y[:, :2])
+    return l + F.l1_loss(out[:, 3], y[:, 2]) if scale else l
 
 
 @torch.no_grad()
 def validate(model, loader, device):
+    """Mean |error| of the shift (real / visible-shuffled / predict-zero), and of ln s
+    (real / predict-zero; NaN for a shift-only net)."""
     model.eval()
-    real = shuf = zero = n = 0.0
+    scale = isinstance(model, ScaleSearchAlignNet)
+    real = shuf = zero = n = sr = sz = 0.0
     for t, v, y in loader:
         t, v, y = t.to(device), v.to(device), y.to(device)
-        real += F.l1_loss(model(t, v)[:, :2], y, reduction='sum').item()
-        shuf += F.l1_loss(model(t, v.roll(1, 0))[:, :2], y, reduction='sum').item()
-        zero += y.abs().sum().item()
-        n += y.numel()
+        o = model(t, v)
+        real += F.l1_loss(o[:, :2], y[:, :2], reduction='sum').item()
+        shuf += F.l1_loss(model(t, v.roll(1, 0))[:, :2], y[:, :2], reduction='sum').item()
+        zero += y[:, :2].abs().sum().item()
+        n += y[:, :2].numel()
+        if scale:
+            sr += F.l1_loss(o[:, 3], y[:, 2], reduction='sum').item()
+            sz += y[:, 2].abs().sum().item()
     model.train()
-    return real / n, shuf / n, zero / n
+    m = n / 2
+    return real / n, shuf / n, zero / n, (sr / m if scale else float('nan')), (sz / m if scale else float('nan'))
 
 
 def main():
@@ -123,15 +149,20 @@ def main():
     ap.add_argument('--lr', type=float, default=1e-3)
     ap.add_argument('--batch', type=int, default=32)
     ap.add_argument('--workers', type=int, default=2)
+    ap.add_argument('--init', help='checkpoint to warm-start from (weights whose names match)')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
     model = make(a.arch).to(device)
+    if a.init:
+        r = model.load_state_dict(torch.load(a.init, map_location=device)['model'], strict=False)
+        print('init from', a.init, ' new:', r.missing_keys, ' dropped:', r.unexpected_keys)
+    scale = isinstance(model, ScaleSearchAlignNet)
     mx, my = margins(model)
     # labels up to half a cell short of the search's edge; 0.15 for the footprint-fed nets
     lx, ly = ((model.rx - 0.5) / model.fw, (model.ry - 0.5) / model.fh) if mx else (0.15, 0.15)
-    geo = dict(v_size=v_size(model), mx=mx, my=my, lx=lx, ly=ly)
+    geo = dict(v_size=v_size(model), mx=mx, my=my, lx=lx, ly=ly, ls=model.srange - 0.01 if scale else 0.0)
     print('geometry', geo)
     ds = PairsAlignDataset(a.pairs, ('train',), a.iters * a.batch, **geo)
     vs = PairsAlignDataset(a.pairs, ('test',), 1024, seed=12345, augment=False, **geo)
@@ -146,15 +177,16 @@ def main():
     t0 = time.time(); it = 0; run = 0.0
     for t, v, y in loader:
         t, v, y = t.to(device), v.to(device), y.to(device)
-        loss = F.l1_loss(model(t, v)[:, :2], y)
+        loss = loss_fn(model(t, v), y, scale)
         opt.zero_grad(); loss.backward(); opt.step(); sched.step()
         it += 1
         run = loss.item() if it == 1 else 0.98 * run + 0.02 * loss.item()
         if it % 500 == 0 or it == 1:
             print(f'it {it:5d} lr {sched.get_last_lr()[0]:.2e} train {run:.4f} | {time.time() - t0:.0f}s', flush=True)
         if it % 2000 == 0 or it == a.iters:
-            r, s, z = validate(model, vloader, device)
-            print(f'   val real {r:.4f}  visible-shuffled {s:.4f}  predict-zero {z:.4f}', flush=True)
+            r, s, z, sr, sz = validate(model, vloader, device)
+            print(f'   val real {r:.4f}  visible-shuffled {s:.4f}  predict-zero {z:.4f}'
+                  + (f'  | scale real {sr:.4f}  predict-zero {sz:.4f}' if scale else ''), flush=True)
             torch.save({'model': model.state_dict(), 'it': it, 'arch': a.arch}, os.path.join(a.out, 'latest.pth'))
         if it >= a.iters:
             break

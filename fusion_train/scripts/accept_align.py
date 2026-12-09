@@ -4,6 +4,8 @@
 Per burst: shift the visible crop by a known e (fraction of the thermal frame) and check
 the prediction moves by -e (slope -1); a net that ignores the visible gives slope 0.
 Also the spread of the unshifted prediction across the burst's frames (jitter).
+A scale net (v5) also gets the footprint grown by a known e^s: its ds should move by +s
+(slope +1); "ds now" is its zoom error at the dump's registration, in %.
 
   python scripts/accept_align.py runs/align_v2/corr/align_net.pth <extracted dump dirs...>
 """
@@ -11,7 +13,7 @@ import glob, json, sys
 import numpy as np, torch
 
 sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__))))
-from guided.align_net import make, margins, v_size
+from guided.align_net import ScaleSearchAlignNet, make, margins, v_size
 
 
 def grid(nw, nh, tr):
@@ -26,7 +28,7 @@ def pool(x, nw, nh):
     return x.reshape(nh, 4, nw, 4).mean((1, 3))
 
 
-def app_inputs(m, th, up, j, ex=0.0, ey=0.0):
+def app_inputs(m, th, up, j, ex=0.0, ey=0.0, es=0.0):
     ow, oh, uw, uh, z = j['thermal_w'], j['thermal_h'], j['visible_w'], j['visible_h'], j['zoom']
     tr = oh > ow
     lo, hi = np.percentile(th, 1), np.percentile(th, 99)
@@ -34,7 +36,8 @@ def app_inputs(m, th, up, j, ex=0.0, ey=0.0):
     t = np.clip((th[np.clip((fy * oh).astype(int), 0, oh - 1), np.clip((fx * ow).astype(int), 0, ow - 1)] - lo)
                 / max(hi - lo, 0.01), 0, 1)
     dx, dy = j['dx'] + ex / z, j['dy'] + ey / z
-    L, T, W, H = (0.5 + dx - 0.5 / z) * uw, (0.5 + dy - 0.5 / z) * uh, uw / z, uh / z
+    zs = z * np.exp(-es)                                          # footprint grown by e^es
+    L, T, W, H = (0.5 + dx - 0.5 / zs) * uw, (0.5 + dy - 0.5 / zs) * uh, uw / zs, uh / zs
     # a search net's window reaches past the footprint by its margins (net axes)
     mx, my = margins(m)
     ux, uy = (my, mx) if tr else (mx, my)
@@ -45,11 +48,13 @@ def app_inputs(m, th, up, j, ex=0.0, ey=0.0):
     return pool(t, 40, 30), pool(v, vw, vh), tr
 
 
-def predict(m, th, up, j, ex=0.0, ey=0.0):
-    t, v, tr = app_inputs(m, th, up, j, ex, ey)
+def predict(m, th, up, j, ex=0.0, ey=0.0, es=0.0):
+    """Upright shift in thermal-frame fractions, and ds (0 for a shift-only net)."""
+    t, v, tr = app_inputs(m, th, up, j, ex, ey, es)
     with torch.no_grad():
-        q = m(torch.from_numpy(t).float()[None, None], torch.from_numpy(v).float()[None, None])[0, :2].numpy()
-    return np.array([q[1], q[0]]) if tr else q                    # upright, thermal-frame fractions
+        q = m(torch.from_numpy(t).float()[None, None], torch.from_numpy(v).float()[None, None])[0].numpy()
+    ds = q[3] if len(q) > 3 else 0.0
+    return np.array([q[1], q[0], ds]) if tr else np.array([q[0], q[1], ds])
 
 
 def bursts(dirs):
@@ -67,8 +72,11 @@ def main():
     es = np.array([-0.2, -0.1, -0.05, 0.0, 0.05, 0.1, 0.2])
     e0 = 3
     print(f'{st["arch"]} it {st["it"]}')
-    print(f'{"burst":<22} {"slope x":>8} {"slope y":>8} {"fit err":>8} | {"residual now (thermal px)":>26} {"jitter px":>10}')
-    sx_all, sy_all, err_all = [], [], []
+    scale = isinstance(m, ScaleSearchAlignNet)
+    ss = np.array([-0.06, -0.03, 0.0, 0.03, 0.06])
+    print(f'{"burst":<22} {"slope x":>8} {"slope y":>8} {"fit err":>8} | {"residual now (thermal px)":>26} {"jitter px":>10}'
+          + (f' | {"scale slope":>11} {"s fit err":>9} {"ds now %":>8}' if scale else ''))
+    sx_all, sy_all, err_all, ss_all, se_all = [], [], [], [], []
     for stem in bursts(dirs):
         frames = sorted(glob.glob(stem + '_*.json'), key=lambda s: int(s[:-5].rsplit('_', 1)[1]))
         base = []
@@ -84,12 +92,21 @@ def main():
         py = np.array([predict(m, th, up, j, 0, e)[1] for e in es])
         sx, sy = np.polyfit(es, px, 1)[0], np.polyfit(es, py, 1)[0]
         err = np.sqrt(np.mean(np.r_[px - px[e0] + es, py - py[e0] + es] ** 2))
-        b = np.array(base) * (j['thermal_w'], j['thermal_h'])
-        print(f'{stem.split("/")[-1][3:25]:<22} {sx:+8.2f} {sy:+8.2f} {err:8.3f} | '
-              f'{b[:, 0].mean():+11.1f} ,{b[:, 1].mean():+6.1f}{"":>7} {b.std(0).max():8.2f}')
+        base = np.array(base)
+        b = base[:, :2] * (j['thermal_w'], j['thermal_h'])
+        line = (f'{stem.split("/")[-1][3:25]:<22} {sx:+8.2f} {sy:+8.2f} {err:8.3f} | '
+                f'{b[:, 0].mean():+11.1f} ,{b[:, 1].mean():+6.1f}{"":>7} {b.std(0).max():8.2f}')
+        if scale:
+            pd = np.array([predict(m, th, up, j, 0, 0, e)[2] for e in ss])
+            sl = np.polyfit(ss, pd, 1)[0]; se = np.sqrt(np.mean((pd - pd[2] - ss) ** 2))
+            line += f' | {sl:+11.2f} {se:9.4f} {100 * base[:, 2].mean():+8.1f}'
+            ss_all.append(sl); se_all.append(se)
+        print(line)
         sx_all.append(sx); sy_all.append(sy); err_all.append(err)
     print(f'median slope x {np.median(sx_all):+.2f}  y {np.median(sy_all):+.2f}  (want -1)   '
           f'median fit err {np.median(err_all):.3f} (thermal-frame fraction)')
+    if scale:
+        print(f'median scale slope {np.median(ss_all):+.2f} (want +1)   median scale fit err {np.median(se_all):.4f} (ln)')
 
 
 if __name__ == '__main__':

@@ -9,7 +9,11 @@ Output (B, 3): [ddx, ddy, c] — where thermal content shows up in the footprint
   as a fraction of its width / height: content at thermal x sits at visible
   x + ddx·W. The app adds ddx / zoom to the registration's dx (dy likewise).
   c: SearchAlignNet's softmax peak (match confidence); 0 for the older nets.
+  ScaleSearchAlignNet adds a fourth, ds = ln(footprint / thermal content): the app's
+  zoom × e^ds fits.
 """
+import math
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -133,12 +137,73 @@ class SearchAlignNet(nn.Module):
         return torch.cat([dx, dy, p.amax(1, keepdim=True)], 1)
 
 
+def _resample(n, sigma):
+    """(n, n) linear resampling of n cells about their centre: out[i] reads the input at
+    (i + ½ − n/2)·sigma + n/2 − ½, bilinear; nothing past the edge (sigma > 1 shrinks the
+    content, the rim reads zero)."""
+    r = torch.zeros(n, n)
+    for i in range(n):
+        x = (i + 0.5 - n / 2) * sigma + n / 2 - 0.5
+        j0 = math.floor(x)
+        for j, w in ((j0, 1 - (x - j0)), (j0 + 1, x - j0)):
+            if 0 <= j < n:
+                r[i, j] += w
+    return r
+
+
+class ScaleSearchAlignNet(SearchAlignNet):
+    """SearchAlignNet that also measures scale (v5): the thermal feature map is resampled
+    at K zooms e^gs (fixed matrices: two MatMuls each) and every one is matched against the
+    search window — one dynamic-weight convolution — with one softmax over (zoom, dy, dx).
+    Outputs [ddx, ddy, c, ds]: ds = E[gs], ln of how much bigger the footprint is than the
+    thermal content; c = the peak over displacements of the zoom-summed softmax (comparable
+    to SearchAlignNet's).
+
+    srange: the largest zoom hypothesis, |ln|; labels stay a little inside it."""
+
+    def __init__(self, scales=5, srange=0.08, **kw):
+        super().__init__(**kw)
+        self.K, self.srange = scales, srange
+        ls = torch.linspace(-srange, srange, scales)
+        ry = torch.stack([_resample(self.fh, math.exp(l)) for l in ls.tolist()])
+        rx = torch.stack([_resample(self.fw, math.exp(l)).t() for l in ls.tolist()])
+        self.register_buffer('ry_m', ry)                       # (K, fh, fh)
+        self.register_buffer('rx_m', rx)                       # (K, fw, fw), transposed
+        nd = (2 * self.ry + 1) * (2 * self.rx + 1)
+        # shrunk hypotheses leave a zero rim: score per cell actually covered
+        cov = torch.stack([ry[k].sum(1)[:, None] * rx[k].sum(0)[None, :] for k in range(scales)]).mean((1, 2))
+        self.register_buffer('inv_cov', (1 / cov).repeat_interleave(nd).reshape(1, -1) / (self.fh * self.fw))
+        self.register_buffer('gs', ls.repeat_interleave(nd).reshape(1, -1))
+        self.register_buffer('gxs', self.gx.repeat(1, scales))
+        self.register_buffer('gys', self.gy.repeat(1, scales))
+
+    def forward(self, t, v):
+        ft = F.normalize(self.enc_t(_std(t)), dim=1)
+        fv = F.normalize(self.enc_v(_std(v)), dim=1)
+        B, C = ft.shape[:2]
+        fk = torch.stack([torch.matmul(torch.matmul(self.ry_m[k], ft), self.rx_m[k]) for k in range(self.K)], 1)
+        # every template against the window: a correlation is a convolution with it
+        s = F.conv2d(fv.reshape(1, B * C, fv.shape[2], fv.shape[3]),
+                     fk.reshape(B * self.K, C, self.fh, self.fw), groups=B)
+        s = s.reshape(B, -1) * self.inv_cov * self.temp
+        p = F.softmax(s, 1)
+        dx = (p * self.gxs).sum(1, keepdim=True)
+        dy = (p * self.gys).sum(1, keepdim=True)
+        ds = (p * self.gs).sum(1, keepdim=True)
+        c = p.reshape(B, self.K, -1).sum(1).amax(1, keepdim=True)
+        return torch.cat([dx, dy, c, ds], 1)
+
+
 ARCHS = {'tiny': TinyAlignNet, 'corr': CorrAlignNet, 'search': SearchAlignNet,
          'search24': lambda: SearchAlignNet(base=24),
          # bigger, NPU-friendly encoders (ReLU, residual context) — PLAN_NPU_ALIGN.md stage 1
          'search32': lambda: SearchAlignNet(base=32, act='relu'),
          'search32d': lambda: SearchAlignNet(base=32, extra=2, act='relu'),
-         'search48d': lambda: SearchAlignNet(base=48, extra=3, act='relu')}
+         'search48d': lambda: SearchAlignNet(base=48, extra=3, act='relu'),
+         # v5: shift + scale
+         'scale24': lambda: ScaleSearchAlignNet(base=24),
+         'scale32d': lambda: ScaleSearchAlignNet(base=32, extra=2, act='relu'),
+         'scale32d7': lambda: ScaleSearchAlignNet(scales=7, srange=0.09, base=32, extra=2, act='relu')}
 
 
 def make(arch):
