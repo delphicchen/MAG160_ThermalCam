@@ -42,6 +42,7 @@ import com.magnity.viewer.pipeline.FusionCalibration
 import com.magnity.viewer.pipeline.ImageOps
 import com.magnity.viewer.pipeline.DetailEnhance
 import com.magnity.viewer.pipeline.NcnnAlignNet
+import com.magnity.viewer.pipeline.LiteRtSrProbe
 import com.magnity.viewer.pipeline.NcnnGuidedSr
 import com.magnity.viewer.pipeline.NcnnUpscaler
 import com.magnity.viewer.pipeline.Palettes
@@ -2425,19 +2426,35 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { guided?.close() }                 // its GPU memory; reopened next frame
         guided = null; guidedSize = 0 to 0
         val ctx = getApplication<Application>()
-        val text = try {
+        val dir = java.io.File(ctx.getExternalFilesDir(null), "fusion_dump")
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+            .format(java.util.Date())
+        val guidedText = try {
             NcnnGuidedSr.bench(ctx)
         } catch (e: Throwable) {
             Log.e(TAG, "AI speed test failed", e)
             "failed: ${e.message}"
         }
+        // Thermal SR on the NPU (PLAN_NPU_SR.md stage 0): each line is written out at once —
+        // should the vendor's NPU library take the app down, the file keeps the last step
+        val npu = StringBuilder()
+        val npuFile = runCatching { dir.mkdirs(); java.io.File(dir, "bench_npu_$stamp.txt") }.getOrNull()
+        try {
+            LiteRtSrProbe.run(ctx) { line ->
+                Log.i(TAG, "NPU probe: $line")
+                npu.append(line).append('\n')
+                runCatching { npuFile?.appendText(line + "\n") }
+            }
+        } catch (e: Throwable) {
+            Log.e(TAG, "NPU probe failed", e)
+            npu.append("NPU probe failed: ${e.message}\n")
+        }
+        val text = guidedText + "\n" + npu.toString().trimEnd()
         guidedBenchText = text
         notice = str(R.string.n_guided_bench_done)
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
-                val dir = java.io.File(ctx.getExternalFilesDir(null), "fusion_dump").apply { mkdirs() }
-                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
-                    .format(java.util.Date())
+                dir.mkdirs()
                 java.io.File(dir, "bench_$stamp.txt").writeText(text)
             }
         }

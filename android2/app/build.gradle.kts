@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.delphicchen.openthermal"
         minSdk = 29
         targetSdk = 35
-        versionCode = 72
-        versionName = "2.16-test12"
+        versionCode = 73
+        versionName = "2.16-test13"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
             cmake { arguments += listOf("-DANDROID_STL=c++_shared") }
@@ -32,7 +32,7 @@ android {
 
     androidResources {
         // ncnn model weights must not be compressed — they are mmap'd from the APK
-        noCompress += listOf("param", "bin")
+        noCompress += listOf("param", "bin", "tflite")
     }
 
     defaultConfig.manifestPlaceholders["appLabel"] = "MagViewer"
@@ -69,7 +69,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+    kotlinOptions {
+        jvmTarget = "17"
+        // LiteRT 2.4.1 (NPU probe) is built with Kotlin 2.4; ours is 2.0 — we only call its
+        // plain methods / enums, which read fine without the metadata version check
+        freeCompilerArgs += "-Xskip-metadata-version-check"
+    }
     buildFeatures { compose = true }
     packaging {
         // the AC020 SDK ships its own libc++_shared (older NDK); ours from CMake wins
@@ -83,6 +88,10 @@ android {
         // the Guide (MobIR) and AC020 AARs both ship a libyuv.so; either copy exports what
         // the other's users import (checked with nm), so one is packaged
         jniLibs.pickFirsts += "**/libyuv.so"
+        // LiteRT finds the MediaTek NPU dispatch / compiler plugin by listing a directory
+        // (Environment DispatchLibraryDir): the .so files must be extracted at install
+        // (PLAN_NPU_SR.md)
+        jniLibs.useLegacyPackaging = true
     }
 }
 
@@ -107,4 +116,8 @@ dependencies {
     implementation(files("libs/iruvc/libusbirsdk_1.4.2_2407111936_standard.aar"))
     // Guide Sensmart MobIR 2S / 2T (ZX05A) — zm04c AAR from the ZM11A Android SDK 1.5.0.6
     implementation(files("libs/guide/zm04c_v2.0.24_20251114_release.aar"))
+    // NPU probe (PLAN_NPU_SR.md): LiteRT CompiledModel + the MediaTek NeuroPilot runtime
+    // (dispatch + on-device compiler plugin; it uses the phone's own NeuroPilot libraries)
+    implementation("com.google.ai.edge.litert:litert:2.4.1")
+    implementation("com.google.ai.edge.litert:litert-npu-runtime-mediatek:2.4.1")
 }
