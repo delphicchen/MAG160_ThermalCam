@@ -118,6 +118,24 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         private const val FUSED_PROVIDER = "fused"
         /** AUTO 1/Z smoothing factor per thermal frame (~0.3 s time constant). */
         private const val AUTO_INVZ_ALPHA = 0.15f
+        /** AI 對齊 loop gain per frame at full confidence (the net's slope ≈ −0.9: ~10 frames). */
+        private const val ALIGN_GAIN = 0.3f
+        /** Gain across the parallax line: calibration error does not move with the scene. */
+        private const val ALIGN_OFF_GAIN = 0.05f
+        /** Confidence (softmax peak over 165 shifts) for no update / full gain: a blank
+         *  visible gives ≈ 0.06, matched scenes 0.1–0.8 (align_v3 on the phone dumps). */
+        private const val ALIGN_CONF_LO = 0.05f
+        private const val ALIGN_CONF_HI = 0.2f
+        /** Answers in a row below ALIGN_CONF_LO (~5 s) before the image distance is dropped. */
+        private const val ALIGN_LOST = 65
+        /** Image ranging: nearest 0.4 m — nearer, the thermal footprint leaves the visible
+         *  frame (MAG160 on the 14T Pro); the off-line offset within ±0.05 of the frame. */
+        private const val IMG_MAX_INVZ = 2.5f
+        private const val ALIGN_OFF_MAX = 0.05f
+        /** Unmatched answers per probe step, and the 1/Z the probe steps through: the net
+         *  sees ±1.6 m⁻¹ around where it looks, so 0.8 apart leaves no gap. */
+        private const val ALIGN_SCAN = 8
+        private val ALIGN_LADDER = floatArrayOf(0f, 0.8f, 1.6f, 2.4f)
         /** 2 Hz ticks out of the calibrated range before the align panel opens (1.5 s). */
         private const val PROMPT_TICKS = 3
         /** Share of the previous smoothed edge map kept per visible frame — kills
@@ -1102,8 +1120,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      *  image, so a passing focus change can't interrupt what you are looking at. */
     private fun checkCalibRange() {
         val d = focusDiopters
+        // AI 對齊 measures the distance from the picture: no offer needed
         if (!fusionOn || fusionDistanceSource != FusionCalibration.DistanceSource.AUTO ||
-            d == null || afScanning) { outOfRangeTicks = 0; return }
+            d == null || afScanning || imageRanging()) { outOfRangeTicks = 0; return }
         // compare in 1/Z: on an untrusted lens the reading goes through the learned map
         if (FusionCalibration.inRange(focusToInvZ(d), calibSamples.map { it.invZ })) {
             outOfRangeTicks = 0
@@ -1345,8 +1364,14 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private var autoInvZ = 0f
     private var lastDistSrc: FusionCalibration.DistanceSource? = null
 
-    /** Inverse distance in effect this frame (render thread). */
+    /** Inverse distance in effect this frame (render thread): AI 對齊's image distance
+     *  once it has one, else the distance source's. */
     private fun currentInvZ(): Float {
+        val s = sourceInvZ()                       // keeps the focus filter running under AI
+        return if (imageRanging()) (imgInvZ ?: s).coerceAtMost(IMG_MAX_INVZ) else s
+    }
+
+    private fun sourceInvZ(): Float {
         val src = effectiveDistanceSource()
         if (src != lastDistSrc) {           // seed the filter on entry — no jump
             lastDistSrc = src
@@ -1426,7 +1451,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         // alignment-only mode: the net's own inputs (net geometry) and its correction
         val alIn = if (gd == null && wideAiAlign && alignNet != null) alignT.copyOf() to alignV.copyOf() else null
         val al = if (alIn == null) "" else
-            ",\"align\":{\"pred\":[${alignPred[0]},${alignPred[1]}],\"ema\":[$alignEmaX,$alignEmaY]," +
+            ",\"align\":{\"pred\":[${alignPred[0]},${alignPred[1]}],\"off\":[$alignOffX,$alignOffY]," +
+                "\"conf\":$alignConf,\"img_invz\":${imgInvZ},\"src_invz\":${sourceInvZ()}," +
                 "\"transpose\":$alignTransposed,\"bad\":$alignBad,\"v_size\":[${NcnnAlignNet.V_W},${NcnnAlignNet.V_H}],\"ms\":${alignNet?.lastMs()}}"
         val meta = "{\"thermal_w\":$ow,\"thermal_h\":$oh,\"visible_w\":$uw,\"visible_h\":$uh," +
             "\"fusion_rotation\":$rot,\"thermal_rotation\":$rotation,\"thermal_mirror\":$mirror," +
@@ -1587,10 +1613,10 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         // AI colouring lined the thermal image up with one visible frame: draw that one
         val fr = gd?.fr ?: rgbCamera.latest() ?: return null
         val invZ = gd?.invZ ?: currentInvZ()
-        // alignment-only mode: apply TinyAlignNet EMA correction to the registration
+        // AI 對齊: the image distance is already in invZ; add the off-line offset
         val baseReg = gd?.reg ?: registration(invZ)
-        val reg = if (gd == null && wideAiAlign && fusionMode == Fusion.Mode.SEARCH)
-            baseReg.copy(dx = baseReg.dx + alignEmaX, dy = baseReg.dy + alignEmaY)
+        val ranging = gd == null && imageRanging()
+        val reg = if (ranging) baseReg.copy(dx = baseReg.dx + alignOffX, dy = baseReg.dy + alignOffY)
         else baseReg
         lastFuse = Triple(fr, reg, invZ)
         val wide = fusionMode == Fusion.Mode.SEARCH
@@ -1598,7 +1624,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val win = if (wide) Fusion.wideWindow(reg.zoom, reg.dx, reg.dy, view) else null
         afBoxOut = afBox(reg, win)
         afHalBoxesOut = afHalBoxes(reg, win)
-        fusionDistanceLabel = if (invZ <= 1e-4f) "∞" else "≈" + distanceText(invZ)
+        fusionDistanceLabel = (if (invZ <= 1e-4f) "∞" else "≈" + distanceText(invZ)) +
+            if (ranging && imgInvZ != null) " AI" else ""
         val w = img.w; val h = img.h
         if (wide) {
             val zmax = reg.zoom.coerceAtLeast(1f)
@@ -2106,8 +2133,12 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         // wide search's AI colouring replaces the upscaler; null = off, no visible frame
         // yet, no model for this size or a failure — the plain path draws
         val gd = if (fusionOn && wideAi && fusionMode == Fusion.Mode.SEARCH) guidedRender(p) else null
-        // alignment-only mode: update EMA offset; SR still runs in render() below
-        if (fusionOn && wideAiAlign && gd == null && fusionMode == Fusion.Mode.SEARCH) alignRender(p)
+        // AI 對齊: update the image distance / offset; SR still runs in render() below.
+        // Leaving the mode drops both — the next entry starts from the distance source
+        if (gd == null && imageRanging()) alignRender(p)
+        else if (imgInvZ != null || alignOffX != 0f || alignOffY != 0f) {
+            imgInvZ = null; alignOffX = 0f; alignOffY = 0f; alignLow = 0; alignProbe = null
+        }
         var img = gd?.res?.img ?: render(p.shown, ow, oh, slo, shi, p.history)
         t = lap(ST_UP, t)
         var inset: android.graphics.RectF? = null
@@ -2309,16 +2340,25 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- wide search's AI colouring (render thread; PLAN_WIDE_COLORIZE.md, C3) ---------
 
-    // TinyAlignNet: alignment-only mode (A方案); SR still runs; EMA-smoothed (ddx, ddy)
+    // AI 對齊 (approach A) + image ranging; SR still runs. Closed loop: the net measures
+    // what is still off against the registration in effect. Along the calibration's
+    // parallax line that moves [imgInvZ] — the image's own distance, which then replaces
+    // the focus reading; across it [alignOffX]/[alignOffY] (calibration error, slow).
     private var alignNet: NcnnAlignNet? = null
     private var alignFailed = false
-    private var alignEmaX = 0f; private var alignEmaY = 0f
-    private val ALIGN_ALPHA = 0.3f
+    /** 1/Z from the image (m⁻¹); null = no lock, the distance source rules. */
+    @Volatile private var imgInvZ: Float? = null
+    private var alignOffX = 0f; private var alignOffY = 0f
+    /** Where the net looks while nothing matches (1/Z off [ALIGN_LADDER]); null = at the overlay. */
+    private var alignProbe: Float? = null
     private val alignT = FloatArray(NcnnAlignNet.T_W * NcnnAlignNet.T_H)
     private val alignV = FloatArray(NcnnAlignNet.V_W * NcnnAlignNet.V_H)
     /** Last prediction in upright visible-normalised units; whether the net ran transposed. */
     private val alignPred = FloatArray(2)
     private var alignTransposed = false
+    /** Last answer's confidence (softmax peak); answers in a row below [ALIGN_CONF_LO]. */
+    private var alignConf = 0f
+    private var alignLow = 0
     /** Net answers dropped for being NaN / Inf (dumped). */
     private var alignBad = 0
 
@@ -2378,9 +2418,10 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     /**
-     * Alignment-only AI correction (approach A): runs the net on the thermal frame and the
-     * visible crop of the calibrated footprint, turns its (ddx, ddy) into registration
-     * units, smooths it into [alignEmaX]/[alignEmaY] for [fuse] to add.
+     * AI 對齊 + image ranging (approach A): runs the net on the thermal frame and a visible
+     * search window around where the overlay is drawn now, turns what is still off into
+     * registration units and splits it: along the calibration's parallax line it moves
+     * [imgInvZ] (the distance), across it [alignOffX]/[alignOffY]; gain by confidence.
      * The existing render() / Thermal SR / frame interp are unaffected.
      */
     private fun alignRender(p: Prepared) {
@@ -2388,9 +2429,12 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val net = alignNet ?: NcnnAlignNet.open(getApplication<Application>())?.also { alignNet = it }
             ?: run { alignFailed = true; return }
         val fr = rgbCamera.nearest(p.t0 - wideAiLagMs * 1_000_000L) ?: return
-        // open loop: the plain registration's footprint (guidedRender's crop), not the
-        // corrected one — the net measures the whole residual every frame
-        val reg = registration(currentInvZ())
+        // closed loop: the crop sits where the overlay is drawn (image distance + off-line
+        // offset), so the net measures what is still off — near zero, where it is sharpest.
+        // While nothing matches it sits at a probe distance instead (see the scan below);
+        // never nearer than IMG_MAX_INVZ — a focus reading of ~10 cm put it off the frame (test9)
+        val invZ = (alignProbe ?: currentInvZ()).coerceIn(0f, IMG_MAX_INVZ)
+        val reg = registration(invZ).let { it.copy(dx = it.dx + alignOffX, dy = it.dy + alignOffY) }
         val rot = fusionRotation
         val lw = fr.width; val lh = fr.height
         val uw = if (rot == 90 || rot == 270) lh else lw
@@ -2428,10 +2472,38 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val lim = 0.4f
         val px = (if (tr) pred[1] else pred[0]).coerceIn(-lim, lim) / z
         val py = (if (tr) pred[0] else pred[1]).coerceIn(-lim, lim) / z
-        alignPred[0] = px; alignPred[1] = py; alignTransposed = tr
-        alignEmaX += ALIGN_ALPHA * (px - alignEmaX)
-        alignEmaY += ALIGN_ALPHA * (py - alignEmaY)
+        val c = pred[2]
+        alignPred[0] = px; alignPred[1] = py; alignTransposed = tr; alignConf = c
+        if (fusionAligning) return                     // the sliders rule while aligning
+        // nothing matched: hold what is drawn, and look at other distances in turn — the
+        // focus reading the loop starts from can be far off. Long enough → the source's again
+        if (c < ALIGN_CONF_LO) {
+            if (++alignLow >= ALIGN_LOST) imgInvZ = null
+            if (alignLow % ALIGN_SCAN == 0)
+                alignProbe = ALIGN_LADDER[(alignLow / ALIGN_SCAN - 1) % ALIGN_LADDER.size]
+            return
+        }
+        alignLow = 0; alignProbe = null
+        val g = ALIGN_GAIN * ((c - ALIGN_CONF_LO) / (ALIGN_CONF_HI - ALIGN_CONF_LO)).coerceIn(0f, 1f)
+        val f = calibFit
+        val kk = f.kx * f.kx + f.ky * f.ky
+        if (f.usable && kk > 1e-6f) {
+            // parallax is linear in 1/Z along (kx, ky): that part of the residual is distance
+            val du = (px * f.kx + py * f.ky) / kk
+            imgInvZ = (invZ + g * du).coerceIn(0f, IMG_MAX_INVZ)
+            val go = g / ALIGN_GAIN * ALIGN_OFF_GAIN
+            alignOffX = (alignOffX + go * (px - f.kx * du)).coerceIn(-ALIGN_OFF_MAX, ALIGN_OFF_MAX)
+            alignOffY = (alignOffY + go * (py - f.ky * du)).coerceIn(-ALIGN_OFF_MAX, ALIGN_OFF_MAX)
+        } else {
+            // a single calibrated distance: no parallax line, a plain 2-D correction
+            alignOffX = (alignOffX + g * px).coerceIn(-lim / z, lim / z)
+            alignOffY = (alignOffY + g * py).coerceIn(-lim / z, lim / z)
+        }
     }
+
+    /** AI 對齊 in wide search: the net's distance replaces the distance source once locked. */
+    private fun imageRanging() =
+        fusionOn && wideAiAlign && !wideAi && fusionMode == Fusion.Mode.SEARCH
 
     /** One net axis of n cells, 4 point samples each at (k + 0.5) / 4n: [part] of the
      *  source index there. */

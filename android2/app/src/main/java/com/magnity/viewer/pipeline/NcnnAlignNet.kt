@@ -23,8 +23,8 @@ class NcnnAlignNet private constructor() : AutoCloseable {
     private var handle = 0L
     private var timeMs = 0f
 
-    /** [ddx, ddy] output of the last [run] call, in crop fractions. */
-    val lastOut = FloatArray(2)
+    /** [ddx, ddy, confidence] of the last [run] call: footprint fractions, softmax peak. */
+    val lastOut = FloatArray(3)
 
     fun lastMs(): Float = timeMs
 
@@ -70,7 +70,7 @@ class NcnnAlignNet private constructor() : AutoCloseable {
      * Run the network.
      * @param tField  thermal, [T_H × T_W] floats
      * @param vLuma   visible crop luma, [V_H × V_W] floats
-     * @return [ddx, ddy] in crop fractions, or null on failure
+     * @return [ddx, ddy, confidence] (footprint fractions, softmax peak), or null on failure
      */
     fun run(tField: FloatArray, vLuma: FloatArray): FloatArray? {
         val t0 = System.nanoTime()

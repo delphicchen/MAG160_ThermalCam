@@ -4,7 +4,7 @@
 // in0  thermal frame, 30×40
 // in1  visible search window around the calibrated footprint, 100×136 (sizes come from
 //      NcnnAlignNet.kt: T_W/T_H, V_W/V_H)
-// out  3 floats: [ddx, ddy, 0] in footprint fractions
+// out  3 floats: [ddx, ddy, confidence] — footprint fractions, softmax peak
 
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
@@ -113,8 +113,9 @@ Java_com_magnity_viewer_pipeline_NcnnAlignNet_nativeRun(
 
     if (rc != 0 || outMat.total() < 2) { LOGE("extract failed %d", rc); return JNI_FALSE; }
 
-    jfloat out[2] = { outMat[0], outMat[1] };
-    env->SetFloatArrayRegion(jOut, 0, 2, out);
+    // third: the match confidence (softmax peak); a net without one counts as sure
+    jfloat out[3] = { outMat[0], outMat[1], outMat.total() >= 3 ? outMat[2] : 1.f };
+    env->SetFloatArrayRegion(jOut, 0, 3, out);
     return JNI_TRUE;
 }
 
