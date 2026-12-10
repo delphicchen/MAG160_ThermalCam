@@ -10,6 +10,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
@@ -54,7 +56,12 @@ fun main(args: Array<String>) {
         val state = rememberWindowState(width = 1280.dp, height = 820.dp)
         /** The window, for the open dialog from a key press (the key handler is outside its scope). */
         val owner = remember { arrayOfNulls<Frame>(1) }
+        val icon = remember {
+            val png = Thread.currentThread().contextClassLoader.getResourceAsStream("icon.png")!!.use { it.readBytes() }
+            BitmapPainter(org.jetbrains.skia.Image.makeFromEncoded(png).toComposeImageBitmap())
+        }
         Window(
+            icon = icon,
             // a recording running is closed (its frame count written) before the app goes
             onCloseRequest = { player.stopLive(); exitApplication() },
             title = player.file?.let { "${it.file.name} — ${S.appName}" }

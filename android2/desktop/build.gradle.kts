@@ -1,5 +1,8 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.MessageDigest
 
 plugins {
     kotlin("jvm") version "2.0.21"
@@ -67,7 +70,7 @@ compose.desktop {
             description = "Thermal camera viewer"
             vendor = "OpenThermal"
             modules(*runtimeModules.toTypedArray())
-            linux { shortcut = true; menuGroup = "Graphics" }
+            linux { shortcut = true; menuGroup = "Graphics"; iconFile.set(project.file("src/main/resources/icon.png")) }
         }
     }
 }
@@ -108,16 +111,74 @@ val windowsJre = tasks.register<Exec>("windowsJre") {
          "--output", out.path, "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=zip-6")
 }
 
-tasks.register<Zip>("windowsDist") {
-    dependsOn(windowsJre, tasks.jar)
-    doFirst { require(jdkLinux != null && jdkWindows != null) { "pass -PjdkLinux=… -PjdkWindows=…" } }
-    val root = "MagViewer"
-    into("$root/runtime") { from(layout.buildDirectory.dir("windows/runtime")) }
-    into("$root/lib") {
+/** MagViewer.exe (packaging/windows/launcher): starts the runtime on the jars, no console window. */
+val windowsLauncher = tasks.register<Exec>("windowsLauncher") {
+    val out = layout.buildDirectory.dir("windows/launcher")
+    inputs.files(fileTree("packaging/windows/launcher")); inputs.property("version", project.version)
+    outputs.file(out.map { it.file("MagViewer.exe") })
+    executable = "sh"
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf("packaging/windows/launcher/build.sh", out.get().asFile.path, project.version.toString())
+    })
+}
+
+/** The app folder's contents: the runtime and the jars (the launcher is added per layout). */
+fun CopySpec.windowsApp() {
+    into("runtime") { from(layout.buildDirectory.dir("windows/runtime")) }
+    into("legal") { from("packaging/windows/launcher/third_party/miniz/LICENSE") { rename { "miniz-LICENSE.txt" } } }
+    into("lib") {
         from(tasks.jar)
         from(windowsRuntime)
     }
-    into(root) { from("packaging/windows") }
+}
+
+/** The folder layout: MagViewer\MagViewer.exe next to runtime\ and lib\. */
+tasks.register<Zip>("windowsDist") {
+    dependsOn(windowsJre, tasks.jar, windowsLauncher)
+    doFirst { require(jdkLinux != null && jdkWindows != null) { "pass -PjdkLinux=… -PjdkWindows=…" } }
+    into("MagViewer") {
+        windowsApp()
+        from(windowsLauncher)
+    }
     archiveFileName.set("MagViewer-desktop-${project.version}-windows-x64.zip")
     destinationDirectory.set(layout.buildDirectory.dir("dist"))
+}
+
+/** The single-file layout's payload: the app folder as a zip, the same bytes for the same content. */
+val windowsPayload = tasks.register<Zip>("windowsPayload") {
+    dependsOn(windowsJre, tasks.jar)
+    windowsApp()
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    archiveFileName.set("payload.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("windows"))
+}
+
+/**
+ * One exe: MagViewer.exe, the payload zip, then the 48-byte trailer launcher.c reads
+ * (zip offset, zip size, the unpack folder's name "<version>-<hash>", "MVPACK01").
+ */
+tasks.register("windowsExe") {
+    dependsOn(windowsLauncher, windowsPayload)
+    val launcher = layout.buildDirectory.file("windows/launcher/MagViewer.exe")
+    val payload = layout.buildDirectory.file("windows/payload.zip")
+    val out = layout.buildDirectory.file("dist/MagViewer-desktop-${project.version}-windows-x64.exe")
+    inputs.files(launcher, payload); outputs.file(out)
+    doLast {
+        val exe = launcher.get().asFile.readBytes()
+        val zip = payload.get().asFile
+        val hash = MessageDigest.getInstance("SHA-256").let { md ->
+            zip.inputStream().use { s -> val b = ByteArray(1 shl 16); while (true) { val n = s.read(b); if (n < 0) break; md.update(b, 0, n) } }
+            md.digest().take(4).joinToString("") { b: Byte -> "%02x".format(b) }
+        }
+        val tag = "${project.version}-$hash".toByteArray()
+        require(tag.size < 24) { "tag too long: ${String(tag)}" }
+        val trailer = ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN)
+            .putLong(exe.size.toLong()).putLong(zip.length()).put(tag.copyOf(24)).put("MVPACK01".toByteArray())
+        out.get().asFile.outputStream().use { o ->
+            o.write(exe)
+            zip.inputStream().use { it.copyTo(o) }
+            o.write(trailer.array())
+        }
+    }
 }

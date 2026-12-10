@@ -11,7 +11,11 @@
     平滑 ×4；最高 / 最低 / 中心標記、游標讀溫、點選固定測點；色條；設定記憶；三種語言（跟系統）。
   - `--snapshot` 無視窗繪圖（給驗證和腳本用）。
   - 打包：Linux tar.gz（67 MB，jpackage app image）、Windows 免安裝 zip（69 MB，Linux 的 jlink 用
-    Windows JDK 的 jmods 做執行環境 + `.bat` 啟動）。JDK 用 Temurin 21.0.13.1（兩平台同版）。
+    Windows JDK 的 jmods 做執行環境）。JDK 用 Temurin 21.0.13.1（兩平台同版）。
+  - 2026-12-11 `.bat` 換成 `MagViewer.exe`（C 啟動器，MinGW，無主控台視窗、有圖示）：zip 裡就地執行；
+    另出**單一 exe**（70 MB）＝啟動器＋app zip＋48 位元組尾標，第一次啟動解壓到
+    `%LOCALAPPDATA%\MagViewerDesktop\app\<版本>-<hash>\`（Wine 約 4 秒，之後約 1 秒），新版會刪舊版資料夾。
+    zip 讀取用 miniz（MIT，授權放 `legal/`）。Wine 測過：兩種版型、參數與結束碼傳遞、舊版清除。
   - 驗證：Linux 視窗版開檔、繪圖、讀數正常；Windows 版在 Wine（Docker）裡無視窗繪圖讀數與 Linux 相同，
     視窗版也能開。點擊 / 播放沒有自動測（這台沒有模擬輸入的工具），**要你在 Windows 實機測**。
 
