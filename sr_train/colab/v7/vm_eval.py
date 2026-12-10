@@ -9,8 +9,9 @@ Run detached; progress in /content/v7/eval_status.log, results in /content/v7/ev
 import json, os, pathlib, subprocess, sys, time
 
 RE = pathlib.Path('/content/Real-ESRGAN'); W = pathlib.Path('/content/v7')
-TAGS = ['f96c12', 'f80c16', 'f64c24']
+TAGS = os.environ.get('V7_EVAL_TAGS', 'f96c12,f80c16,f64c24').split(',')
 ITERS = [int(i) for i in os.environ.get('V7_EVAL_ITERS', '2500,5000,10000,15000,20000').split(',')]
+OUT = W / os.environ.get('V7_EVAL_OUT', 'eval')
 ST = W / 'eval_status.log'
 env = dict(os.environ, PYTHONPATH=str(RE))
 
@@ -39,11 +40,12 @@ for t in TAGS:
             log(f'fold {t} {i} FAILED {r.stdout[-300:]} {r.stderr[-300:]}')
             continue
         spec.append([f'{t}_{i}', 'burst', str(out), 'full'])
-json.dump(spec, open(W / 'models.json', 'w'))
+json.dump(spec, open(OUT.with_suffix('.models.json'), 'w'))
 log(f'folded, scoring {len(spec)} models')
-r = subprocess.run([sys.executable, 'scripts/guard_eval.py', '--models', str(W / 'models.json'),
+r = subprocess.run([sys.executable, 'scripts/guard_eval.py', '--models', str(OUT.with_suffix('.models.json')),
                     '--hr', '/content/cidis/dataset/thermal/val', '--real', str(W / 'real_mgt'),
-                    '--out', str(W / 'eval'), '--status', str(ST)],
+                    '--out', str(OUT), '--status', str(ST)],
                    cwd=RE, env=env, capture_output=True, text=True)
-(W / 'eval_out.txt').write_text(r.stdout[-20000:] + r.stderr[-5000:])
+OUT.mkdir(exist_ok=True)
+(OUT / 'eval_out.txt').write_text(r.stdout[-20000:] + r.stderr[-5000:])
 log('EVAL DONE' if r.returncode == 0 else f'EVAL FAILED rc {r.returncode}')
