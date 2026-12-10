@@ -15,6 +15,12 @@ RUNS = {'f96c12': (96, 12), 'f80c16': (80, 16), 'f64c24': (64, 24)}
 ITERS = int(os.environ.get('V7_ITERS', 20000))
 SAVE = int(os.environ.get('V7_SAVE', 2500))
 TEACHER = W / 'init/teacher_v5_ema_fp16.pth'
+# the teacher under the key 'params' as well: on --auto_resume basicsr turns every param_key
+# 'params_ema' into 'params', and the teacher file has only params_ema
+TEACHER_P = W / 'init/teacher_v5_fp16_params.pth'
+if not TEACHER_P.exists():
+    _sd = torch.load(TEACHER, map_location='cpu')
+    torch.save({'params': _sd.get('params', _sd.get('params_ema'))}, TEACHER_P)
 
 os.chdir(RE)
 gb = torch.cuda.get_device_properties(0).total_memory / 1024 ** 3
@@ -26,7 +32,10 @@ for tag, (feat, conv) in RUNS.items():
     o['name'] = name
     o['network_g'].update(num_feat=feat, num_conv=conv, num_in_ch=3)
     o['path']['pretrain_network_g'] = f'experiments/pretrained_models/v7_rep_init_{tag}.pth'
-    o['path']['pretrain_network_t'] = str(TEACHER)
+    o['path']['pretrain_network_t'] = str(TEACHER_P)
+    o['path']['param_key_t'] = 'params'
+    # the teacher is never saved: on --auto_resume basicsr would look for net_t_<iter>.pth
+    o['path']['ignore_resume_networks'] = ['network_t']
     t = o['datasets']['train']
     t['batch_size_per_gpu'], t['num_worker_per_gpu'] = batch, workers
     o['train']['total_iter'] = ITERS
