@@ -20,5 +20,8 @@ for log in sorted(W.glob('train_*.log')):
                  key=lambda p: int(re.findall(r'\d+', p.stem)[-1]) if re.findall(r'\d+', p.stem) else -1)
     print(f'{tag}: {"RUN" if alive else "STOP"} | {short} | {" ".join(f"{k} {v}" for k, v in loss)} | '
           f'ckpt {[c.stem[6:] for c in cks][-3:]}' + (f' | ERR {err[-1][-200:]}' if err and not alive else ''))
+ev = W / 'eval_status.log'
+if ev.exists():
+    print('eval:', ev.read_text().splitlines()[-1])
 print(subprocess.run(['nvidia-smi', '--query-gpu=utilization.gpu,memory.used,memory.total',
                       '--format=csv,noheader'], capture_output=True, text=True).stdout.strip())
