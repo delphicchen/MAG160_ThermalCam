@@ -22,6 +22,11 @@ and for each --quant size also
 and checks each on the LiteRT CPU interpreter against the PyTorch rebuild (real frames held
 out of the calibration), in 8-bit levels.
 
+--pth takes a plain SRVGGBurst checkpoint instead (v7, sr_train/PLAN_V7.md; any width / depth).
+--tile-weights fills every weight from one repeated random block: the speed is the model's,
+the picture meaningless, and the file packs to almost nothing — for timing a size on the
+phone before it is trained (the app's AI speed test). --prefix names the files.
+
 Run in a venv with litert-torch, ai-edge-litert and ai-edge-quantizer (not the training env):
 
     python sr_train/scripts/export_litert.py \\
@@ -43,6 +48,26 @@ import torch.nn.functional as F
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ncnn_to_pth import FP16_TAG, layers  # noqa: E402
+
+
+def read_pth(path):
+    """[(weight, bias)] per conv and [slope] per PReLU from a plain SRVGG checkpoint."""
+    ck = torch.load(path, map_location='cpu')
+    sd = ck.get('params_ema') or ck.get('params') or ck
+    n = len([k for k in sd if k.endswith('.weight') and sd[k].dim() == 4])
+    convs = [(sd[f'body.{2 * k}.weight'].float().numpy(), sd[f'body.{2 * k}.bias'].float().numpy())
+             for k in range(n)]
+    slopes = [sd[f'body.{2 * k + 1}.weight'].float().numpy() for k in range(n - 1)]
+    return convs, slopes
+
+
+def tile(convs, slopes, seed=0):
+    """Same shapes, values from one repeated block of 4096 (see --tile-weights)."""
+    blk = np.random.default_rng(seed).normal(0, 0.02, 4096).astype(np.float32)
+    # each layer its own phase of the block: no two weight tensors identical (the converter
+    # would share them, and the NPU might keep a shared one cached — faster than real)
+    t = lambda a, k: np.resize(np.roll(blk, 97 * k + 1), a.size).reshape(a.shape).astype(np.float32)
+    return [(t(w, k), t(b, k)) for k, (w, b) in enumerate(convs)], [np.full_like(a, 0.1) for a in slopes]
 
 
 def read_ncnn(param, bin_path):
@@ -140,8 +165,11 @@ def real_inputs(dirs, h, w, nf):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--param', required=True)
-    ap.add_argument('--bin', required=True)
+    ap.add_argument('--param')
+    ap.add_argument('--bin')
+    ap.add_argument('--pth', help='a plain SRVGGBurst checkpoint instead of --param/--bin')
+    ap.add_argument('--tile-weights', action='store_true', help='timing only (see the top)')
+    ap.add_argument('--prefix', default='thermal_sr')
     ap.add_argument('--out', required=True)
     ap.add_argument('--calib', nargs='+', required=True, help='fusion dump dirs (real frames)')
     ap.add_argument('--size', nargs='+', default=['160x120', '120x160'], help='WxH, as the app names them')
@@ -153,7 +181,10 @@ def main():
     from ai_edge_litert.interpreter import Interpreter
     from ai_edge_quantizer import quantizer, recipe
 
-    m = ThermalSR(*read_ncnn(a.param, a.bin)).eval()
+    cs = read_pth(a.pth) if a.pth else read_ncnn(a.param, a.bin)
+    if a.tile_weights:
+        cs = tile(*cs)
+    m = ThermalSR(*cs).eval()
     print(f'{len(m.convs)} convs, {m.frames} frames, {sum(p.numel() for p in m.parameters()):,} params')
 
     for size in a.size:
@@ -166,7 +197,7 @@ def main():
         if len(test) < 8 or len(cal) < 50:
             raise SystemExit('not enough real frames of this size')
 
-        base = os.path.join(a.out, f'thermal_sr_{w}x{h}')
+        base = os.path.join(a.out, f'{a.prefix}_{w}x{h}')
         kinds = ('fp32', 'a8w8', 'a16w8') if size in a.quant else ('fp32',)
         sample = torch.from_numpy(test[0])[None]
         litert_torch.convert(m, (sample,)).export(base + '_fp32.tflite')

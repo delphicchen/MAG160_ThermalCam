@@ -83,10 +83,18 @@ object LiteRtSrProbe {
         if (runOne(ctx, env, port, "fp32", Accelerator.NPU, true, turned, pref, log) == null) failed++
         // whatever did not go fully onto the NPU: once more with the CPU taking the rest
         if (failed > 0) runOne(ctx, env, land, "fp32", Accelerator.NPU, false, input, ref, log)
+        // sizes for v7 (sr_train/PLAN_V7.md), untrained: their speed only
+        val timing = ctx.assets.list(DIR).orEmpty().filter { it.startsWith("timing_") && it.endsWith("_fp32.tflite") }.sorted()
+        if (timing.isNotEmpty()) log("v7 candidate sizes (weights are filler: time only):")
+        for (f in timing) {
+            val m = Model(W, H, port.io, f.removeSuffix("_${W}x${H}_fp32.tflite"))
+            runOne(ctx, env, m, "fp32", Accelerator.NPU, true, input, null, log)
+        }
     }
 
-    /** One model file set: frame [w] × [h] and its I/O types (export_litert.py's json). */
-    private class Model(val w: Int, val h: Int, val io: JSONObject)
+    /** One model file set: frame [w] × [h], its I/O types (export_litert.py's json) and the
+     *  file names' prefix. */
+    private class Model(val w: Int, val h: Int, val io: JSONObject, val prefix: String = "thermal_sr")
 
     /** The app's own SR (ncnn, Vulkan when there is a GPU) on the same frames; its output
      *  through an identity palette = levels 0..255, range guard included. */
@@ -116,14 +124,15 @@ object LiteRtSrProbe {
     private fun runOne(ctx: Context, env: Environment, m: Model, name: String, acc: Accelerator,
                        strict: Boolean, input: FloatArray, ref: FloatArray?, log: (String) -> Unit,
                        runs: Int = RUNS): FloatArray? {
-        val tag = "${m.w}x${m.h} $name on ${acc.name}${if (strict) "" else " + CPU fallback"}"
+        val tag = (if (m.prefix == "thermal_sr") "" else m.prefix.removePrefix("timing_") + " ") +
+            "${m.w}x${m.h} $name on ${acc.name}${if (strict) "" else " + CPU fallback"}"
         val q = m.io.getJSONObject(name)
         var model: CompiledModel? = null
         return try {
             val t0 = System.nanoTime()
             val opts = CompiledModel.Options(acc)
             if (strict && acc != Accelerator.CPU) opts.disableAutoFallbackToCpu()
-            model = CompiledModel.create(ctx.assets, "$DIR/thermal_sr_${m.w}x${m.h}_$name.tflite", opts, env)
+            model = CompiledModel.create(ctx.assets, "$DIR/${m.prefix}_${m.w}x${m.h}_$name.tflite", opts, env)
             val createMs = ms(t0)
             val ins = model.createInputBuffers()
             val outs = model.createOutputBuffers()
