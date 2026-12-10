@@ -1,0 +1,53 @@
+# MagViewer Desktop (Windows / Linux)
+
+The desktop viewer, stage D0 of [PLAN_DESKTOP.md](../../PLAN_DESKTOP.md): it plays the phone
+app's temperature recordings (`.mgt`, saved next to a snapshot or recording in
+Download/MagViewer) with the phone's own pipeline code — palettes, display γ, auto range,
+temporal denoise, DDE — and reads temperatures anywhere in the picture. No camera yet (D1).
+
+## Use
+
+- **Open…** or **Ctrl+O** opens a `.mgt`; a file named on the command line opens at start.
+- **Space** plays / pauses (the recording's own timing, 0.25–4×), **← / →** step a frame,
+  **Home / End** jump to the ends.
+- The picture shows max (red), min (blue) and the centre; the pointer reads the temperature
+  under it; a click pins a spot, a click on it again removes it.
+- Readouts always come from the recorded temperatures; denoise, DDE and smoothing change only
+  the picture. Settings are kept between runs.
+- `MagViewer --snapshot in.mgt out.png [frame]` renders one frame without a window and prints
+  its readouts.
+
+## Run the builds
+
+- **Windows**: unzip `MagViewer-desktop-<ver>-windows-x64.zip`, run `MagViewer\MagViewer.bat`.
+  It brings its own Java runtime; nothing to install.
+- **Linux**: untar `MagViewer-desktop-<ver>-linux-x64.tar.gz`, run `MagViewer/bin/MagViewer`.
+
+## Build (on Linux, for both)
+
+Its own Gradle build (not part of the phone app's): it compiles the phone's platform-free
+pipeline files in place (`build.gradle.kts`, `include(...)`), so a fix there reaches both.
+`src/main/kotlin/android/graphics/Rect.kt` stands in for the one Android class they name.
+
+Needs a JDK 21 to run Gradle (Android Studio's JBR will do) and two full JDK 21 of the same
+version with `jmods` — Linux for jpackage / jlink, Windows for the Windows runtime's modules
+(e.g. Eclipse Temurin):
+
+```
+cd android2/desktop
+JAVA_HOME=/opt/android-studio/jbr ./gradlew run --args="path/to/file.mgt"       # try it
+JAVA_HOME=/opt/android-studio/jbr ./gradlew linuxTarGz windowsDist \
+    -PjdkLinux=/path/to/jdk-21-linux -PjdkWindows=/path/to/jdk-21-windows       # → build/dist/
+```
+
+The Windows runtime is made by the Linux `jlink` from the Windows JDK's `jmods` (their
+versions must match); the jars are the same, with Skiko's Windows natives. Checked under Wine
+(snapshot and window); a real Windows PC is the test that counts.
+
+`tools/make_test_mgt.py out.mgt [seconds]` (numpy) writes a synthetic recording to try it with.
+
+## Third-party
+
+Compose Multiplatform, Skiko, Kotlin and kotlinx.coroutines (Apache 2.0); the bundled Java
+runtime (Eclipse Temurin, GPLv2 with the Classpath Exception) carries its notices in
+`runtime/legal` (Windows) / `lib/runtime/legal` (Linux).

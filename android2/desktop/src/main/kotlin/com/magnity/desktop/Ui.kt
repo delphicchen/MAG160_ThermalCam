@@ -1,0 +1,319 @@
+package com.magnity.desktop
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.magnity.viewer.pipeline.Palettes
+import java.text.SimpleDateFormat
+import java.util.Date
+
+/** The colour bar's strip and its labels, right of the picture, px. */
+private const val BAR_W = 18f
+private const val BAR_GAP = 12f
+private const val BAR_LABELS = 64f
+
+@Composable
+fun App(p: Player, onOpen: () -> Unit) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Row(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
+                    if (p.file == null) {
+                        Text(p.error ?: S.noFile, Modifier.align(Alignment.Center).padding(24.dp),
+                             color = Color.LightGray)
+                    } else Picture(p)
+                }
+                Transport(p)
+            }
+            SidePanel(p, onOpen)
+        }
+    }
+}
+
+/** Where a pw × ph picture fits in [size], leaving room for the colour bar. */
+private fun fit(size: IntSize, pw: Int, ph: Int): Rect {
+    val aw = size.width - BAR_W - BAR_GAP - BAR_LABELS
+    val ah = size.height.toFloat()
+    if (aw <= 0 || ah <= 0) return Rect.Zero
+    val s = minOf(aw / pw, ah / ph)
+    val w = pw * s; val h = ph * s
+    val l = (aw - w) / 2; val t = (ah - h) / 2
+    return Rect(l, t, l + w, t + h)
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun Picture(p: Player) {
+    val tm = rememberTextMeasurer()
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val r = p.shown
+    fun sensorAt(o: Offset): Pair<Int, Int>? {
+        val d = r ?: return null
+        val rect = fit(size, d.pw, d.ph)
+        if (!rect.contains(o)) return null
+        return ((o.x - rect.left) / rect.width * d.w).toInt().coerceIn(0, d.w - 1) to
+               ((o.y - rect.top) / rect.height * d.h).toInt().coerceIn(0, d.h - 1)
+    }
+    Canvas(
+        Modifier.fillMaxSize()
+            .onSizeChanged { size = it }
+            .onPointerEvent(PointerEventType.Move) { p.hover = sensorAt(it.changes.first().position) }
+            .onPointerEvent(PointerEventType.Exit) { p.hover = null }
+            .onPointerEvent(PointerEventType.Press) {
+                val s = sensorAt(it.changes.first().position) ?: return@onPointerEvent
+                p.spot = if (p.spot != null && near(p.spot!!, s)) null else s
+            }
+    ) {
+        val d = r ?: return@Canvas
+        val img = p.image ?: return@Canvas
+        val rect = fit(IntSize(this.size.width.toInt(), this.size.height.toInt()), d.pw, d.ph)
+        if (rect.width <= 0f) return@Canvas
+        drawImage(img, dstOffset = IntOffset(rect.left.toInt(), rect.top.toInt()),
+                  dstSize = IntSize(rect.width.toInt(), rect.height.toInt()),
+                  filterQuality = if (p.look.smooth) FilterQuality.Low else FilterQuality.None)
+        fun pos(x: Int, y: Int) = Offset(rect.left + (x + 0.5f) / d.w * rect.width, rect.top + (y + 0.5f) / d.h * rect.height)
+        marker(tm, pos(d.maxPos % d.w, d.maxPos / d.w), Color(0xFFFF5040), "%.1f".format(d.max), rect)
+        marker(tm, pos(d.minPos % d.w, d.minPos / d.w), Color(0xFF40A0FF), "%.1f".format(d.min), rect)
+        cross(Offset(rect.center.x, rect.center.y), Color.White, 10f)
+        p.spot?.let { (x, y) ->
+            d.at(x, y)?.let { v -> cross(pos(x, y), Color(0xFFFFE040), 8f); label(tm, pos(x, y), "%.2f °C".format(v), rect) }
+        }
+        p.hover?.let { (x, y) ->
+            if (p.spot != p.hover) d.at(x, y)?.let { v -> label(tm, pos(x, y), "%.2f °C".format(v), rect) }
+        }
+        colourBar(tm, rect, d.lo, d.hi, Palettes.lut(p.look.palette, p.look.gamma))
+    }
+}
+
+private fun near(a: Pair<Int, Int>, b: Pair<Int, Int>) = kotlin.math.abs(a.first - b.first) <= 2 && kotlin.math.abs(a.second - b.second) <= 2
+
+private val labelStyle = TextStyle(color = Color.White, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+
+private fun DrawScope.label(tm: TextMeasurer, at: Offset, text: String, bounds: Rect) {
+    val m = tm.measure(text, labelStyle)
+    var x = at.x + 10f; var y = at.y - m.size.height - 6f
+    if (x + m.size.width > bounds.right) x = at.x - 10f - m.size.width
+    if (y < bounds.top) y = at.y + 8f
+    drawRect(Color(0xAA000000), Offset(x - 3f, y - 1f), Size(m.size.width + 6f, m.size.height + 2f))
+    drawText(m, topLeft = Offset(x, y))
+}
+
+private fun DrawScope.cross(c: Offset, col: Color, r: Float) {
+    for ((w, cc) in listOf(3f to Color.Black, 1.5f to col)) {
+        drawLine(cc, Offset(c.x - r, c.y), Offset(c.x + r, c.y), w)
+        drawLine(cc, Offset(c.x, c.y - r), Offset(c.x, c.y + r), w)
+    }
+}
+
+private fun DrawScope.marker(tm: TextMeasurer, c: Offset, col: Color, text: String, bounds: Rect) {
+    drawCircle(Color.Black, 7f, c, style = Stroke(3.5f))
+    drawCircle(col, 7f, c, style = Stroke(2f))
+    label(tm, c, text, bounds)
+}
+
+private fun DrawScope.colourBar(tm: TextMeasurer, pic: Rect, lo: Float, hi: Float, lut: IntArray) {
+    val x = pic.right + BAR_GAP
+    val top = pic.top; val h = pic.height
+    val n = 64
+    for (i in 0 until n) {
+        val c = lut[255 - i * 255 / (n - 1)]
+        drawRect(Color(c or (0xFF shl 24)), Offset(x, top + i * h / n), Size(BAR_W, h / n + 1f))
+    }
+    drawRect(Color.Gray, Offset(x, top), Size(BAR_W, h), style = Stroke(1f))
+    val hiT = tm.measure("%.1f".format(hi), labelStyle)
+    val loT = tm.measure("%.1f".format(lo), labelStyle)
+    drawText(hiT, topLeft = Offset(x + BAR_W + 4f, top))
+    drawText(loT, topLeft = Offset(x + BAR_W + 4f, top + h - loT.size.height))
+}
+
+@Composable
+private fun Transport(p: Player) {
+    val f = p.file
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { p.step(-1) }, enabled = f != null) { Icon(AppIcons.Previous, "−1") }
+        IconButton(onClick = { p.playing = !p.playing }, enabled = f != null && f.frameCount > 1) {
+            Icon(if (p.playing) AppIcons.Pause else AppIcons.Play, "play")
+        }
+        IconButton(onClick = { p.step(1) }, enabled = f != null) { Icon(AppIcons.Next, "+1") }
+        val n = f?.frameCount ?: 1
+        Slider(value = p.index.toFloat(), onValueChange = { p.index = it.toInt().coerceIn(0, n - 1) },
+               valueRange = 0f..maxOf(1, n - 1).toFloat(), enabled = f != null && n > 1, modifier = Modifier.weight(1f))
+        val t = if (f != null && p.times.isNotEmpty()) (p.times[p.index.coerceIn(0, p.times.size - 1)] - p.times[0]) / 1000f else 0f
+        Text("%6.1f / %.1f s  #%d".format(t, p.durationMs() / 1000f, p.index), Modifier.padding(horizontal = 8.dp),
+             fontFamily = FontFamily.Monospace, fontSize = 13.sp)
+        TextButton(onClick = { p.speed = SPEEDS[(SPEEDS.indexOf(p.speed) + 1) % SPEEDS.size] }) {
+            Text("${S.speed} ${if (p.speed < 1f) p.speed.toString() else p.speed.toInt().toString()}×")
+        }
+        Checkbox(p.loop, { p.loop = it })
+        Text(S.loop, fontSize = 13.sp)
+    }
+}
+
+private val SPEEDS = listOf(0.25f, 0.5f, 1f, 2f, 4f)
+
+@Composable
+private fun SidePanel(p: Player, onOpen: () -> Unit) {
+    val look = p.look
+    Column(
+        Modifier.width(290.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surface)
+            .verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Button(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
+            Icon(AppIcons.Open, null); Spacer(Modifier.width(8.dp)); Text(S.open)
+        }
+        p.file?.let { f ->
+            Info(S.file, f.file.name)
+            Info(S.size, "${f.width} × ${f.height}")
+            Info(S.frames, "${f.frameCount}")
+            Info(S.duration, "%.1f s".format(p.durationMs() / 1000f))
+            Info(S.rate, "%.1f fps".format(p.fps()))
+            Info(S.emissivity, "%.2f".format(f.emissivity))
+            if (f.startEpochMs > 0) Info(S.recorded, SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(Date(f.startEpochMs)))
+        }
+        p.error?.takeIf { p.file != null }?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+
+        Section(S.readouts)
+        val d = p.shown
+        Readout(S.max, d?.max, Color(0xFFFF5040))
+        Readout(S.min, d?.min, Color(0xFF40A0FF))
+        Readout(S.center, d?.center(), Color.White)
+        Readout(S.spot, p.spot?.let { (x, y) -> d?.at(x, y) }, Color(0xFFFFE040))
+        Readout(S.cursor, p.hover?.let { (x, y) -> d?.at(x, y) }, Color.LightGray)
+        Text(S.spotHint, fontSize = 11.sp, color = Color.Gray)
+
+        Section(S.palette)
+        for (name in Palettes.NAMES) {
+            val lut = Palettes.lut(name)
+            val sel = name == look.palette
+            Row(
+                Modifier.fillMaxWidth().clickable { p.look = look.copy(palette = name) }
+                    .background(if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else Color.Transparent,
+                                RoundedCornerShape(4.dp)).padding(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.width(90.dp).height(14.dp).border(1.dp, Color.DarkGray)
+                    .background(Brush.horizontalGradient(List(16) { Color(lut[it * 17] or (0xFF shl 24)) })))
+                Spacer(Modifier.width(10.dp))
+                Text(S.paletteName(name), fontSize = 13.sp)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${S.gamma} %.2f".format(look.gamma), fontSize = 13.sp, modifier = Modifier.width(110.dp))
+            Slider(look.gamma, { p.look = look.copy(gamma = (it * 20).toInt() / 20f) }, valueRange = 0.4f..2.5f,
+                   modifier = Modifier.weight(1f))
+        }
+        TextButton(onClick = { p.look = look.copy(gamma = 1f) }) { Text("γ = 1") }
+
+        Section(S.range)
+        SwitchRow(S.auto, look.auto) { p.look = look.copy(auto = it) }
+        if (!look.auto) {
+            NumberField(S.low, look.lo) { p.look = look.copy(lo = it) }
+            NumberField(S.high, look.hi) { p.look = look.copy(hi = it) }
+        }
+        d?.let { TextButton(onClick = { p.look = look.copy(auto = false, lo = round1(it.lo), hi = round1(it.hi)) }) { Text(S.useCurrent) } }
+
+        HorizontalDivider()
+        SwitchRow(S.denoise, look.denoise) { p.look = look.copy(denoise = it) }
+        SwitchRow(S.dde, look.dde) { p.look = look.copy(dde = it) }
+        if (look.dde) Text(S.ddeHint, fontSize = 11.sp, color = Color.Gray)
+        SwitchRow(S.smooth, look.smooth) { p.look = look.copy(smooth = it) }
+    }
+}
+
+private fun round1(v: Float) = Math.round(v * 10f) / 10f
+
+@Composable
+private fun Section(title: String) {
+    Spacer(Modifier.height(6.dp))
+    Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
+private fun Info(k: String, v: String) {
+    Row { Text(k, fontSize = 12.sp, color = Color.Gray, modifier = Modifier.width(90.dp)); Text(v, fontSize = 12.sp) }
+}
+
+@Composable
+private fun Readout(k: String, v: Float?, col: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).background(col, RoundedCornerShape(4.dp)))
+        Spacer(Modifier.width(8.dp))
+        Text(k, fontSize = 13.sp, modifier = Modifier.width(70.dp))
+        Text(v?.let { "%.2f °C".format(it) } ?: "—", fontSize = 14.sp, fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, on: Boolean, set: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Switch(on, set)
+    }
+}
+
+@Composable
+private fun NumberField(label: String, value: Float, set: (Float) -> Unit) {
+    var text by remember { mutableStateOf("%.1f".format(value)) }
+    // set from outside (Use current): show it; typing that parses to the same value stays as typed
+    LaunchedEffect(value) { if (text.replace(',', '.').toFloatOrNull() != value) text = "%.1f".format(value) }
+    OutlinedTextField(text, { s -> text = s; s.replace(',', '.').toFloatOrNull()?.let(set) },
+                      label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+}

@@ -1,7 +1,19 @@
 # PLAN: MagViewer 電腦版（Windows + Linux）
 
 2026-12-10 使用者：要電腦版上位機，搬移手機版功能，兼容 Windows / Linux。
-本檔是計畫，尚未動工。
+2026-12-11 使用者：「繼續弄電腦版」→ 開始 D0（分支 `feature/desktop`，worktree `../mag160_thermalcam_desktop`）。
+
+## 進度
+- **D0（2026-12-11）**：`android2/desktop/`，獨立 Gradle 建置（不併進手機版的建置，手機版完全不受影響）。
+  - 共用手機版原始碼原地編譯：Palettes、ImageOps、TemporalDenoise、DetailEnhance；
+    `android/graphics/Rect.kt` 替身補 ImageOps 唯一用到的 Android 類別。
+  - 回放 `.mgt`：播放（照時間戳、0.25–4×、循環）、逐幀、拖曳；色盤、γ、自動 / 手動範圍、降噪、DDE、
+    平滑 ×4；最高 / 最低 / 中心標記、游標讀溫、點選固定測點；色條；設定記憶；三種語言（跟系統）。
+  - `--snapshot` 無視窗繪圖（給驗證和腳本用）。
+  - 打包：Linux tar.gz（67 MB，jpackage app image）、Windows 免安裝 zip（69 MB，Linux 的 jlink 用
+    Windows JDK 的 jmods 做執行環境 + `.bat` 啟動）。JDK 用 Temurin 21.0.13.1（兩平台同版）。
+  - 驗證：Linux 視窗版開檔、繪圖、讀數正常；Windows 版在 Wine（Docker）裡無視窗繪圖讀數與 Linux 相同，
+    視窗版也能開。點擊 / 播放沒有自動測（這台沒有模擬輸入的工具），**要你在 Windows 實機測**。
 
 ## 結論
 - 影像處理與 AI（超分、補幀、降噪、DDE、色盤）可以做到**比手機好**：電腦 GPU 可即時跑大模型。
