@@ -193,6 +193,8 @@
     <string name="n_fusion_dumps_cleared">%1$d dump files deleted</string>
     <string name="wide_ai">AI colouring (test)</string>
     <string name="wide_ai_hint">Network aligns thermal to camera view at 4×. Replaces Thermal SR.</string>
+    <string name="wide_ai_align">AI align + SR</string>
+    <string name="wide_ai_align_hint">Network corrects the thermal offset; Thermal SR still runs.</string>
     <string name="wide_ai_lag">Thermal delay</string>
     <string name="wide_ai_lag_hint">Pan the phone; set where outlines double least.</string>
     <string name="wide_ai_gpu">AI on the GPU (Vulkan)</string>

@@ -1153,8 +1153,8 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                     Checkbox(vm.wideAiAlign && !vm.wideAi,
                              onCheckedChange = { vm.wideAiAlign = it; if (it) vm.wideAi = false })
                     Column {
-                        Text("AI 對齊 + SR", color = FG, fontSize = 13.sp)
-                        Text("網路校正熱影像偏移，SR 照跑", color = DIM, fontSize = 10.sp)
+                        Text(stringResource(R.string.wide_ai_align), color = FG, fontSize = 13.sp)
+                        Text(stringResource(R.string.wide_ai_align_hint), color = DIM, fontSize = 10.sp)
                     }
                 }
                 if (vm.wideAi) {

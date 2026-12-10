@@ -192,6 +192,8 @@
     <string name="n_fusion_dumps_cleared">已刪除 %1$d 個除錯檔</string>
     <string name="wide_ai">AI 上色（測試）</string>
     <string name="wide_ai_hint">網路把熱影像對齊相機視角，畫成 4 倍解析度。取代 Thermal SR。</string>
+    <string name="wide_ai_align">AI 對齊 + SR</string>
+    <string name="wide_ai_align_hint">網路校正熱影像偏移，SR 照跑</string>
     <string name="wide_ai_lag">熱像延遲</string>
     <string name="wide_ai_lag_hint">平移手機，調到輪廓最不重影的位置。</string>
     <string name="wide_ai_gpu">AI 用 GPU（Vulkan）計算</string>

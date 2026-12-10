@@ -62,3 +62,6 @@ sr_train/checkpoints/
 # Snapdragon NPU files from android2/tools/qnn_prepare.py: Qualcomm's QAIRT libraries may
 # only be distributed inside an app (Qualcomm AI Stack License), never in this repo
 android2/app/qnn/
+
+# phone fusion dumps (real camera pictures): never in git
+fusion_dump_*.zip
