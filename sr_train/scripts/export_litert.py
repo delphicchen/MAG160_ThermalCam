@@ -5,15 +5,19 @@ NPU probe (android2/PLAN_NPU_SR.md, stage 0).
 
 Rebuilt from the ncnn files themselves (same parser as ncnn_to_pth.py), so the .tflite is
 exactly what ships: SRVGGNetCompact, convs + PReLU, pixel shuffle ×4, plus the current frame
-(channel 0) upsampled nearest, clamped to [0, 1]. The app's range guard is not in the graph
-(it runs after, on the output). The NPU wants static shapes and channels-last: input
-1×H×W×F (F frames, newest first), output 1×4H×4W×1.
+(channel 0) upsampled nearest. Not clamped: the [0, 1] clamp lowers to RELU_0_TO_1, which
+MediaTek's NPU compiler does not take (test13: every model failed to compile with CPU
+fallback off), and the app clamps anyway, with the range guard, after the network. The NPU
+wants static shapes and channels-last: input 1×H×W×F (F frames, newest first), output
+1×4H×4W×1 — one model per frame shape, portrait and landscape.
 
-Writes, for each --size:
-    thermal_sr_<H>x<W>_fp32.tflite    (an NPU may still run it in fp16)
-    thermal_sr_<H>x<W>_a8w8.tflite    static int8, calibrated on real MAG160 frames
-    thermal_sr_<H>x<W>_a16w8.tflite   int16 activations, int8 weights
-    thermal_sr_<H>x<W>.json           each model's I/O type and quantization (scale, zero
+Sizes are W×H, the app's convention (thermal_160x120 is the landscape MAG160 frame). Writes,
+for each --size:
+    thermal_sr_<W>x<H>_fp32.tflite    (an NPU may still run it in fp16)
+and for each --quant size also
+    thermal_sr_<W>x<H>_a8w8.tflite    static int8, calibrated on real MAG160 frames
+    thermal_sr_<W>x<H>_a16w8.tflite   int16 activations, int8 weights
+    thermal_sr_<W>x<H>.json           each model's I/O type and quantization (scale, zero
                                       point): the quantized ones take and give integers
 and checks each on the LiteRT CPU interpreter against the PyTorch rebuild (real frames held
 out of the calibration), in 8-bit levels.
@@ -106,13 +110,13 @@ class ThermalSR(nn.Module):
                 y = self.acts[i](y)
         y = F.pixel_shuffle(y, self.scale)
         y = y + F.interpolate(x[:, :1], scale_factor=self.scale, mode='nearest')
-        return y.clamp(0, 1).permute(0, 2, 3, 1)  # (1, 4H, 4W, 1)
+        return y.permute(0, 2, 3, 1)            # (1, 4H, 4W, 1), not clamped (see the top)
 
 
 def real_inputs(dirs, h, w, nf):
     """Real MAG160 fields from fusion dumps as the app feeds SR: each burst frame with the
-    ones before it (oldest repeated), 0..1 over the current frame's 1–99 % range,
-    landscape (portrait transposed)."""
+    ones before it (oldest repeated), 0..1 over the current frame's 1–99 % range, turned
+    to h × w (a frame of the other orientation transposed)."""
     out = []
     for d in dirs:
         for js in sorted(glob.glob(f'{d}/**/fd_*_0.json', recursive=True)):
@@ -124,7 +128,7 @@ def real_inputs(dirs, h, w, nf):
                     break
                 j = json.load(open(f'{stem}_{k}.json'))
                 a = np.fromfile(f, np.float32).reshape(j['thermal_h'], j['thermal_w'])
-                fr.append(a.T if a.shape[0] > a.shape[1] else a)
+                fr.append(a.T if a.T.shape == (h, w) and a.shape != (h, w) else a)
             for k in range(len(fr)):
                 if fr[k].shape != (h, w):
                     continue
@@ -140,7 +144,8 @@ def main():
     ap.add_argument('--bin', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--calib', nargs='+', required=True, help='fusion dump dirs (real frames)')
-    ap.add_argument('--size', nargs='+', default=['120x160'], help='HxW, landscape')
+    ap.add_argument('--size', nargs='+', default=['160x120', '120x160'], help='WxH, as the app names them')
+    ap.add_argument('--quant', nargs='*', default=['160x120'], help='sizes also given int8 / int16 models')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
 
@@ -152,7 +157,7 @@ def main():
     print(f'{len(m.convs)} convs, {m.frames} frames, {sum(p.numel() for p in m.parameters()):,} params')
 
     for size in a.size:
-        h, w = map(int, size.split('x'))
+        w, h = map(int, size.split('x'))
         data = real_inputs(a.calib, h, w, m.frames)
         rng = np.random.default_rng(0)
         rng.shuffle(data)
@@ -161,7 +166,8 @@ def main():
         if len(test) < 8 or len(cal) < 50:
             raise SystemExit('not enough real frames of this size')
 
-        base = os.path.join(a.out, f'thermal_sr_{h}x{w}')
+        base = os.path.join(a.out, f'thermal_sr_{w}x{h}')
+        kinds = ('fp32', 'a8w8', 'a16w8') if size in a.quant else ('fp32',)
         sample = torch.from_numpy(test[0])[None]
         litert_torch.convert(m, (sample,)).export(base + '_fp32.tflite')
 
@@ -171,6 +177,8 @@ def main():
         print('signature', sig_key, it.get_signature_list()[sig_key])
 
         for name, rcp in (('a8w8', recipe.static_wi8_ai8()), ('a16w8', recipe.static_wi8_ai16())):
+            if name not in kinds:
+                continue
             qt = quantizer.Quantizer(base + '_fp32.tflite')
             qt.load_quantization_recipe(rcp)
             cr = qt.calibrate({sig_key: [{in_name: x[None]} for x in cal]})
@@ -179,7 +187,7 @@ def main():
         with torch.no_grad():
             ref = [m(torch.from_numpy(x)[None]).numpy() for x in test]
         io = {}
-        for name in ('fp32', 'a8w8', 'a16w8'):
+        for name in kinds:
             p = f'{base}_{name}.tflite'
             run = Interpreter(model_path=p).get_signature_runner(sig_key)
             di = next(iter(run.get_input_details().values()))

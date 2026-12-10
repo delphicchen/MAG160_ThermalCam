@@ -2224,7 +2224,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                     ?: openSr(w, h)?.also {
                         ncnn?.close(); ncnn = it; ncnnSize = w to h
                         notice = str(R.string.n_ncnn_loaded,
-                                     (if (it.vulkan) "Vulkan" else "CPU") + " · " + str(srTierLabel(it.tier)))
+                                     srBackend(it) + " · " + str(srTierLabel(it.tier)))
                     }
                 if (u != null) {
                     val img = u.render(field, w, h, lo, hi, lut, history)
@@ -2336,12 +2336,14 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private fun noteSrTimings(u: NcnnUpscaler) {
         val t = u.lastTimings()
         for (i in 0..2) srMs[i] += STAGE_EMA * (t[i] - srMs[i])
-        srVulkan = u.vulkan
-        srLabel = "SR ${if (u.vulkan) "Vulkan" else "CPU"} · ${u.tier.name.lowercase()} · " +
+        srVulkan = u.vulkan && !u.npu
+        srLabel = "SR ${srBackend(u)} · ${u.tier.name.lowercase()} · " +
             (if (u.frames > 1) "${u.frames}-frame " else "${u.inChannels}-ch ") +
             (if (u.fromFiles) "imported" else "built-in")
         srFrame = true
     }
+
+    private fun srBackend(u: NcnnUpscaler) = if (u.npu) "NPU" else if (u.vulkan) "Vulkan" else "CPU"
 
     private var anime4k: Anime4kGpu? = null
     private var ncnn: NcnnUpscaler? = null
@@ -2690,12 +2692,13 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         srFrame = true
     }
 
-    /** The picked size's model, else the full one. */
+    /** The picked size's model, else the full one; the full one on the NPU when there is
+     *  one (PLAN_NPU_SR.md). */
     private fun openSr(w: Int, h: Int): NcnnUpscaler? {
         val ctx = getApplication<Application>()
         val tier = srTier
-        return NcnnUpscaler.open(ctx, w, h, tier)
-            ?: if (tier != SrTier.FULL) NcnnUpscaler.open(ctx, w, h, SrTier.FULL) else null
+        return NcnnUpscaler.open(ctx, w, h, tier, useNpu = true)
+            ?: if (tier != SrTier.FULL) NcnnUpscaler.open(ctx, w, h, SrTier.FULL, useNpu = true) else null
     }
 
     /** True when a converted model for the current frame size is present on the device. */

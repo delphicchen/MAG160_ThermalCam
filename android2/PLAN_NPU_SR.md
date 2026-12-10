@@ -35,6 +35,15 @@
   每一步即時寫入 `fusion_dump/bench_npu_*.txt`（萬一 vendor 函式庫讓 App 閃退，檔案留著最後一步）。
 - 驗收：使用者跑一次速度測試、分享 dump。
 
+### 階段 0 結果（test13，2026-12-10，MT6989 / Android 36）
+- NeuroPilot 載得到：LiteRT 回報 [NPU, CPU]，側載 APK 可用，手機端即時編譯可行。
+- 三個模型在禁止退回 CPU 時都「Failed to compile model」：圖尾的 clamp(0,1) 變成
+  RELU_0_TO_1，不在 MediaTek 編譯外掛的支援清單（LiteRT `vendors/mediatek/compiler/
+  compiler_plugin.cc` kSupportedOps）。
+- fp32 允許退回 CPU：建立 768 ms、中位 12.0 ms（ncnn Vulkan 40.4 ms，3.4 倍快），和 CPU fp32
+  差 mean 0.02 / max 0.2 階（NPU 跑 fp16）。LiteRT CPU fp32 428 ms，所以 12 ms 確實在 NPU。
+- 修正：模型拿掉 clamp（App 的後處理本來就夾 + range guard），另出直式 120×160 模型。
+
 ## 階段 1：接上畫面路徑（階段 0 成功才做）
 - SR 執行緒：NPU 優先，失敗自動退回 ncnn；debug 顯示與 dump 記錄走哪條路、耗時。
 - 尺寸：MAG160 橫 160×120；直式轉置後送同一個模型（或另編 120×160 版，看畫質）。
@@ -42,6 +51,17 @@
 - 範圍保護（range guard）沿用現行 C++ 的後處理。
 - 精度：預設 a16w8 或 fp32（看速度）；a8w8 掉約 1.6 階，視覺確認後再決定。
 - 文件：README 三處 changelog、THIRD_PARTY_NOTICES 加 LiteRT（Apache-2.0）。
+
+### 階段 1 實作（test14）
+- `LiteRtSr.kt`：行程內共用的 LiteRT 環境；每個畫面形狀（160×120、120×160）編譯一次、整個
+  行程保留（轉向不重編）；允許少數運算退回 CPU。
+- `NcnnUpscaler`：`open(..., useNpu)`，只對內建 full 模型；ncnn 照樣載入當退路。每個形狀
+  第一次用時在合成畫面上自我檢查：和 ncnn 差 ≤ 1.5 階、耗時 ≤ ncnn 的 0.9 倍，否則不用。
+  執行中 NPU 出錯就永久改回 ncnn。正規化、range guard、色盤仍走同一份 C++
+  （`nativePrepNhwc` / `nativePost`，和 `nativeRun` 共用 helper）。
+- 標籤：除錯資訊與載入提示顯示「SR NPU」；速度測試列出 App 的 NPU 判定（`LiteRtSr.verdicts`）
+  並在禁止退回 CPU 下重測新模型（含直式）。
+- 尚未：README changelog（正式版時）；使用者挑 medium / lite 時仍走 ncnn。
 
 ## 階段 2：之後
 - 對齊網路編碼器上 NPU（PLAN_NPU_ALIGN.md）；AI 上色要拆圖或重訓成純卷積版。

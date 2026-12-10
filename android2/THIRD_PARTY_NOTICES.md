@@ -46,6 +46,16 @@
   (`pipeline/NcnnUpscaler.kt`, `cpp/ncnn_upscaler.cpp`). Statically linked into
   `libmagviewer_ncnn.so`; only the arm64-v8a slice is kept.
 
+## LiteRT (Google AI Edge) and its MediaTek NPU runtime
+- Source: https://github.com/google-ai-edge/LiteRT — Maven `com.google.ai.edge.litert:litert`
+  and `litert-npu-runtime-mediatek`, 2.4.1
+- Copyright Google LLC — Apache License 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
+- Use: runs the thermal super-resolution model on a MediaTek NPU when the phone has one
+  (`pipeline/LiteRtSr.kt`, `pipeline/LiteRtSrProbe.kt`; android2/PLAN_NPU_SR.md). The
+  shipped `libLiteRt.so`, `liblitert_jni.so`, `libLiteRtDispatch_MediaTek.so` and
+  `libLiteRtCompilerPlugin_MediaTek.so` are unmodified. MediaTek's NeuroPilot libraries
+  they load are the phone's own and are not shipped.
+
 ## Thermal super-resolution model — weights and training data
 - Initialised from Real-ESRGAN's `realesr-general-x4v3` generator and
   `RealESRGAN_x4plus_netD` discriminator (https://github.com/xinntao/Real-ESRGAN,

@@ -14,14 +14,16 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Thermal SR on the NPU, stage 0 (android2/PLAN_NPU_SR.md): the end of the AI speed test.
+ * Thermal SR on the NPU (android2/PLAN_NPU_SR.md): the end of the AI speed test.
  *
  * The bundled v6 SR as LiteRT models (`assets/npu/`, made by sr_train/scripts/export_litert.py
- * from the app's own ncnn files): fp32, a16w8 and a8w8, fixed 1×120×160×3 (NHWC, frames newest
- * first) → 1×480×640×1. On one real MAG160 frame (`sr_test_in.f32`) it times the app's own
- * ncnn SR, LiteRT on the CPU (fp32: the reference) and each model on the NPU with the CPU
- * fallback off — so a model that does not fully go onto the NPU fails instead of quietly
- * running on the CPU — and compares every output with the reference, in 8-bit levels.
+ * from the app's own ncnn files), fixed 1×h×w×3 (NHWC, frames newest first) → 1×4h×4w×1: the
+ * landscape 160×120 as fp32, a16w8 and a8w8, the portrait 120×160 as fp32 (what the app runs
+ * on a turned picture). On one real MAG160 frame (`sr_test_in.f32`, landscape) it times the
+ * app's own ncnn SR, LiteRT on the CPU (fp32: the reference) and each model on the NPU with
+ * the CPU fallback off — so a model that does not fully go onto the NPU fails instead of
+ * quietly running partly on the CPU — and compares every output with the reference, in
+ * 8-bit levels. It also says what the app's own SR made of the NPU ([LiteRtSr.verdicts]).
  *
  * Render thread (the speed test's). Each line goes to [log] as soon as it is known: should
  * a vendor library take the app down, the lines before it are already saved.
@@ -32,7 +34,10 @@ object LiteRtSrProbe {
     private const val W = 160
     private const val F = 3
     private const val RUNS = 10
+    /** The CPU reference is slow (test13: 430 ms) and its time is not the point. */
+    private const val CPU_RUNS = 2
     private val NPU_MODELS = listOf("fp32", "a16w8", "a8w8")
+    private val FLOAT_IO = JSONObject("{\"dtype\":\"float32\",\"scale\":0,\"zero_point\":0}")
 
     fun run(ctx: Context, log: (String) -> Unit) {
         val soc = if (Build.VERSION.SDK_INT >= 31) ", SoC ${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else ""
@@ -46,33 +51,42 @@ object LiteRtSrProbe {
             log("NPU: needs Android 12 (API 31) or later — skipped")
             return
         }
-        val io = JSONObject(ctx.assets.open("$DIR/thermal_sr_${H}x$W.json").bufferedReader().use { it.readText() })
+        val io = JSONObject(ctx.assets.open("$DIR/thermal_sr_${W}x$H.json").bufferedReader().use { it.readText() })
         val libDir = ctx.applicationInfo.nativeLibraryDir
         val mtk = File(libDir).list()?.filter { it.startsWith("libLiteRt") }?.sorted()
-        val env = try {
-            Environment.create(mapOf(Environment.Option.DispatchLibraryDir to libDir,
-                                     Environment.Option.CompilerPluginLibraryDir to libDir))
-        } catch (e: Throwable) {
-            log("LiteRT environment FAILED ${e.javaClass.simpleName}: ${e.message}  (libs: $mtk)")
+        // the app's own environment (its SR may be using it): shared, not closed here
+        val env = LiteRtSr.environment(ctx) ?: run {
+            log("LiteRT environment FAILED (logcat has why)  (libs: $mtk)")
             return
         }
-        try {
-            log("LiteRT accelerators: ${runCatching { env.getAvailableAccelerators() }.getOrElse { "? ${it.message}" }}" +
-                "  (libs: $mtk)")
-            val ref = runOne(ctx, env, io, "fp32", Accelerator.CPU, true, input, null, log)
-            if (ref != null && ncnnLevels != null) {
-                var s = 0.0; var mx = 0f
-                for (i in ref.indices) { val d = abs(ref[i] * 255f - ncnnLevels[i]); s += d; if (d > mx) mx = d }
-                log("  app's ncnn SR vs LiteRT CPU fp32: mean %.2f max %.1f levels (ncnn has the range guard)"
-                    .format(s / ref.size, mx))
+        log("LiteRT accelerators: ${runCatching { env.getAvailableAccelerators() }.getOrElse { "? ${it.message}" }}" +
+            "  (libs: $mtk)")
+        log("App's Thermal SR on the NPU: " + LiteRtSr.verdicts.entries.joinToString("; ") { "${it.key} ${it.value}" }
+            .ifEmpty { "not tried yet (it is, with Thermal SR on and the full model)" })
+        val land = Model(W, H, io)
+        val ref = runOne(ctx, env, land, "fp32", Accelerator.CPU, true, input, null, log, CPU_RUNS)
+        if (ref != null && ncnnLevels != null) {
+            var s = 0.0; var mx = 0f
+            for (i in ref.indices) {
+                val d = abs(ref[i].coerceIn(0f, 1f) * 255f - ncnnLevels[i]); s += d; if (d > mx) mx = d
             }
-            for (m in NPU_MODELS) runOne(ctx, env, io, m, Accelerator.NPU, true, input, ref, log)
-            // whatever did not go fully onto the NPU: once more with the CPU taking the rest
-            runOne(ctx, env, io, "fp32", Accelerator.NPU, false, input, ref, log)
-        } finally {
-            runCatching { env.close() }
+            log("  app's ncnn SR vs LiteRT CPU fp32: mean %.2f max %.1f levels (ncnn has the range guard)"
+                .format(s / ref.size, mx))
         }
+        var failed = NPU_MODELS.count { runOne(ctx, env, land, it, Accelerator.NPU, true, input, ref, log) == null }
+        // the portrait model, the frame turned (what the app runs on a turned picture)
+        val port = Model(H, W, JSONObject().put("fp32", JSONObject().put("in", FLOAT_IO).put("out", FLOAT_IO)))
+        val turned = FloatArray(input.size).also { t ->
+            for (y in 0 until H) for (x in 0 until W) for (c in 0 until F) t[(x * H + y) * F + c] = input[(y * W + x) * F + c]
+        }
+        val pref = runOne(ctx, env, port, "fp32", Accelerator.CPU, true, turned, null, log, CPU_RUNS)
+        if (runOne(ctx, env, port, "fp32", Accelerator.NPU, true, turned, pref, log) == null) failed++
+        // whatever did not go fully onto the NPU: once more with the CPU taking the rest
+        if (failed > 0) runOne(ctx, env, land, "fp32", Accelerator.NPU, false, input, ref, log)
     }
+
+    /** One model file set: frame [w] × [h] and its I/O types (export_litert.py's json). */
+    private class Model(val w: Int, val h: Int, val io: JSONObject)
 
     /** The app's own SR (ncnn, Vulkan when there is a GPU) on the same frames; its output
      *  through an identity palette = levels 0..255, range guard included. */
@@ -99,16 +113,17 @@ object LiteRtSrProbe {
     }
 
     /** One model on one accelerator ([strict]: no CPU fallback): timings and the output (0..1). */
-    private fun runOne(ctx: Context, env: Environment, io: JSONObject, name: String, acc: Accelerator,
-                       strict: Boolean, input: FloatArray, ref: FloatArray?, log: (String) -> Unit): FloatArray? {
-        val tag = "$name on ${acc.name}${if (strict) "" else " + CPU fallback"}"
-        val q = io.getJSONObject(name)
+    private fun runOne(ctx: Context, env: Environment, m: Model, name: String, acc: Accelerator,
+                       strict: Boolean, input: FloatArray, ref: FloatArray?, log: (String) -> Unit,
+                       runs: Int = RUNS): FloatArray? {
+        val tag = "${m.w}x${m.h} $name on ${acc.name}${if (strict) "" else " + CPU fallback"}"
+        val q = m.io.getJSONObject(name)
         var model: CompiledModel? = null
         return try {
             val t0 = System.nanoTime()
             val opts = CompiledModel.Options(acc)
             if (strict && acc != Accelerator.CPU) opts.disableAutoFallbackToCpu()
-            model = CompiledModel.create(ctx.assets, "$DIR/thermal_sr_${H}x${W}_$name.tflite", opts, env)
+            model = CompiledModel.create(ctx.assets, "$DIR/thermal_sr_${m.w}x${m.h}_$name.tflite", opts, env)
             val createMs = ms(t0)
             val ins = model.createInputBuffers()
             val outs = model.createOutputBuffers()
@@ -117,7 +132,7 @@ object LiteRtSrProbe {
             model.run(ins, outs)
             val firstMs = ms(t1)
             var native = 0f
-            val times = FloatArray(RUNS) {
+            val times = FloatArray(runs) {
                 val t = System.nanoTime()
                 model.run(ins, outs)
                 native += model.lastNativeInferenceDurationNanoseconds / 1e6f
@@ -130,7 +145,7 @@ object LiteRtSrProbe {
                 " | vs CPU fp32: mean %.2f max %.1f levels".format(s / r.size, mx)
             } ?: ""
             log("$tag: create %.0f ms, first run %.1f ms, median %.1f ms (min %.1f, native avg %.1f)%s"
-                .format(createMs, firstMs, times[RUNS / 2], times[0], native / RUNS, diff))
+                .format(createMs, firstMs, times[runs / 2], times[0], native / runs, diff))
             ins.forEach { runCatching { it.close() } }
             outs.forEach { runCatching { it.close() } }
             out
