@@ -11,8 +11,11 @@
 #include <android/log.h>
 #include <jni.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "net.h"
 
@@ -119,6 +122,68 @@ Java_com_magnity_viewer_pipeline_NcnnAlignNet_nativeRun(
 
     // third: the match confidence (softmax peak); a net without one counts as sure
     jfloat out[3] = { outMat[0], outMat[1], outMat.total() >= 3 ? outMat[2] : 1.f };
+    env->SetFloatArrayRegion(jOut, 0, 3, out);
+    return JNI_TRUE;
+}
+
+// ── LiteRtAlign: the match after the NPU's encoders ──────────────────────────
+// ft (fh, fw, c) and fv (fh+2ry, fw+2rx, c), channels last, not normalised. As
+// SearchAlignNet.forward after its encoders: L2-normalise every cell, at each of the
+// (2ry+1)(2rx+1) shifts the mean over the fh×fw cells of ft·fv, × temp, softmax;
+// out = [Σp·dx/fw, Σp·dy/fh, max p]. ~3 M MACs.
+JNIEXPORT jboolean JNICALL
+Java_com_magnity_viewer_pipeline_LiteRtAlign_nativeMatch(
+        JNIEnv* env, jobject /*thiz*/,
+        jfloatArray jFt, jfloatArray jFv, jint fh, jint fw, jint ry, jint rx, jint c,
+        jfloat temp, jfloatArray jOut) {
+    const int vh = fh + 2 * ry, vw = fw + 2 * rx;
+    if (fh <= 0 || fw <= 0 || ry < 0 || rx < 0 || c <= 0 ||
+        env->GetArrayLength(jFt) < fh * fw * c || env->GetArrayLength(jFv) < vh * vw * c ||
+        env->GetArrayLength(jOut) < 3) {
+        LOGE("nativeMatch: arrays smaller than %dx%dx%d / %dx%dx%d", fh, fw, c, vh, vw, c);
+        return JNI_FALSE;
+    }
+    std::vector<float> ft(fh * fw * c), fv(vh * vw * c);
+    env->GetFloatArrayRegion(jFt, 0, fh * fw * c, ft.data());
+    env->GetFloatArrayRegion(jFv, 0, vh * vw * c, fv.data());
+    auto norm = [c](std::vector<float>& f) {
+        for (size_t o = 0; o < f.size(); o += c) {
+            float s = 0.f;
+            for (int k = 0; k < c; k++) s += f[o + k] * f[o + k];
+            const float inv = 1.f / std::max(std::sqrt(s), 1e-12f);
+            for (int k = 0; k < c; k++) f[o + k] *= inv;
+        }
+    };
+    norm(ft);
+    norm(fv);
+    const int ns = (2 * ry + 1) * (2 * rx + 1);
+    std::vector<float> sc(ns);
+    const float scale = temp / float(fh * fw);
+    for (int i = 0; i <= 2 * ry; i++) {
+        for (int j = 0; j <= 2 * rx; j++) {
+            float acc = 0.f;
+            for (int y = 0; y < fh; y++) {
+                const float* a = &ft[(y * fw) * c];
+                const float* b = &fv[((y + i) * vw + j) * c];
+                for (int n = 0; n < fw * c; n++) acc += a[n] * b[n];   // cells x..x+fw are contiguous
+            }
+            sc[i * (2 * rx + 1) + j] = acc * scale;
+        }
+    }
+    const float mx = *std::max_element(sc.begin(), sc.end());
+    double sum = 0.0;
+    for (float& v : sc) { v = std::exp(v - mx); sum += v; }
+    double dx = 0.0, dy = 0.0, peak = 0.0;
+    for (int i = 0; i <= 2 * ry; i++) {
+        for (int j = 0; j <= 2 * rx; j++) {
+            const double p = sc[i * (2 * rx + 1) + j] / sum;
+            dx += p * (j - rx);
+            dy += p * (i - ry);
+            peak = std::max(peak, p);
+        }
+    }
+    jfloat out[3] = { float(dx / fw), float(dy / fh), float(peak) };
+    if (!std::isfinite(out[0]) || !std::isfinite(out[1]) || !std::isfinite(out[2])) return JNI_FALSE;
     env->SetFloatArrayRegion(jOut, 0, 3, out);
     return JNI_TRUE;
 }

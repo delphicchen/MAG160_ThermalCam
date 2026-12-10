@@ -1,0 +1,15 @@
+{
+ "fh": 15,
+ "fw": 20,
+ "ry": 5,
+ "rx": 7,
+ "c": 64,
+ "temp": 39.03965377807617,
+ "arch": "search32d",
+ "it": 60000,
+ "t_input": "args_0",
+ "v_input": "args_1",
+ "ft_output": "output_0",
+ "fv_output": "output_1",
+ "signature": "serving_default"
+}

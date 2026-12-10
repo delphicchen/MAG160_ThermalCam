@@ -38,7 +38,9 @@ internal class LiteRtSr private constructor(
     /** One network run: [nhwc] in (h × w × frames, 0..1), the 4h × 4w output out (new array). */
     fun run(nhwc: FloatArray): FloatArray {
         ins[0].writeFloat(nhwc)
+        val t0 = System.nanoTime()
         model.run(ins, outs)
+        NpuClock.add(System.nanoTime() - t0)
         return outs[0].readFloat()
     }
 

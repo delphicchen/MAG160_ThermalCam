@@ -42,6 +42,7 @@ import com.magnity.viewer.pipeline.FusionCalibration
 import com.magnity.viewer.pipeline.ImageOps
 import com.magnity.viewer.pipeline.DetailEnhance
 import com.magnity.viewer.pipeline.NcnnAlignNet
+import com.magnity.viewer.pipeline.LiteRtAlign
 import com.magnity.viewer.pipeline.LiteRtSrProbe
 import com.magnity.viewer.pipeline.NcnnGuidedSr
 import com.magnity.viewer.pipeline.NcnnUpscaler
@@ -123,16 +124,27 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         private const val ALIGN_GAIN = 0.3f
         /** Gain across the parallax line: calibration error does not move with the scene. */
         private const val ALIGN_OFF_GAIN = 0.05f
-        /** Confidence (softmax peak over 165 shifts) for no update / full gain: a blank
-         *  visible gives ≈ 0.06, matched scenes 0.1–0.8 (align_v3 on the phone dumps). */
-        private const val ALIGN_CONF_LO = 0.05f
-        private const val ALIGN_CONF_HI = 0.2f
+        /** Confidence (softmax peak over 165 shifts): below LO no update, full gain from HI,
+         *  and a lock is only taken from ACQ. search32d on the phone dumps: a blank visible
+         *  ≤ 0.09, another burst's visible (a wrong match) median 0.18, max 0.27; matched
+         *  scenes 0.5–0.8. 2.16 updated from 0.05, so close-up false matches (0.07–0.10)
+         *  drove the distance to the 0.4 m limit; a probe at ∞ in a close-up found the
+         *  background at ~0.2 (fusion_train/scripts/sim_ranging.py). */
+        private const val ALIGN_CONF_LO = 0.2f
+        private const val ALIGN_CONF_HI = 0.45f
+        private const val ALIGN_CONF_ACQ = 0.4f
         /** Answers in a row below ALIGN_CONF_LO (~5 s) before the image distance is dropped. */
         private const val ALIGN_LOST = 65
         /** Image ranging: nearest 0.4 m — nearer, the thermal footprint leaves the visible
-         *  frame (MAG160 on the 14T Pro); the off-line offset within ±0.05 of the frame. */
+         *  frame (MAG160 on the 14T Pro). */
         private const val IMG_MAX_INVZ = 2.5f
-        private const val ALIGN_OFF_MAX = 0.05f
+        /** The cross-line correction c0 + c1·(1/Z) (frame fractions; c1 per m⁻¹): a parallax
+         *  line fitted from two calibrated distances can be tilted, and its error across the
+         *  line grows as the object comes closer — 2.16's fixed ±0.05 ran out close up. */
+        private const val ALIGN_C0_MAX = 0.05f
+        private const val ALIGN_C1_MAX = 0.04f
+        /** Per unmatched answer, the cross-line correction fades (half in ~65 answers, ~5 s). */
+        private const val ALIGN_DECAY = 0.989f
         /** Unmatched answers per probe step, and the 1/Z the probe steps through: the net
          *  sees ±1.6 m⁻¹ around where it looks, so 0.8 apart leaves no gap. */
         private const val ALIGN_SCAN = 8
@@ -1454,7 +1466,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val aj = if (gd == null && wideAiAlign) alignLast else null
         val alIn = aj?.let { it.t.copyOf() to it.v.copyOf() }
         val al = if (aj == null) "" else
-            ",\"align\":{\"pred\":[${alignPred[0]},${alignPred[1]}],\"off\":[$alignOffX,$alignOffY]," +
+            ",\"align\":{\"pred\":[${alignPred[0]},${alignPred[1]}],\"off\":[${alignOffXAt(aj.invZ)},${alignOffYAt(aj.invZ)}]," +
+                "\"c0\":$alignC0,\"c1\":$alignC1,\"lock\":$alignLock,\"npu\":$alignOnNpu," +
                 "\"conf\":$alignConf,\"img_invz\":${imgInvZ},\"src_invz\":${sourceInvZ()},\"job_invz\":${aj.invZ}," +
                 "\"transpose\":$alignTransposed,\"bad\":$alignBad,\"v_size\":[${NcnnAlignNet.V_W},${NcnnAlignNet.V_H}]," +
                 "\"ms\":${aj.ms},\"frames\":${aj.frames}}"
@@ -1620,7 +1633,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         // AI 對齊: the image distance is already in invZ; add the off-line offset
         val baseReg = gd?.reg ?: registration(invZ)
         val ranging = gd == null && imageRanging()
-        val reg = if (ranging) baseReg.copy(dx = baseReg.dx + alignOffX, dy = baseReg.dy + alignOffY)
+        val reg = if (ranging) baseReg.copy(dx = baseReg.dx + alignOffXAt(invZ), dy = baseReg.dy + alignOffYAt(invZ))
         else baseReg
         lastFuse = Triple(fr, reg, invZ)
         val wide = fusionMode == Fusion.Mode.SEARCH
@@ -1695,7 +1708,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         streamGen++
         runCatching { renderExec.execute { anime4k?.close(); ncnn?.close(); guided?.close() } }
         renderExec.shutdown()
-        runCatching { alignExec.execute { alignNet?.close(); alignNet = null } }
+        runCatching { alignExec.execute { alignNet?.close(); alignNet = null; alignNpu?.close(); alignNpu = null } }
         alignExec.shutdown()
         presentExec.shutdownNow()
         runCatching { sdk.close() }
@@ -2142,8 +2155,10 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         // AI 對齊: update the image distance / offset; SR still runs in render() below.
         // Leaving the mode drops both — the next entry starts from the distance source
         if (gd == null && imageRanging()) alignRender(p)
-        else if (imgInvZ != null || alignOffX != 0f || alignOffY != 0f || alignInFlight != null) {
-            imgInvZ = null; alignOffX = 0f; alignOffY = 0f; alignLow = 0; alignProbe = null
+        else if (imgInvZ != null || alignOffX != 0f || alignOffY != 0f || alignC0 != 0f || alignC1 != 0f ||
+                 alignInFlight != null) {
+            imgInvZ = null; alignOffX = 0f; alignOffY = 0f; alignC0 = 0f; alignC1 = 0f
+            alignLow = 0; alignProbe = null; alignLock = false
             // an answer still on its way belongs to the old run: dropped when it lands
             if (alignInFlight?.let { alignDone.compareAndSet(it, null) } == true) alignInFlight = null
             alignGen++
@@ -2277,7 +2292,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     // previous one (the path: render thread; the change: processing loop)
     private var renderPath = ""
     /** CPU / GPU load for the debug overlay (sampled ≤ 1/s, render thread only). */
-    private val systemLoad = SystemLoad()
+    private val systemLoad = SystemLoad(app)
     private var prevRaw: FloatArray? = null
     private var frameDiffC = 0f
 
@@ -2354,14 +2369,38 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     // AI 對齊 (approach A) + image ranging; SR still runs. Closed loop: the net measures
     // what is still off against the registration in effect. Along the calibration's
     // parallax line that moves [imgInvZ] — the image's own distance, which then replaces
-    // the focus reading; across it [alignOffX]/[alignOffY] (calibration error, slow).
+    // the focus reading; across it [alignC0] + [alignC1]·(1/Z) (calibration error, slow).
     // The net itself runs on [alignExec]; the loop's state stays on the render thread.
     /** Align thread only. */
     private var alignNet: NcnnAlignNet? = null
+    /** Align thread only: the encoders on the NPU once they passed [LiteRtAlign.compare]
+     *  against [alignNet] (which stays loaded to fall back on); tried once per process. */
+    private var alignNpu: LiteRtAlign? = null
+    private var alignNpuTried = false
+    /** The answers come from the NPU (Debug overlay, fusion dump). */
+    @Volatile private var alignOnNpu = false
     @Volatile private var alignFailed = false
     /** 1/Z from the image (m⁻¹); null = no lock, the distance source rules. */
     @Volatile private var imgInvZ: Float? = null
+    /** The 2-D correction when the calibration has no parallax line (one distance). */
     private var alignOffX = 0f; private var alignOffY = 0f
+    /** Across the parallax line, along its normal: c0 + c1·(1/Z), fitted as answers come in. */
+    private var alignC0 = 0f; private var alignC1 = 0f
+    /** A match was taken (≥ [ALIGN_CONF_ACQ]) and holds (≥ [ALIGN_CONF_LO]); lost after
+     *  [ALIGN_SCAN] unmatched answers. */
+    private var alignLock = false
+
+    /** The parallax line's unit normal, (−ky, kx)/|k|; zero without a line. */
+    private fun alignNormal(): Pair<Float, Float> {
+        val f = calibFit
+        val kk = f.kx * f.kx + f.ky * f.ky
+        if (!f.usable || kk <= 1e-6f) return 0f to 0f
+        val l = kotlin.math.sqrt(kk)
+        return -f.ky / l to f.kx / l
+    }
+    /** The AI 對齊 correction added to the calibration's registration at [invZ]. */
+    private fun alignOffXAt(invZ: Float) = alignOffX + alignNormal().first * (alignC0 + alignC1 * invZ)
+    private fun alignOffYAt(invZ: Float) = alignOffY + alignNormal().second * (alignC0 + alignC1 * invZ)
     /** Where the net looks while nothing matches (1/Z off [ALIGN_LADDER]); null = at the overlay. */
     private var alignProbe: Float? = null
 
@@ -2477,7 +2516,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
      * AI 對齊 + image ranging (approach A): runs the net on the thermal frame and a visible
      * search window around where the overlay is drawn now, turns what is still off into
      * registration units and splits it: along the calibration's parallax line it moves
-     * [imgInvZ] (the distance), across it [alignOffX]/[alignOffY]; gain by confidence.
+     * [imgInvZ] (the distance), across it [alignC0] + [alignC1]·(1/Z); gain by confidence.
      * The existing render() / Thermal SR / frame interp are unaffected.
      *
      * Render thread. The net runs on [alignExec]: this frame uses the answer that came in
@@ -2499,7 +2538,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         // While nothing matches it sits at a probe distance instead (see the scan below);
         // never nearer than IMG_MAX_INVZ — a focus reading of ~10 cm put it off the frame (test9)
         val invZ = (alignProbe ?: currentInvZ()).coerceIn(0f, IMG_MAX_INVZ)
-        val reg = registration(invZ).let { it.copy(dx = it.dx + alignOffX, dy = it.dy + alignOffY) }
+        val reg = registration(invZ).let { it.copy(dx = it.dx + alignOffXAt(invZ), dy = it.dy + alignOffYAt(invZ)) }
         val rot = fusionRotation
         val lw = fr.width; val lh = fr.height
         val uw = if (rot == 90 || rot == 270) lh else lw
@@ -2542,8 +2581,17 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     /** Align thread: run the net on [j] and hand it back through [alignDone]. */
     private fun alignRun(j: AlignJob) {
         try {
-            val net = alignNet ?: NcnnAlignNet.open(getApplication<Application>())?.also { alignNet = it }
+            val ctx = getApplication<Application>()
+            val net = alignNet ?: NcnnAlignNet.open(ctx)?.also { alignNet = it }
             if (net == null) { alignFailed = true; return }
+            if (!alignNpuTried) { alignNpuTried = true; alignNpu = alignNpuCheck(ctx, net) }
+            alignNpu?.let { npu ->
+                val r = runCatching { npu.run(j.t, j.v) }.onFailure { Log.e(TAG, "align NPU failed", it) }.getOrNull()
+                if (r != null) { r.copyInto(j.out); j.ok = true; j.ms = npu.lastMs(); return }
+                // a failure in use: ncnn from now on (this answer too)
+                LiteRtAlign.verdict = "dropped — failed while in use; ncnn since"
+                npu.close(); alignNpu = null; alignOnNpu = false
+            }
             val r = net.run(j.t, j.v)
             if (r != null) { r.copyInto(j.out); j.ok = true }
             j.ms = net.lastMs()
@@ -2552,6 +2600,28 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         } finally {
             alignDone.set(j)
         }
+    }
+
+    /** Align thread: the NPU encoders when this phone has them and they agree with ncnn
+     *  ([LiteRtAlign.compare]: same answer, faster), else null; the verdict goes to the AI
+     *  speed test. Compiling and the check take about a second, once per process. */
+    private fun alignNpuCheck(ctx: Context, net: NcnnAlignNet): LiteRtAlign? {
+        var why = ""
+        val npu = LiteRtAlign.open(ctx) { why = it } ?: run {
+            LiteRtAlign.verdict = "not used — $why"; return null
+        }
+        var note = ""
+        val refused = runCatching { LiteRtAlign.compare(npu, net) { note = it } }.getOrElse { "check failed: ${it.message}" }
+        if (refused != null) {
+            npu.close()
+            LiteRtAlign.verdict = "not used — $refused ($note)"
+            Log.w(TAG, "align on the NPU: $refused ($note)")
+            return null
+        }
+        LiteRtAlign.verdict = "in use — $note"
+        Log.i(TAG, "align on the NPU: $note")
+        alignOnNpu = true
+        return npu
     }
 
     /** Render thread: one answer of the net into the image distance and the offset. */
@@ -2570,13 +2640,18 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         if (fusionAligning) return                     // the sliders rule while aligning
         // nothing matched: hold what is drawn, and look at other distances in turn — the
         // focus reading the loop starts from can be far off. Long enough → the source's again
-        if (c < ALIGN_CONF_LO) {
+        // a lock is taken only from ALIGN_CONF_ACQ (a wrong match reaches ~0.27) and kept
+        // down to ALIGN_CONF_LO; while nothing matches the cross-line correction fades
+        if (c < (if (alignLock) ALIGN_CONF_LO else ALIGN_CONF_ACQ)) {
             if (++alignLow >= ALIGN_LOST) imgInvZ = null
+            if (alignLow >= ALIGN_SCAN) alignLock = false
             if (alignLow % ALIGN_SCAN == 0)
                 alignProbe = ALIGN_LADDER[(alignLow / ALIGN_SCAN - 1) % ALIGN_LADDER.size]
+            alignC0 *= ALIGN_DECAY; alignC1 *= ALIGN_DECAY
+            alignOffX *= ALIGN_DECAY; alignOffY *= ALIGN_DECAY
             return
         }
-        alignLow = 0; alignProbe = null
+        alignLow = 0; alignProbe = null; alignLock = true
         val g = ALIGN_GAIN * ((c - ALIGN_CONF_LO) / (ALIGN_CONF_HI - ALIGN_CONF_LO)).coerceIn(0f, 1f)
         val f = calibFit
         val kk = f.kx * f.kx + f.ky * f.ky
@@ -2584,9 +2659,14 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             // parallax is linear in 1/Z along (kx, ky): that part of the residual is distance
             val du = (px * f.kx + py * f.ky) / kk
             imgInvZ = (invZ + g * du).coerceIn(0f, IMG_MAX_INVZ)
+            // across it: calibration error, c0 + c1·(1/Z) along the normal — NLMS on [1, 1/Z],
+            // so close up (large 1/Z) mostly the slope learns, far off the constant
+            val (nx, ny) = alignNormal()
+            val e = px * nx + py * ny
             val go = g / ALIGN_GAIN * ALIGN_OFF_GAIN
-            alignOffX = (alignOffX + go * (px - f.kx * du)).coerceIn(-ALIGN_OFF_MAX, ALIGN_OFF_MAX)
-            alignOffY = (alignOffY + go * (py - f.ky * du)).coerceIn(-ALIGN_OFF_MAX, ALIGN_OFF_MAX)
+            val w = 1f + invZ * invZ
+            alignC0 = (alignC0 + go * e / w).coerceIn(-ALIGN_C0_MAX, ALIGN_C0_MAX)
+            alignC1 = (alignC1 + go * e * invZ / w).coerceIn(-ALIGN_C1_MAX, ALIGN_C1_MAX)
         } else {
             // a single calibrated distance: no parallax line, a plain 2-D correction
             alignOffX = (alignOffX + g * px).coerceIn(-lim / z, lim / z)
@@ -2887,6 +2967,11 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 .append("\nnet %.1f · pre %.1f · post %.1f ms".format(srMs[1], srMs[0], srMs[2]))
         }
         interpNote.takeIf { it.isNotEmpty() }?.let { sb.append("\n").append(it) }
+        // AI 對齊: where its net runs, its time per answer, how sure the last one was
+        if (wideAiAlign) alignLast?.let { j ->
+            sb.append("\nalign ${if (alignOnNpu) "NPU" else "CPU"} %.1f ms · conf %.2f${if (alignLock) " · lock" else ""}"
+                .format(j.ms, alignConf))
+        }
         sb.append("\n").append(systemLoad.text())
         // this app's GPU share, from its own GPU stage time × frame rate: there whatever the
         // phone lets an app read (Vulkan SR: the net time; Anime4K: the upscale stage)
