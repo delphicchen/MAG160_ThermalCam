@@ -35,6 +35,11 @@ import java.util.zip.ZipInputStream
  *
  * Like [Anime4kGpu], inference runs on whatever thread calls [render]; ncnn has no
  * per-thread context of its own, and the ViewModel's render thread is the only caller.
+ *
+ * With an NPU ([open]'s `useNpu`; android2/PLAN_NPU_SR.md) the bundled full model runs there
+ * instead, through [LiteRtSr], when it passes a check the first time for its frame shape: it
+ * must draw what ncnn draws and be faster. The normalisation, range guard and palette stay
+ * here, and ncnn stays loaded: should the NPU fail on a frame, ncnn takes over for good.
  */
 class NcnnUpscaler private constructor() : AutoCloseable {
 
@@ -50,9 +55,24 @@ class NcnnUpscaler private constructor() : AutoCloseable {
     var tier = SrTier.FULL; private set
     private val timings = FloatArray(3)
     private var out = IntArray(0)
+    /** The NPU model, when this upscaler runs on it ([npu]); its frame shape. */
+    private var npuSr: LiteRtSr? = null
+    private var npuW = 0
+    private var npuH = 0
+    private var nhwc = FloatArray(0)
+    private var npuNetMs = 0f
+    private var lastOnNpu = false
+    /** The network runs on the NPU (LiteRT), not ncnn. */
+    val npu: Boolean get() = npuSr != null
 
     companion object {
         private const val TAG = "MagViewer"
+        /** The NPU check: at most this far from ncnn, mean 8-bit levels, and at most this
+         *  share of ncnn's time per frame. The NPU runs v7 and ncnn v6, so the two differ
+         *  by the models too: 0.77 levels on the check's frames in PyTorch (v6 against v6 on
+         *  the NPU was 0.03 in test14). A broken NPU result is tens of levels off. */
+        private const val NPU_MAX_DIFF = 2.5f
+        private const val NPU_MAX_TIME_SHARE = 0.9f
 
         init {
             System.loadLibrary("magviewer_ncnn")
@@ -116,9 +136,11 @@ class NcnnUpscaler private constructor() : AutoCloseable {
          * Null when no model of [tier] is installed (not even a bundled one). A file pushed
          * into the external dir wins over a bundled asset, so a bundled model can be
          * overridden for testing without rebuilding; an imported model for another frame
-         * size comes last.
+         * size comes last. [useNpu]: run the bundled full model on the NPU when there is
+         * one and it passes the check (see the class doc).
          */
-        fun open(ctx: Context, w: Int, h: Int, tier: SrTier = SrTier.FULL): NcnnUpscaler? {
+        fun open(ctx: Context, w: Int, h: Int, tier: SrTier = SrTier.FULL,
+                 useNpu: Boolean = false): NcnnUpscaler? {
             var (p, b) = modelFiles(ctx, w, h, tier)
             var fromFiles = p.isFile && b.isFile
             val asset = if (fromFiles) null else assetFor(ctx, tier, w, h)
@@ -152,6 +174,7 @@ class NcnnUpscaler private constructor() : AutoCloseable {
             Log.i(TAG, "ncnn model ${w}x$h (${asset?.first ?: p.name}): " +
                 (if (u.frames > 1) "${u.frames}-frame" else "${u.inChannels}-channel") +
                 " input, ${u.tier.name}")
+            if (useNpu && asset != null && u.tier == SrTier.FULL && u.frames > 1) u.attachNpu(ctx, w, h)
             return u
         }
     }
@@ -168,6 +191,55 @@ class NcnnUpscaler private constructor() : AutoCloseable {
         handle: Long, field: FloatArray, planes: Int, w: Int, h: Int, lo: Float, hi: Float,
         lut: IntArray, inChannels: Int, out: IntArray,
     ): Boolean
+    private external fun nativePrepNhwc(
+        handle: Long, field: FloatArray, planes: Int, w: Int, h: Int, lo: Float, hi: Float,
+        inChannels: Int, dst: FloatArray,
+    ): Boolean
+    private external fun nativePost(
+        handle: Long, net: FloatArray, w: Int, h: Int, lut: IntArray, out: IntArray,
+    ): Boolean
+
+    /**
+     * Run on the NPU from now on if [LiteRtSr] has a model for this frame shape and, the
+     * first time in this process, it passes on a made-up frame: within [NPU_MAX_DIFF] of
+     * ncnn and at most [NPU_MAX_TIME_SHARE] of its time per frame. Costs the compile (most
+     * of a second) and a few frames' time, once per shape.
+     */
+    private fun attachNpu(ctx: Context, w: Int, h: Int) {
+        val sr = LiteRtSr.obtain(ctx, w, h) ?: return
+        npuW = w; npuH = h
+        if (LiteRtSr.isAccepted(w, h)) { npuSr = sr; return }
+        try {
+            val planes = testFrames(w, h, frames)
+            val lut = IntArray(256) { it }
+            fun timed(): Float {
+                val t = System.nanoTime()
+                render(planes[0], w, h, 0f, 1f, lut, planes.drop(1))
+                return (System.nanoTime() - t) / 1e6f
+            }
+            timed()                                   // ncnn's first run builds its pipelines
+            val ncnnMs = FloatArray(3) { timed() }.sorted()[1]
+            val ref = out.copyOf()
+            npuSr = sr
+            timed()
+            check(lastOnNpu) { "the first run fell back to ncnn" }
+            val npuMs = FloatArray(3) { timed() }.sorted()[1]
+            check(lastOnNpu) { "a run fell back to ncnn" }
+            var sum = 0.0
+            for (i in ref.indices) sum += kotlin.math.abs((out[i] and 0xff) - (ref[i] and 0xff))
+            val diff = (sum / ref.size).toFloat()
+            val note = "%.1f ms vs ncnn %s %.1f ms a frame, %.2f levels apart"
+                .format(npuMs, if (vulkan) "Vulkan" else "CPU", ncnnMs, diff)
+            when {
+                diff > NPU_MAX_DIFF -> { npuSr = null; LiteRtSr.refuse(w, h, "draws differently: $note") }
+                npuMs > ncnnMs * NPU_MAX_TIME_SHARE -> { npuSr = null; LiteRtSr.refuse(w, h, "not faster: $note") }
+                else -> LiteRtSr.accept(w, h, note)
+            }
+        } catch (e: Throwable) {
+            npuSr = null
+            LiteRtSr.refuse(w, h, "check failed: ${e.message}")
+        }
+    }
 
     /** The current field and its history, packed for a multi-frame model (reused). */
     private var stack = FloatArray(0)
@@ -196,6 +268,25 @@ class NcnnUpscaler private constructor() : AutoCloseable {
             past.forEachIndexed { i, f -> f.copyInto(stack, (i + 1) * n, 0, n) }
             input = stack
         }
+        val sr = npuSr?.takeIf { w == npuW && h == npuH }
+        if (sr != null) {
+            try {
+                val ic = inChannels
+                if (nhwc.size != n * ic) nhwc = FloatArray(n * ic)
+                check(nativePrepNhwc(handle, input, 1 + past.size, w, h, lo, hi, ic, nhwc)) { "NPU input fill failed" }
+                val t0 = System.nanoTime()
+                val o = sr.run(nhwc)
+                npuNetMs = (System.nanoTime() - t0) / 1e6f
+                check(nativePost(handle, o, w, h, lut, out)) { "NPU output failed" }
+                lastOnNpu = true
+                return ArgbImage(out, ow, oh)
+            } catch (e: Throwable) {
+                Log.e(TAG, "Thermal SR on the NPU failed — ncnn from here on", e)
+                npuSr = null
+                LiteRtSr.refuse(w, h, "a run failed: ${e.message}")
+            }
+        }
+        lastOnNpu = false
         check(nativeRun(handle, input, 1 + past.size, w, h, lo, hi, lut, inChannels, out)) {
             "ncnn inference failed"
         }
@@ -205,11 +296,34 @@ class NcnnUpscaler private constructor() : AutoCloseable {
     /** The last [render]'s split in ms: input fill, network, palette + copy-out. */
     fun lastTimings(): FloatArray {
         if (handle != 0L) nativeTimings(handle, timings)
+        if (lastOnNpu) timings[1] = npuNetMs          // the native side only times ncnn's net
         return timings
     }
 
     override fun close() {
+        npuSr = null                                  // LiteRtSr keeps the compiled model
         if (handle != 0L) nativeRelease(handle)
+    }
+}
+
+/**
+ * A made-up thermal-looking scene for the NPU check, values 0..1: smooth warm blobs, a hard
+ * edge and a little fixed noise, [n] frames each shifted a pixel further (current first).
+ */
+private fun testFrames(w: Int, h: Int, n: Int): List<FloatArray> {
+    var seed = 12345
+    val noise = FloatArray(w * h) {
+        seed = seed * 1103515245 + 12345
+        ((seed ushr 16) and 0x7fff) / 32767f - 0.5f
+    }
+    return List(n) { f ->
+        FloatArray(w * h) { i ->
+            val x = i % w + f
+            val y = i / w
+            val v = 0.45f + 0.25f * kotlin.math.sin(x / 9f) * kotlin.math.cos(y / 13f) +
+                (if (x > w / 2 && y < h * 2 / 3) 0.2f else 0f) + 0.03f * noise[i]
+            v.coerceIn(0f, 1f)
+        }
     }
 }
 

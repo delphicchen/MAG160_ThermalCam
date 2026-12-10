@@ -40,11 +40,15 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -996,22 +1000,50 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
             Text(stringResource(R.string.mirror), color = FG)
         }
 
-        // how often the MIN / MAX / CTR / ROI numbers change: 2, 1 or 0.5 Hz
+        // how often the MIN / MAX / CTR / ROI numbers change: typed in Hz, 0.1 … 10
         Column {
             Text(stringResource(R.string.readout_rate), color = DIM, fontSize = 11.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf(500 to "2 Hz", 1000 to "1 Hz", 2000 to "0.5 Hz").forEach { (ms, label) ->
-                    Chip(label, vm.readoutMs == ms, Modifier.weight(1f)) { vm.readoutMs = ms }
+            fun shown() = "%.2f".format(java.util.Locale.ROOT, 1000f / vm.readoutMs.coerceAtLeast(1))
+                .trimEnd('0').trimEnd('.')
+            var hzText by remember { mutableStateOf(shown()) }
+            val hz = hzText.trim().replace(',', '.').toFloatOrNull()?.takeIf { it in 0.1f..10f }
+            val focus = LocalFocusManager.current
+            val keyboard = LocalSoftwareKeyboardController.current
+            // OK button as well as the IME's Done: some keyboards (friend's phone) show no Done
+            // on a number pad and Back leaves them up. A bad number falls back to the current rate.
+            val commit = {
+                hz?.let { vm.readoutMs = (1000f / it).roundToInt() }
+                hzText = shown()
+                focus.clearFocus()
+                keyboard?.hide()
+            }
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextField(value = hzText, singleLine = true, isError = hz == null,
+                          onValueChange = { t ->
+                              hzText = t
+                              t.trim().replace(',', '.').toFloatOrNull()?.takeIf { it in 0.1f..10f }
+                                  ?.let { vm.readoutMs = (1000f / it).roundToInt() }
+                          },
+                          suffix = { Text("Hz") },
+                          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal,
+                                                            imeAction = ImeAction.Done),
+                          keyboardActions = KeyboardActions(onDone = { commit() }),
+                          modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = { commit() },
+                               contentPadding = PaddingValues(horizontal = 12.dp)) {
+                    Text(stringResource(R.string.confirm), fontSize = 12.sp)
                 }
             }
-            Text(stringResource(R.string.readout_rate_hint), color = DIM, fontSize = 9.sp)
+            Text(stringResource(R.string.readout_rate_hint), color = if (hz == null) HOT else DIM,
+                 fontSize = 9.sp)
         }
         if (vm.canFocus) Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(vm.autoFocus, onCheckedChange = { vm.autoFocus = it })
                 Text(stringResource(R.string.auto_focus), color = FG)
             }
-            Text(stringResource(R.string.auto_focus_hint), color = DIM, fontSize = 9.sp)
+
         }
 
         HorizontalDivider(color = Color(0xFF30363D))
@@ -1108,6 +1140,50 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                     Chip(label, vm.fusionMode == m, Modifier.weight(1f)) { vm.fusionMode = m }
                 }
             }
+            if (vm.fusionMode == Fusion.Mode.SEARCH) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(vm.wideAi, onCheckedChange = { vm.wideAi = it; if (it) vm.wideAiAlign = false })
+                    Column {
+                        Text(stringResource(R.string.wide_ai), color = FG, fontSize = 13.sp)
+                        Text(stringResource(R.string.wide_ai_hint), color = DIM, fontSize = 10.sp)
+                    }
+                }
+                // AI 對齊 + SR (alignment net, approach A) — mutually exclusive with AI 上色
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(vm.wideAiAlign && !vm.wideAi,
+                             onCheckedChange = { vm.wideAiAlign = it; if (it) vm.wideAi = false })
+                    Column {
+                        Text(stringResource(R.string.wide_ai_align), color = FG, fontSize = 13.sp)
+                        Text(stringResource(R.string.wide_ai_align_hint), color = DIM, fontSize = 10.sp)
+                    }
+                }
+                if (vm.wideAi) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.wide_ai_lag), color = FG, fontSize = 13.sp,
+                             modifier = Modifier.weight(1f))
+                        Text("${vm.wideAiLagMs} ms", color = DIM, fontSize = 11.sp)
+                    }
+                    Slider(vm.wideAiLagMs.toFloat(),
+                           onValueChange = { vm.wideAiLagMs = (it / 10f).roundToInt() * 10 },
+                           valueRange = 0f..300f, steps = 29)
+                    Text(stringResource(R.string.wide_ai_lag_hint), color = DIM, fontSize = 10.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(vm.wideAiGpu, onCheckedChange = { vm.wideAiGpu = it })
+                        Column {
+                            Text(stringResource(R.string.wide_ai_gpu), color = FG, fontSize = 13.sp)
+                            Text(stringResource(R.string.wide_ai_gpu_hint), color = DIM, fontSize = 10.sp)
+                        }
+                    }
+                }
+                // C5: candidate lighter networks timed on this phone (PLAN_WIDE_COLORIZE.md)
+                OutlinedButton(onClick = { vm.requestGuidedBench() }, modifier = Modifier.fillMaxWidth(),
+                               contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(stringResource(R.string.guided_bench), fontSize = 12.sp)
+                }
+                if (vm.guidedBenchText.isNotEmpty()) {
+                    Text(vm.guidedBenchText, color = DIM, fontSize = 10.sp, lineHeight = 12.sp)
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(when (vm.fusionMode) {
                          Fusion.Mode.EDGES -> R.string.edge_strength
@@ -1141,6 +1217,38 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
             OutlinedButton(onClick = { vm.requestFusionDump() }, modifier = Modifier.fillMaxWidth(),
                            contentPadding = PaddingValues(horizontal = 8.dp)) {
                 Text(stringResource(R.string.fusion_dump, vm.fusionDumpCount), fontSize = 12.sp)
+            }
+            // send the dumps without adb: one zip to the share sheet; then clear them
+            val dumpCtx = LocalContext.current
+            val dumpScope = rememberCoroutineScope()
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(onClick = {
+                    dumpScope.launch {
+                        val zip = try {
+                            vm.zipFusionDumps()
+                        } catch (e: java.io.IOException) {
+                            vm.notice = dumpCtx.getString(R.string.n_fusion_dumps_failed, e.message ?: "")
+                            return@launch
+                        }
+                        if (zip == null) {
+                            vm.notice = dumpCtx.getString(R.string.n_fusion_dumps_none)
+                            return@launch
+                        }
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            dumpCtx, dumpCtx.packageName + ".files", zip)
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+                            .setType("application/zip")
+                            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        dumpCtx.startActivity(android.content.Intent.createChooser(send, zip.name))
+                    }
+                }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(stringResource(R.string.fusion_dumps_share), fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = { vm.clearFusionDumps() }, modifier = Modifier.weight(1f),
+                               contentPadding = PaddingValues(horizontal = 8.dp)) {
+                    Text(stringResource(R.string.fusion_dumps_clear), fontSize = 12.sp)
+                }
             }
 
             Text(stringResource(R.string.object_distance), color = DIM, fontSize = 11.sp)

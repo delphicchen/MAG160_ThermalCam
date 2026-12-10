@@ -9,6 +9,7 @@ import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.MeteringRectangle
+import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import androidx.annotation.OptIn
@@ -29,6 +30,7 @@ import androidx.lifecycle.LifecycleRegistry
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 /**
  * Phone (RGB) camera source for the thermal/visible sensor-fusion overlay.
@@ -55,10 +57,25 @@ class RgbCamera(private val context: Context) {
          *  The fusion overlay draws this box so you can see what the AF — and with it
          *  the AUTO object distance — is measuring. */
         const val AF_CENTER_FRAC = 0.2f
+        /** Frames kept for [nearest]: ~0.5 s at 30 fps. Each is its own array, so this
+         *  costs no copies. */
+        private const val RECENT_N = 16
+
+        /** A sensor timestamp on the System.nanoTime() clock. It runs on that clock or on
+         *  elapsedRealtimeNanos (SENSOR_INFO_TIMESTAMP_SOURCE); the nearer one is it. */
+        private fun captureNs(ts: Long): Long {
+            val now = System.nanoTime()
+            val real = SystemClock.elapsedRealtimeNanos()
+            val t = if (abs(ts - real) < abs(ts - now)) ts - (real - now) else ts
+            return if (ts <= 0L || abs(now - t) > 2_000_000_000L) now else t
+        }
     }
 
-    /** One luma frame in sensor orientation. `id` increments per frame (cache key). */
-    class LumaFrame(val data: ByteArray, val width: Int, val height: Int, val id: Long)
+    /** One luma frame in sensor orientation. `id` increments per frame (cache key); [tNs]
+     *  is when the sensor took it, on the System.nanoTime() clock (its arrival when the
+     *  image's own timestamp is unusable). */
+    class LumaFrame(val data: ByteArray, val width: Int, val height: Int, val id: Long,
+                    val tNs: Long = System.nanoTime())
 
     private class FusionLifecycle : LifecycleOwner {
         val registry = LifecycleRegistry(this)
@@ -74,6 +91,13 @@ class RgbCamera(private val context: Context) {
     @Volatile var running = false; private set
 
     fun latest(): LumaFrame? = latestFrame
+
+    private val recent = ArrayDeque<LumaFrame>()
+
+    /** Of the last [RECENT_N] frames, the one taken nearest to [tNs] (System.nanoTime()
+     *  clock): wide search's AI colouring pairs the thermal frame with the visible one of the
+     *  same moment, not the newest (PLAN_WIDE_COLORIZE.md, ghosting). */
+    fun nearest(tNs: Long): LumaFrame? = synchronized(recent) { recent.minByOrNull { abs(it.tNs - tNs) } }
 
     // Focus-distance reporting, read for the fusion distance source. Calibration
     // level is a static lens characteristic (0 UNCALIBRATED / 1 APPROXIMATE /
@@ -209,7 +233,13 @@ class RgbCamera(private val context: Context) {
                                 buf.get(out, y * w, w)
                             }
                         }
-                        latestFrame = LumaFrame(out, w, h, frameId.incrementAndGet())
+                        val fr = LumaFrame(out, w, h, frameId.incrementAndGet(),
+                                           captureNs(proxy.imageInfo.timestamp))
+                        latestFrame = fr
+                        synchronized(recent) {
+                            recent.addLast(fr)
+                            while (recent.size > RECENT_N) recent.removeFirst()
+                        }
                     } catch (e: Exception) {
                         Log.w(TAG, "luma extract failed", e)
                     } finally {
@@ -280,6 +310,7 @@ class RgbCamera(private val context: Context) {
         analysisExecutor?.shutdown()
         analysisExecutor = null
         latestFrame = null
+        synchronized(recent) { recent.clear() }
         focusDiopters = null
         afActive = false
         afScanning = false

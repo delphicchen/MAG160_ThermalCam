@@ -91,7 +91,7 @@ object Fusion {
         }
 
     /** Row part of the raw sensor index of upright (ux, uy); see [colPart]. */
-    private fun rowPart(uy: Int, rotation: Int, lw: Int, lh: Int) = when (rotation) {
+    internal fun rowPart(uy: Int, rotation: Int, lw: Int, lh: Int) = when (rotation) {
         90 -> uy
         180 -> (lh - 1 - uy) * lw
         270 -> lw - 1 - uy
@@ -99,7 +99,7 @@ object Fusion {
     }
 
     /** Column part: rowPart(uy) + colPart(ux) is the raw index for every rotation. */
-    private fun colPart(ux: Int, rotation: Int, lw: Int, lh: Int) = when (rotation) {
+    internal fun colPart(ux: Int, rotation: Int, lw: Int, lh: Int) = when (rotation) {
         90 -> (lh - 1 - ux) * lw
         180 -> lw - 1 - ux
         270 -> ux * lw
@@ -232,13 +232,16 @@ object Fusion {
      * @param strength  thermal opacity inside the footprint (0..1)
      * @param view      on-screen zoom around the footprint, 1 = the whole visible frame
      * @param reuse     buffer to compose into when it is the right size (reused per frame)
+     * @param alpha     per-pixel thermal coverage 0..255 (tw x th) scaling [strength] — AI
+     *                  colouring's ([NcnnGuidedSr]): where the thermal frame has no content
+     *                  the visible shows; null = full coverage
      * @return the composed frame + the footprint rect (normalized) for marker mapping
      */
     fun composeWide(
         thermal: IntArray, tw: Int, th: Int,
         luma: ByteArray, lw: Int, lh: Int,
         strength: Float, zoom: Float, dx: Float, dy: Float, rotation: Int,
-        view: Float = 1f, reuse: IntArray? = null,
+        view: Float = 1f, reuse: IntArray? = null, alpha: ByteArray? = null,
     ): WideResult {
         val uw = if (rotation == 90 || rotation == 270) lh else lw
         val uh = if (rotation == 90 || rotation == 270) lw else lh
@@ -310,9 +313,11 @@ object Fusion {
                     (0xFF shl 24) or (g shl 16) or (g shl 8) or g
                 } else {
                     val c = thermal[trow + txi]
-                    val r2 = ((1f - s) * g + s * ((c shr 16) and 0xFF)).toInt()
-                    val g2 = ((1f - s) * g + s * ((c shr 8) and 0xFF)).toInt()
-                    val b2 = ((1f - s) * g + s * (c and 0xFF)).toInt()
+                    val sa = if (alpha == null) s
+                             else s * (alpha[trow + txi].toInt() and 0xFF) * (1f / 255f)
+                    val r2 = ((1f - sa) * g + sa * ((c shr 16) and 0xFF)).toInt()
+                    val g2 = ((1f - sa) * g + sa * ((c shr 8) and 0xFF)).toInt()
+                    val b2 = ((1f - sa) * g + sa * (c and 0xFF)).toInt()
                     (0xFF shl 24) or (r2 shl 16) or (g2 shl 8) or b2
                 }
             }

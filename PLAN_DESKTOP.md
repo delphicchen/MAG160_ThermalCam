@@ -1,0 +1,96 @@
+# PLAN: MagViewer 電腦版（Windows + Linux）
+
+2026-12-10 使用者：要電腦版上位機，搬移手機版功能，兼容 Windows / Linux。
+本檔是計畫，尚未動工。
+
+## 結論
+- 影像處理與 AI（超分、補幀、降噪、DDE、色盤）可以做到**比手機好**：電腦 GPU 可即時跑大模型。
+- 最大的卡點是 **MAG160 的原廠 SDK**：手機版用的 `libcoresdk.so` 是從 MAG-Mx.apk 取出的 Android ARM
+  函式庫，電腦上不能用。電腦版要嘛向 Magnity 要 Windows / Linux SDK，要嘛走我們自己逆向的
+  管線（`magcam.py` / git `fe26271`），後者每次 FFC 後溫度會漂（當初在手機上移除的原因）。
+- 可見光融合要另外固定一顆 USB 鏡頭並重新校正；電腦鏡頭讀不到對焦距離，只靠 AI 影像測距。
+
+## 視窗框架：建議 Kotlin + Compose Desktop，不用 Qt
+
+| | Compose Desktop（建議） | PySide6（Qt / Python） | Qt C++ |
+|---|---|---|---|
+| 手機版程式沿用 | pipeline 約 1,700 行原封不動；ViewModel 的流程邏輯可抽出共用 | 全部改寫成 Python | 全部改寫成 C++ |
+| 之後手機版的更新 | 共用部分改一次兩邊都有 | 每次做兩遍 | 每次做兩遍 |
+| C++ / ncnn | 同一份 `cpp/*.cpp` 走 JNI | 另寫 Python 綁定，或用 ncnn 的 pip 版 | 直接用 |
+| 在這台 Linux 上出 Windows 版 | JAR 跨平台，只有小 DLL 用 MinGW 交叉編譯 | Docker + Wine + PyInstaller（有現成流程） | 要 MXE 交叉編 Qt，最麻煩 |
+| 介面元件 | 夠用（影像為主、疊圖、選單、對話框） | 最成熟（停駐視窗、表格、圖表） | 最成熟 |
+| 你自己改 | Kotlin，要靠我 | 你熟 | 難 |
+| 安裝檔大小（估） | 約 100 MB（含 JRE） | 約 150–300 MB（含 onnxruntime / OpenCV） | 約 60 MB |
+
+- **選 Compose 的主因**：這個 App 的價值在 pipeline 和流程邏輯（AI 對齊閉迴路、range guard、補幀排程…），
+  而它們還在快速演進。共用同一份程式，手機修一次電腦就有；用 Qt 等於永遠維護兩套。
+- **什麼情況改選 PySide6**：如果你想自己動手改電腦版，或只要「MAG160 看畫面＋測溫＋錄影」這種
+  精簡版。repo 的 `viewer.py`（約 830 行，自有管線）已經能在 Linux 上跑 MAG160，起步最快。
+- Qt C++ 不建議：全部重寫，在 Linux 上交叉編 Windows 版最麻煩，你也不好改。
+
+## 架構
+
+```
+android2/
+  app/            手機版（D0 不動，只讀它的原始碼）
+  desktop/        新：Compose Desktop App（同一個 Gradle 專案的 JVM 模組）
+    src/          Main.kt、主視窗、設定、各熱像儀 Source（JNA / libusb）
+    native/       桌面版 CMake：同一份 app/src/main/cpp/*.cpp → .so / .dll
+```
+- **共用 pipeline**：`desktop` 用 Gradle `srcDir` 引用 `app/.../pipeline/` 裡不依賴 Android 的檔案
+  （Fusion、FusionCalibration、ImageOps、Palettes、TemporalDenoise、FrameInterp、DetailEnhance），
+  用 include 清單挑檔，不搬檔、不改手機建置。
+- **共用流程邏輯（S1）**：`ViewerViewModel`（3,331 行，28 個 Android import）裡和平台無關的部分
+  抽成 `ThermalCore`，平台相關的經介面注入：`Prefs`、`ThermalSource`、`RgbSource`、`Assets`、`Log`。
+  這一步會動到手機版，排在 feature 分支合進 main 之後，並要手機回歸測試。
+- **原生**：`cpp/*.cpp` 目前用 AAssetManager 和 android/log。加一個小的 `asset_io.h`：Android 讀
+  asset，桌面讀檔；log 也同樣包一層。兩邊編同一份 .cpp。
+  ncnn 用官方 Linux 版，Windows 版用 MinGW 從原始碼編（含 Vulkan）；ncnn 執行時動態載入
+  `vulkan-1.dll` / `libvulkan.so`，沒有 Vulkan 就退回 CPU。
+- **畫面**：每幀把 ARGB 填進一張 Skia Bitmap 再畫；640×480 × 30 fps 綽綽有餘。
+
+## 各熱像儀在電腦上
+
+| 機種 | 手機版怎麼接 | 電腦版做法 | 狀態 |
+|---|---|---|---|
+| MAG160 | 原廠 `libcoresdk.so`（Android ARM） | A：Magnity 的 Windows / Linux SDK（JNA）；B：自有管線（`magcam.py` / `fe26271` 的 Kotlin 版，libusb） | **要你向 Magnity 索取電腦版 SDK**；沒有就走 B，FFC 後會漂 |
+| Tiny1C / Tiny1B | 廠商 Android AAR | 廠商 `SDK/Win_Linux/AC010_256_SDK_V2.0.2`（JNA） | SDK 在手上，內容待拆 |
+| Tiny2C | 廠商 Android AAR（ac020） | 要找電腦版 SDK | 待查 |
+| HIK 4117 | 我們自己寫的 USB 協定（1,285 行） | 同一份協定改走 libusb，大多可沿用 | Windows 要用 Zadig 換驅動 |
+| 高德 MobIR 2S | 廠商 Android AAR | 沒有電腦版 SDK | 不排 |
+
+- Windows 上凡是走 libusb 的機種，都要先用 Zadig 換成 WinUSB 驅動；換了之後原廠 Windows 軟體就
+  不能用那台，要換回去。安裝說明要寫清楚。Linux 用 udev 規則（repo 已有 `99-magnity-thermal.rules`）。
+
+## 打包（全部在這台 Linux 上做，不用 GitHub Actions）
+- **Linux**：`jpackage` 出 `.deb` 和 tar.gz。
+- **Windows**：免安裝 zip。
+  - JRE：用 Linux 的 `jlink` 配 Windows JDK 的 jmods（同版本）做出 Windows 執行環境。
+  - Compose 的 skiko 用 Windows 版 jar；原生 DLL 用 MinGW-w64 交叉編譯。
+  - 啟動器：小的 `.exe`（MinGW 編）或 `.bat`。
+  - 先用 Wine 跑冒煙測試，實際測試在你的 Windows 電腦上。
+
+## 階段
+
+| 階段 | 內容 | 驗收 |
+|---|---|---|
+| D0 | 骨架：`desktop` 模組、共用 pipeline、主視窗、**回放手機錄的檔案**（不需熱像儀、不需 SDK） | Linux 和 Windows 都能開檔、換色盤、看點溫 |
+| D1 | MAG160 即時影像：A 或 B 路線 | 兩個系統都能接 MAG160 即時看、測溫、FFC |
+| D2 | 原生庫：超分（可選 v6 / v7 / 大模型）、補幀、降噪；GPU 選擇 | 獨顯或內顯上即時跑，沒 GPU 自動退 CPU |
+| D3 | 錄影 / 回放、截圖；分析工具：剖面線、直方圖、多 ROI、CSV 匯出 | 電腦版強項，比手機好用 |
+| S1 | 抽 `ThermalCore`，手機與電腦共用流程邏輯 | 手機回歸測試通過 |
+| D4 | 其他熱像儀（依你手上的機器排序） | |
+| D5 | 可見光融合：USB 鏡頭擷取、校正精靈、AI 對齊、AI 上色、影像測距 | |
+
+- D0 先做「回放」是刻意的：不卡 SDK，就能把框架、共用 pipeline、兩個系統的打包全部跑通。
+
+## 風險
+- MAG160 電腦版 SDK 拿不到 → 走自有管線，溫度精度不如手機版。
+- Zadig 換驅動會影響原廠軟體，要寫清楚怎麼換回。
+- Compose Desktop 的停駐視窗、表格等進階元件較少，分析工具介面要自己刻。
+- Windows 版主要靠你實測，我這邊只能用 Wine 冒煙。
+
+## 待你決定
+1. 哪幾台熱像儀一定要支援（決定 D4 範圍與順序）。
+2. 能不能向 Magnity 要 MAG160 的 Windows / Linux SDK（決定 D1 走 A 還是 B）。
+3. 分支：建議從 `feature/fusion-guided-sr` 開 `feature/desktop`；S1 等兩邊都合進 main 再做。

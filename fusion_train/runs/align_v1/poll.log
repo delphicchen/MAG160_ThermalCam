@@ -1,0 +1,12 @@
+22:43 
+22:48 
+22:52 flir_aligned_val: 1013 pairs 640x512 (test) dropped {'off_size': 0}
+22:56 llvip_train: 4009 pairs 640x512 (train) dropped {'off_size': 0}
+23:00 llvip_train: 4009 pairs 640x512 (train) dropped {'off_size': 0}
+23:04 m3fd_train: 3325 pairs 640x480 (train) dropped {'small': 105, 'off_size': 120}
+23:08 it  2000 lr 9.57e-04 sup 0.0414 photo 0.0000 loss 0.0414 pred (ddx=0.017 ddy=-0.008) | 198s
+23:12 it  5000 lr 7.50e-04 sup 0.0201 photo 0.0000 loss 0.0202 pred (ddx=-0.010 ddy=-0.005) | 442s
+23:16 it  8000 lr 4.48e-04 sup 0.0131 photo 0.0000 loss 0.0131 pred (ddx=0.002 ddy=0.001) | 695s
+23:20 it 10500 lr 2.06e-04 sup 0.0131 photo 0.0000 loss 0.0131 pred (ddx=0.012 ddy=-0.005) | 910s
+23:24 it 13500 lr 2.45e-05 sup 0.0191 photo 0.0000 loss 0.0191 pred (ddx=0.006 ddy=-0.012) | 1167s
+23:29 RuntimeError: Expected all tensors to be on the same device, but got weight is on cuda:0, different from other tensors o

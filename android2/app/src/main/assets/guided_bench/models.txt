@@ -1,0 +1,11 @@
+# AI speed test (drawer): name|param|bin|stages — PLAN_WIDE_COLORIZE.md C5. 120x160 (MAG160 upright).
+# Each model on Vulkan (fp16) and the CPU; the CPU as the app runs it — fp32 on the big cores —
+# unless fp=16 / big=0; cpu=1: the CPU only (ncnn_guided_sr.cpp benchOne). top=N: also the N
+# slowest layers. S: the bundled model; S fp16: test5's CPU (fp16 arithmetic, all cores);
+# S int8: the same weights with the refinement body and output stage in int8, the rest fp32
+# (fusion_train/scripts/quantize_guided.py, ACIQ).
+S|guided/guided_120x160.param|guided/guided_120x160.bin|corr=193;f4=211;w1=225;w2=238;body=253;out=out0;cov=out1;top=8
+S fp16|guided/guided_120x160.param|guided/guided_120x160.bin|cpu=1;fp=16;big=0
+S all cores|guided/guided_120x160.param|guided/guided_120x160.bin|cpu=1;big=0
+S int8|guided_bench/S_int8_120x160.param|guided_bench/S_int8_120x160.bin|cpu=1;corr=193;f4=211;w1=225;w2=238;body=253;out=out0;cov=out1;top=8
+S int8 fp16|guided_bench/S_int8_120x160.param|guided_bench/S_int8_120x160.bin|cpu=1;fp=16

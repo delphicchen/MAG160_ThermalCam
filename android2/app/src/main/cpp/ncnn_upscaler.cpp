@@ -20,6 +20,10 @@
 // an edge but cannot draw a spot hotter or colder than anything the sensor read nearby —
 // the fake hot spot a thermal camera must not show. It removed ~95 % of them at no PSNR
 // or sharpness cost (sr_train/PLAN_V6.md; reference: sr_train/scripts/guard_eval.py, `b01`).
+//
+// The NPU path (LiteRtSr.kt, android2/PLAN_NPU_SR.md) runs the same network through LiteRT
+// instead: nativePrepNhwc and nativePost are this file's normalisation and range guard +
+// palette around it, so both paths draw the same picture.
 
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
@@ -48,6 +52,7 @@ struct Session {
     std::vector<float> gmin, gmax;  // range guard: the input's 3×3 min / max
     std::vector<int> tx0, tx1;      // range guard: bilinear column taps of the output
     std::vector<float> tfx;
+    std::vector<float> c0;          // NPU path: the normalised current field, for the guard
 };
 
 /** Range guard slack, in the network's 0..1 display units: 1 % of the colour bar. */
@@ -82,6 +87,50 @@ inline void tap4(int o, int n, int& i0, int& i1, float& f) {
     i0 = (int)s;
     i1 = i0 + (i0 < n - 1 ? 1 : 0);
     f = s - (float)i0;
+}
+
+/** (v - lo) / (hi - lo) clamped to 0..1, every [stride]-th float of [dst]. */
+inline void normalise(const float* src, int n, float lo, float inv, float* dst, int stride) {
+    for (int i = 0; i < n; i++) {
+        float t = (src[i] - lo) * inv;
+        dst[(size_t)i * stride] = t < 0.f ? 0.f : (t > 1.f ? 1.f : t);
+    }
+}
+
+/**
+ * Network output (0..1, 4× [w]×[h]; RGB models averaged) → ARGB through [lut], each pixel
+ * clamped by the range guard (see the top of the file) to the bilinearly upsampled 3×3
+ * min / max that [neighbourRange] left in the session.
+ */
+void guardPalette(Session* s, const float* o0, const float* o1, const float* o2, int w, int h,
+                  const jint* lut, jint* argb) {
+    const int ow = w * 4, oh = h * 4;
+    s->tx0.resize(ow);
+    s->tx1.resize(ow);
+    s->tfx.resize(ow);
+    for (int ox = 0; ox < ow; ox++) tap4(ox, w, s->tx0[ox], s->tx1[ox], s->tfx[ox]);
+    const float* gmn = s->gmin.data();
+    const float* gmx = s->gmax.data();
+    for (int oy = 0; oy < oh; oy++) {
+        int y0, y1;
+        float fy;
+        tap4(oy, h, y0, y1, fy);
+        const float* mn0 = gmn + y0 * w; const float* mn1 = gmn + y1 * w;
+        const float* mx0 = gmx + y0 * w; const float* mx1 = gmx + y1 * w;
+        for (int ox = 0; ox < ow; ox++) {
+            const int i = oy * ow + ox;
+            const int x0 = s->tx0[ox], x1 = s->tx1[ox];
+            const float fx = s->tfx[ox];
+            const float top = mx0[x0] + fx * (mx0[x1] - mx0[x0]);
+            const float vhi = top + fy * (mx1[x0] + fx * (mx1[x1] - mx1[x0]) - top) + GUARD_MARGIN;
+            const float bot = mn0[x0] + fx * (mn0[x1] - mn0[x0]);
+            const float vlo = bot + fy * (mn1[x0] + fx * (mn1[x1] - mn1[x0]) - bot) - GUARD_MARGIN;
+            float v = o1 ? (o0[i] + o1[i] + o2[i]) * (1.0f / 3.0f) : o0[i];
+            v = v > vhi ? vhi : (v < vlo ? vlo : v);
+            v = v < 0.f ? 0.f : (v > 1.f ? 1.f : v);
+            argb[i] = lut[(int)(v * 255.0f + 0.5f)];
+        }
+    }
 }
 
 }  // namespace
@@ -210,14 +259,7 @@ Java_com_magnity_viewer_pipeline_NcnnUpscaler_nativeRun(
 
     ncnn::Mat in(w, h, ic);
     const float inv = 1.0f / std::max(hi - lo, 1e-6f);
-    for (int c = 0; c < np; c++) {
-        const float* src = field + (size_t)c * n;
-        float* dst = in.channel(c);
-        for (int i = 0; i < n; i++) {
-            float t = (src[i] - lo) * inv;
-            dst[i] = t < 0.f ? 0.f : (t > 1.f ? 1.f : t);
-        }
-    }
+    for (int c = 0; c < np; c++) normalise(field + (size_t)c * n, n, lo, inv, in.channel(c), 1);
     const float* c0 = in.channel(0);
     for (int c = np; c < ic; c++) {       // first-release RGB: R = G = B; v6: no history yet
         std::copy(c0, c0 + n, static_cast<float*>(in.channel(c)));
@@ -253,39 +295,77 @@ Java_com_magnity_viewer_pipeline_NcnnUpscaler_nativeRun(
     const float* o0 = out.channel(0);
     const float* o1 = oc >= 3 ? static_cast<const float*>(out.channel(1)) : nullptr;
     const float* o2 = oc >= 3 ? static_cast<const float*>(out.channel(2)) : nullptr;
-    // range guard (see the top of the file): clamp to the upsampled 3×3 input min / max
-    s->tx0.resize(ow);
-    s->tx1.resize(ow);
-    s->tfx.resize(ow);
-    for (int ox = 0; ox < ow; ox++) tap4(ox, w, s->tx0[ox], s->tx1[ox], s->tfx[ox]);
-    const float* gmn = s->gmin.data();
-    const float* gmx = s->gmax.data();
-    for (int oy = 0; oy < oh; oy++) {
-        int y0, y1;
-        float fy;
-        tap4(oy, h, y0, y1, fy);
-        const float* mn0 = gmn + y0 * w; const float* mn1 = gmn + y1 * w;
-        const float* mx0 = gmx + y0 * w; const float* mx1 = gmx + y1 * w;
-        for (int ox = 0; ox < ow; ox++) {
-            const int i = oy * ow + ox;
-            const int x0 = s->tx0[ox], x1 = s->tx1[ox];
-            const float fx = s->tfx[ox];
-            const float top = mx0[x0] + fx * (mx0[x1] - mx0[x0]);
-            const float vhi = top + fy * (mx1[x0] + fx * (mx1[x1] - mx1[x0]) - top) + GUARD_MARGIN;
-            const float bot = mn0[x0] + fx * (mn0[x1] - mn0[x0]);
-            const float vlo = bot + fy * (mn1[x0] + fx * (mn1[x1] - mn1[x0]) - bot) - GUARD_MARGIN;
-            float v = o1 ? (o0[i] + o1[i] + o2[i]) * (1.0f / 3.0f) : o0[i];
-            v = v > vhi ? vhi : (v < vlo ? vlo : v);
-            v = v < 0.f ? 0.f : (v > 1.f ? 1.f : v);
-            argb[i] = lut[(int)(v * 255.0f + 0.5f)];
-        }
-    }
+    guardPalette(s, o0, o1, o2, w, h, lut, argb.data());
     env->ReleaseIntArrayElements(jlut, lut, JNI_ABORT);
     env->SetIntArrayRegion(jout, 0, ow * oh, argb.data());
     const auto t3 = clock::now();
     s->prepMs = ms(t0, t1);
     s->netMs = ms(t1, t2);
     s->postMs = ms(t2, t3);
+    return JNI_TRUE;
+}
+
+/**
+ * NPU path, before the network: nativeRun's normalisation, the planes interleaved into
+ * [jdst] as h × w × inCh (NHWC, channel 0 the current field), and the range guard's
+ * neighbourhood taken from the current field. Arguments as nativeRun's.
+ */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_magnity_viewer_pipeline_NcnnUpscaler_nativePrepNhwc(
+        JNIEnv* env, jobject, jlong handle, jfloatArray jfield, jint planes, jint w, jint h,
+        jfloat lo, jfloat hi, jint inCh, jfloatArray jdst) {
+    auto* s = reinterpret_cast<Session*>(handle);
+    if (s == nullptr) return JNI_FALSE;
+    const auto t0 = std::chrono::steady_clock::now();
+    const int n = w * h;
+    const int ic = std::max(1, (int)inCh);
+    const int np = std::max(1, std::min((int)planes, ic));
+    if (env->GetArrayLength(jfield) < (jsize)(np * n) || env->GetArrayLength(jdst) < (jsize)(ic * n)) {
+        LOGE("NPU prep: arrays too small for %d planes of %dx%d", np, w, h);
+        return JNI_FALSE;
+    }
+    jfloat* field = env->GetFloatArrayElements(jfield, nullptr);
+    jfloat* dst = env->GetFloatArrayElements(jdst, nullptr);
+    const float inv = 1.0f / std::max(hi - lo, 1e-6f);
+    for (int c = 0; c < np; c++) normalise(field + (size_t)c * n, n, lo, inv, dst + c, ic);
+    for (int c = np; c < ic; c++) {       // v6 at the start of a stream: no history yet
+        for (int i = 0; i < n; i++) dst[(size_t)i * ic + c] = dst[(size_t)i * ic];
+    }
+    s->c0.resize(n);
+    for (int i = 0; i < n; i++) s->c0[i] = dst[(size_t)i * ic];
+    env->ReleaseFloatArrayElements(jfield, field, JNI_ABORT);
+    env->ReleaseFloatArrayElements(jdst, dst, 0);
+    neighbourRange(s->c0.data(), w, h, s->gmin, s->gmax);
+    s->prepMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    return JNI_TRUE;
+}
+
+/**
+ * NPU path, after the network: [jnet] is its (w*4)×(h*4) one-channel output, 0..1 but not
+ * clamped; out comes ARGB as nativeRun's, range guard included (the neighbourhood from the
+ * last nativePrepNhwc).
+ */
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_magnity_viewer_pipeline_NcnnUpscaler_nativePost(
+        JNIEnv* env, jobject, jlong handle, jfloatArray jnet, jint w, jint h, jintArray jlut,
+        jintArray jout) {
+    auto* s = reinterpret_cast<Session*>(handle);
+    if (s == nullptr) return JNI_FALSE;
+    const auto t0 = std::chrono::steady_clock::now();
+    const int ow = w * 4, oh = h * 4;
+    if (env->GetArrayLength(jnet) < (jsize)(ow * oh) || env->GetArrayLength(jout) < (jsize)(ow * oh) ||
+        s->gmin.size() != (size_t)w * h) {
+        LOGE("NPU post: %dx%d does not match the arrays or the last prep", w, h);
+        return JNI_FALSE;
+    }
+    jfloat* net = env->GetFloatArrayElements(jnet, nullptr);
+    jint* lut = env->GetIntArrayElements(jlut, nullptr);
+    s->argb.resize((size_t)ow * oh);
+    guardPalette(s, net, nullptr, nullptr, w, h, lut, s->argb.data());
+    env->ReleaseIntArrayElements(jlut, lut, JNI_ABORT);
+    env->ReleaseFloatArrayElements(jnet, net, JNI_ABORT);
+    env->SetIntArrayRegion(jout, 0, ow * oh, s->argb.data());
+    s->postMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return JNI_TRUE;
 }
 
