@@ -67,9 +67,11 @@ class NcnnUpscaler private constructor() : AutoCloseable {
 
     companion object {
         private const val TAG = "MagViewer"
-        /** The NPU check: at most this far from ncnn, mean 8-bit levels (test13: fp16 vs
-         *  fp32 0.02), and at most this share of ncnn's time per frame. */
-        private const val NPU_MAX_DIFF = 1.5f
+        /** The NPU check: at most this far from ncnn, mean 8-bit levels, and at most this
+         *  share of ncnn's time per frame. The NPU runs v7 and ncnn v6, so the two differ
+         *  by the models too: 0.77 levels on the check's frames in PyTorch (v6 against v6 on
+         *  the NPU was 0.03 in test14). A broken NPU result is tens of levels off. */
+        private const val NPU_MAX_DIFF = 2.5f
         private const val NPU_MAX_TIME_SHARE = 0.9f
 
         init {

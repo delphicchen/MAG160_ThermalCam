@@ -16,10 +16,12 @@ import kotlin.math.roundToInt
 /**
  * Thermal SR on the NPU (android2/PLAN_NPU_SR.md): the end of the AI speed test.
  *
- * The bundled v6 SR as LiteRT models (`assets/npu/`, made by sr_train/scripts/export_litert.py
- * from the app's own ncnn files), fixed 1×h×w×3 (NHWC, frames newest first) → 1×4h×4w×1: the
- * landscape 160×120 as fp32, a16w8 and a8w8, the portrait 120×160 as fp32 (what the app runs
- * on a turned picture). On one real MAG160 frame (`sr_test_in.f32`, landscape) it times the
+ * The NPU's SR, v7, as LiteRT models (`assets/npu/`, made by sr_train/scripts/export_litert.py
+ * --pth; sr_train/PLAN_V7.md), fixed 1×h×w×3 (NHWC, frames newest first) → 1×4h×4w×1: the
+ * landscape 160×120 and the portrait 120×160 (what the app runs on a turned picture), fp32.
+ * The int8 / int16 ones (a8w8, a16w8) and the v7 size-timing models were dropped after
+ * test15 / test16; their names stay listed and are skipped when not bundled. The ncnn SR it
+ * is timed against is still v6. On one real MAG160 frame (`sr_test_in.f32`, landscape) it times the
  * app's own ncnn SR, LiteRT on the CPU (fp32: the reference) and each model on the NPU with
  * the CPU fallback off — so a model that does not fully go onto the NPU fails instead of
  * quietly running partly on the CPU — and compares every output with the reference, in
@@ -46,7 +48,7 @@ object LiteRtSrProbe {
     fun run(ctx: Context, log: (String) -> Unit) {
         val soc = if (Build.VERSION.SDK_INT >= 31)
             ", SoC ${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL} (NPU runtime: ${LiteRtSr.vendor?.litert ?: "none"})" else ""
-        log("Thermal SR NPU probe (v6, ${W}x$H, $F frames): Android ${Build.VERSION.SDK_INT}$soc")
+        log("Thermal SR NPU probe (v7, ${W}x$H, $F frames): Android ${Build.VERSION.SDK_INT}$soc")
         val input = ctx.assets.open("$DIR/sr_test_in.f32").use { s ->
             val bb = ByteBuffer.wrap(s.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
             FloatArray(bb.remaining()).also { bb.get(it) }
@@ -79,7 +81,7 @@ object LiteRtSrProbe {
             for (i in ref.indices) {
                 val d = abs(ref[i].coerceIn(0f, 1f) * 255f - ncnnLevels[i]); s += d; if (d > mx) mx = d
             }
-            log("  app's ncnn SR vs LiteRT CPU fp32: mean %.2f max %.1f levels (ncnn has the range guard)"
+            log("  app's ncnn SR (v6) vs LiteRT CPU fp32 (v7): mean %.2f max %.1f levels (ncnn has the range guard)"
                 .format(s / ref.size, mx))
         }
         val npuModels = NPU_MODELS.filter { has(ctx, path(land, it, Accelerator.NPU)) }
@@ -103,10 +105,11 @@ object LiteRtSrProbe {
         if (runOne(ctx, env, port, "fp32", Accelerator.NPU, true, turned, pref, log) == null) failed++
         // whatever did not go fully onto the NPU: once more with the CPU taking the rest
         if (failed > 0) runOne(ctx, env, land, "fp32", Accelerator.NPU, false, input, ref, log)
-        // sizes for v7 (sr_train/PLAN_V7.md), untrained: their speed only (MediaTek: compiled on the phone)
+        // model sizes timed with filler weights (`timing_*`, none bundled since v7 shipped):
+        // their speed only (MediaTek: compiled on the phone)
         val timing = if (LiteRtSr.vendor == LiteRtSr.Vendor.QUALCOMM) emptyList() else
             ctx.assets.list(DIR).orEmpty().filter { it.startsWith("timing_") && it.endsWith("_fp32.tflite") }.sorted()
-        if (timing.isNotEmpty()) log("v7 candidate sizes (weights are filler: time only):")
+        if (timing.isNotEmpty()) log("candidate sizes (weights are filler: time only):")
         for (f in timing) {
             val m = Model(W, H, port.io, f.removeSuffix("_${W}x${H}_fp32.tflite"))
             runOne(ctx, env, m, "fp32", Accelerator.NPU, true, input, null, log)

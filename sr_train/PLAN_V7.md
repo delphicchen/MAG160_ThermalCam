@@ -65,3 +65,7 @@ fp32 只要 7 ms（ncnn Vulkan 33–40 ms），時間預算多出很多，所以
   - 實拍並排（`~/.cache/mv_work/v7/cmp_real.py`）：四個候選肉眼幾乎分不出；v7 斜邊比 v6 少鋸齒。
   - 暫選 **f64c24_fin 10k**（四項 PSNR 都最高）；NPU 太慢就退 f80c16_fin，再退 f96c12_fin。
     等 test15 實測三種大小的 NPU 時間定案。Colab VM 已停。
+- test16（12-10 23:32，MT6989）NPU 實測，填充權重：f64c24 22.1 ms、f80c16 22.4 ms、f96c12 23.7 ms
+  （同一輪 v6 9.4 ms）。最好的 f64c24 也最快 → **定案 f64c24_fin 10k**，test17（vc 77）上線：
+  NPU 跑 v7、ncnn 仍是 v6；NPU 自我檢查門檻 1.5 → 2.5 階（v7 對 v6 在檢查畫面上差 0.77）；
+  int8 / int16 與 timing 模型移除；驍龍 AOT 每個約 5 MB（v6 2.2 MB），APK 229 MB 未壓縮。

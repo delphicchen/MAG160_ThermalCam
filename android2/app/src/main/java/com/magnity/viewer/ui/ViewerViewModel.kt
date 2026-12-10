@@ -2343,7 +2343,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         srFrame = true
     }
 
-    private fun srBackend(u: NcnnUpscaler) = if (u.npu) "NPU" else if (u.vulkan) "Vulkan" else "CPU"
+    private fun srBackend(u: NcnnUpscaler) = if (u.npu) "NPU v7" else if (u.vulkan) "Vulkan" else "CPU"
 
     private var anime4k: Anime4kGpu? = null
     private var ncnn: NcnnUpscaler? = null

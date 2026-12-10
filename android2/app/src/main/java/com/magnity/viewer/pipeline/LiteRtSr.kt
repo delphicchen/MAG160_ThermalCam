@@ -14,8 +14,9 @@ import java.io.File
  * The bundled Thermal SR on the NPU through LiteRT (android2/PLAN_NPU_SR.md, stage 1).
  *
  * Only the network: [NcnnUpscaler] does the normalisation, range guard and palette around
- * it, so the NPU and ncnn draw the same picture, and keeps ncnn loaded to fall back on. The
- * model is the app's own v6 ncnn graph converted by sr_train/scripts/export_litert.py,
+ * it, and keeps ncnn loaded to fall back on. The model is v7 (sr_train/PLAN_V7.md: v6 grown
+ * to 64 × 24 convs, about 2.5× its work — NPU only, ncnn keeps v6), exported by
+ * sr_train/scripts/export_litert.py --pth to
  * `assets/npu/thermal_sr_<w>x<h>_fp32.tflite`: fixed 1×h×w×frames (NHWC) → 1×4h×4w×1, one
  * file per frame shape, portrait and landscape. The NPU may run it in fp16 (test13: 0.2
  * levels at most from fp32); ops it cannot take go to the CPU rather than fail.
