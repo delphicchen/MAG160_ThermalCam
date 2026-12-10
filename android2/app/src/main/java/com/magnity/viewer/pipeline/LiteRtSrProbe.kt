@@ -74,6 +74,8 @@ object LiteRtSrProbe {
             "  (libs: $mtk)")
         log("App's Thermal SR on the NPU: " + LiteRtSr.verdicts.entries.joinToString("; ") { "${it.key} ${it.value}" }
             .ifEmpty { "not tried yet (it is, with Thermal SR on and the full model)" })
+        log("App's AI align on the NPU: " + LiteRtAlign.verdict.ifEmpty { "not tried yet (it is, in AI 對齊 + SR)" })
+        alignCheck(ctx, log)
         val land = Model(W, H, io)
         val ref = runOne(ctx, env, land, "fp32", Accelerator.CPU, true, input, null, log, CPU_RUNS)
         if (ref != null && ncnnLevels != null) {
@@ -127,6 +129,25 @@ object LiteRtSrProbe {
         else "$DIR/${m.prefix}_${m.w}x${m.h}_$name.tflite"
 
     private fun has(ctx: Context, asset: String) = runCatching { ctx.assets.open(asset).close() }.isSuccess
+
+    /** AI 對齊's encoders on the NPU against its ncnn net, as the app checks them, on
+     *  instances of its own (the app's align thread may be using its pair). */
+    private fun alignCheck(ctx: Context, log: (String) -> Unit) {
+        var why = ""
+        val t0 = System.nanoTime()
+        val npu = LiteRtAlign.open(ctx) { why = it } ?: run { log("AI align on the NPU: $why"); return }
+        val compileMs = ms(t0)
+        val net = NcnnAlignNet.open(ctx) ?: run { npu.close(); log("AI align: no ncnn net"); return }
+        try {
+            var note = ""
+            val refused = LiteRtAlign.compare(npu, net) { note = it }
+            log("AI align on the NPU: compiled in %.0f ms; $note — ${refused ?: "passes"}".format(compileMs))
+        } catch (e: Throwable) {
+            log("AI align on the NPU FAILED ${e.javaClass.simpleName}: ${e.message}")
+        } finally {
+            npu.close(); net.close()
+        }
+    }
 
     /** The app's own SR (ncnn, Vulkan when there is a GPU) on the same frames; its output
      *  through an identity palette = levels 0..255, range guard included. */
