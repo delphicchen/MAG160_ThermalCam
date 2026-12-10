@@ -58,3 +58,7 @@ sr_train/checkpoints/
 # docx forbids copying it); only the AARs the app links go in android2/app/libs/
 *.rar
 *.docx
+
+# Snapdragon NPU files from android2/tools/qnn_prepare.py: Qualcomm's QAIRT libraries may
+# only be distributed inside an app (Qualcomm AI Stack License), never in this repo
+android2/app/qnn/

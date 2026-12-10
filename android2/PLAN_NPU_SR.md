@@ -63,6 +63,25 @@
   並在禁止退回 CPU 下重測新模型（含直式）。
 - 尚未：README changelog（正式版時）；使用者挑 medium / lite 時仍走 ncnn。
 
-## 階段 2：之後
+## 階段 2：Snapdragon NPU（2026-12-10 開工）
+使用者決定（memory snapdragon-npu-decision）：接受 Qualcomm AI Stack License、同一個 APK、
+8 Gen 2 以後（SM8550 v73、SM8650 v75、SM8750 v79、SM8845 / SM8850 v81）、有一支驍龍手機可測。
+
+- **授權**：QAIRT 函式庫只能「包在 App 裡、object code」散布，不得單獨散布 → 不進 git。
+  `tools/qnn_prepare.py libs` 在編譯前抓進 `app/qnn/`（.gitignore）；`gradle` 有這個資料夾
+  才打包，沒有就和以前一樣（只有聯發科 NPU）。
+- **預先編譯（AOT）**：手機上編譯要 90 MB 的 `libQnnHtpPrepare.so`，不採用。
+  `qnn_prepare.py models` 用 `ai-edge-litert-sdk-qualcomm`（QAIRT 2.52.0.261104，和 LiteRT
+  2.4.1 配對）在電腦上逐 SoC 編好 → `assets/npu/qnn/<name>_<SOC>.tflite`。
+- **打包**：`libQnnHtp.so`、`libQnnSystem.so`、各代 `Stub`（ARM）與 `Skel`（Hexagon DSP，
+  `keepDebugSymbols` 不 strip）。LiteRT 的高通 dispatch 改名 `libqc_litert_dispatch.so`：
+  LiteRT 會在目錄裡遞迴找 `libLiteRtDispatch*`，和聯發科的放同一目錄時載入哪個不一定。
+- **執行期**（`LiteRtSr.kt`）：`Build.SOC_MANUFACTURER` 判斷廠商。高通手機在
+  `noBackupFilesDir/litert_qualcomm/` 建連結（dispatch 用原名＋`libQnn*`），當 dispatch 目錄；
+  `ADSP_LIBRARY_PATH` 指向 native lib 目錄讓 DSP 找到 Skel。模型取 `Build.SOC_MODEL` 那份，
+  沒有就走 ncnn。效能模式 `SUSTAINED_HIGH_PERFORMANCE`。聯發科路徑完全不變。
+- **速度測試**：高通手機跑 AOT 模型（fp32 橫 / 直），並比 DEFAULT / SUSTAINED / BURST。
+- 尚未：v7 的 AOT（v7 選定後一起編）；SM8635（8s Gen 3）等非 AOT 清單上的同代晶片。
+
+## 之後
 - 對齊網路編碼器上 NPU（PLAN_NPU_ALIGN.md）；AI 上色要拆圖或重訓成純卷積版。
-- Snapdragon 手機：加 `litert-npu-runtime-qualcomm`。

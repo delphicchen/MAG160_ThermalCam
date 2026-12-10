@@ -55,6 +55,22 @@
   shipped `libLiteRt.so`, `liblitert_jni.so`, `libLiteRtDispatch_MediaTek.so` and
   `libLiteRtCompilerPlugin_MediaTek.so` are unmodified. MediaTek's NeuroPilot libraries
   they load are the phone's own and are not shipped.
+- Snapdragon builds (made with `tools/qnn_prepare.py`) also ship LiteRT's Qualcomm dispatch
+  library from `litert-npu-runtime-qualcomm` 2.4.1, unmodified but packaged as
+  `libqc_litert_dispatch.so` (see `pipeline/LiteRtSr.kt`); its LICENSE and
+  THIRD_PARTY_NOTICE.txt go into the app's `assets/licenses/`.
+
+## Qualcomm AI Runtime (QAIRT / QNN) — Snapdragon builds only
+- Qualcomm AI Runtime Community SDK 2.52.0.261104 (https://softwarecenter.qualcomm.com)
+- Copyright Qualcomm Technologies, Inc. — Qualcomm AI Stack License: distributed in object
+  code only, as part of this app, not on a standalone basis; no reverse engineering.
+- Use: runs the thermal super-resolution model on a Snapdragon NPU (8 Gen 2 and later).
+  Shipped unmodified: `libQnnHtp.so`, `libQnnSystem.so`, `libQnnHtpV{73,75,79,81}Stub.so`
+  and the DSP-side `libQnnHtpV{73,75,79,81}Skel.so`. The super-resolution models for
+  Snapdragon are compiled ahead of time with this SDK, one per SoC.
+- Not in this repository: `tools/qnn_prepare.py` fetches the libraries at build time into
+  `app/qnn/` (git-ignored). The SDK's licence (`LICENSE.pdf`) and notices
+  (`QNN_NOTICE.txt`) go into the app's `assets/licenses/`.
 
 ## Thermal super-resolution model — weights and training data
 - Initialised from Real-ESRGAN's `realesr-general-x4v3` generator and

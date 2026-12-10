@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.delphicchen.openthermal"
         minSdk = 29
         targetSdk = 35
-        versionCode = 75
-        versionName = "2.16-test15"
+        versionCode = 76
+        versionName = "2.16-test16"
         ndk { abiFilters += "arm64-v8a" }
         externalNativeBuild {
             cmake { arguments += listOf("-DANDROID_STL=c++_shared") }
@@ -38,6 +38,13 @@ android {
     }
 
     defaultConfig.manifestPlaceholders["appLabel"] = "MagViewer"
+
+    // Snapdragon NPU (PLAN_NPU_SR.md, stage 2): Qualcomm's QAIRT libraries and the SR models
+    // compiled ahead of time per SoC, made by tools/qnn_prepare.py into app/qnn/ — never
+    // committed (Qualcomm AI Stack License: object code inside an application only). Without
+    // that directory the app builds as before, with no Snapdragon NPU.
+    sourceSets["main"].jniLibs.srcDir("qnn/jniLibs")
+    sourceSets["main"].assets.srcDir("qnn/assets")
 
     // Release key: kept out of the repo. ~/.gradle/gradle.properties holds
     //   OPENTHERMAL_STORE_FILE / OPENTHERMAL_STORE_PASSWORD / OPENTHERMAL_KEY_ALIAS /
@@ -94,6 +101,9 @@ android {
         // (Environment DispatchLibraryDir): the .so files must be extracted at install
         // (PLAN_NPU_SR.md)
         jniLibs.useLegacyPackaging = true
+        // Qualcomm's libraries go in as shipped: the Hexagon (DSP) skeletons are not ARM code
+        // and are not to be stripped, nor are the others altered
+        jniLibs.keepDebugSymbols += listOf("**/libQnn*.so", "**/libqc_litert_dispatch.so")
     }
 }
 

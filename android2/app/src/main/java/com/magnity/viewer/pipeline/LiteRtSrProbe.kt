@@ -25,6 +25,10 @@ import kotlin.math.roundToInt
  * quietly running partly on the CPU — and compares every output with the reference, in
  * 8-bit levels. It also says what the app's own SR made of the NPU ([LiteRtSr.verdicts]).
  *
+ * Snapdragon (stage 2): the NPU runs the models compiled ahead of time for this SoC
+ * (`npu/qnn/<name>_<SOC>.tflite`, fp32 only) — once per HTP performance mode — and the CPU
+ * reference the plain ones; a SoC without compiled models is said so and skipped.
+ *
  * Render thread (the speed test's). Each line goes to [log] as soon as it is known: should
  * a vendor library take the app down, the lines before it are already saved.
  */
@@ -40,7 +44,8 @@ object LiteRtSrProbe {
     private val FLOAT_IO = JSONObject("{\"dtype\":\"float32\",\"scale\":0,\"zero_point\":0}")
 
     fun run(ctx: Context, log: (String) -> Unit) {
-        val soc = if (Build.VERSION.SDK_INT >= 31) ", SoC ${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else ""
+        val soc = if (Build.VERSION.SDK_INT >= 31)
+            ", SoC ${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL} (NPU runtime: ${LiteRtSr.vendor?.litert ?: "none"})" else ""
         log("Thermal SR NPU probe (v6, ${W}x$H, $F frames): Android ${Build.VERSION.SDK_INT}$soc")
         val input = ctx.assets.open("$DIR/sr_test_in.f32").use { s ->
             val bb = ByteBuffer.wrap(s.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
@@ -53,12 +58,16 @@ object LiteRtSrProbe {
         }
         val io = JSONObject(ctx.assets.open("$DIR/thermal_sr_${W}x$H.json").bufferedReader().use { it.readText() })
         val libDir = ctx.applicationInfo.nativeLibraryDir
-        val mtk = File(libDir).list()?.filter { it.startsWith("libLiteRt") }?.sorted()
+        val npuLibs = { d: String? ->
+            File(d ?: libDir).list()?.filter { it.startsWith("libLiteRt") || it.startsWith("libQnn") || it.startsWith("libqc_") }
+                ?.sorted()
+        }
         // the app's own environment (its SR may be using it): shared, not closed here
         val env = LiteRtSr.environment(ctx) ?: run {
-            log("LiteRT environment FAILED (logcat has why)  (libs: $mtk)")
+            log("LiteRT environment FAILED or no NPU runtime (logcat has why)  (libs: ${npuLibs(null)})")
             return
         }
+        val mtk = npuLibs(LiteRtSr.runtimeDir)
         log("LiteRT accelerators: ${runCatching { env.getAvailableAccelerators() }.getOrElse { "? ${it.message}" }}" +
             "  (libs: $mtk)")
         log("App's Thermal SR on the NPU: " + LiteRtSr.verdicts.entries.joinToString("; ") { "${it.key} ${it.value}" }
@@ -73,7 +82,18 @@ object LiteRtSrProbe {
             log("  app's ncnn SR vs LiteRT CPU fp32: mean %.2f max %.1f levels (ncnn has the range guard)"
                 .format(s / ref.size, mx))
         }
-        var failed = NPU_MODELS.count { runOne(ctx, env, land, it, Accelerator.NPU, true, input, ref, log) == null }
+        val npuModels = NPU_MODELS.filter { has(ctx, path(land, it, Accelerator.NPU)) }
+        if (npuModels.isEmpty()) {
+            log("NPU: no model compiled for this SoC (${LiteRtSr.soc}) — ${path(land, "fp32", Accelerator.NPU)} missing")
+            return
+        }
+        var failed = npuModels.count { runOne(ctx, env, land, it, Accelerator.NPU, true, input, ref, log) == null }
+        if (LiteRtSr.vendor == LiteRtSr.Vendor.QUALCOMM) {
+            // the app runs SUSTAINED_HIGH_PERFORMANCE (LiteRtSr.options); the plain run above is DEFAULT
+            for (mode in listOf(CompiledModel.QualcommOptions.HtpPerformanceMode.SUSTAINED_HIGH_PERFORMANCE,
+                                CompiledModel.QualcommOptions.HtpPerformanceMode.BURST))
+                runOne(ctx, env, land, "fp32", Accelerator.NPU, true, input, ref, log, qc = mode)
+        }
         // the portrait model, the frame turned (what the app runs on a turned picture)
         val port = Model(H, W, JSONObject().put("fp32", JSONObject().put("in", FLOAT_IO).put("out", FLOAT_IO)))
         val turned = FloatArray(input.size).also { t ->
@@ -83,8 +103,9 @@ object LiteRtSrProbe {
         if (runOne(ctx, env, port, "fp32", Accelerator.NPU, true, turned, pref, log) == null) failed++
         // whatever did not go fully onto the NPU: once more with the CPU taking the rest
         if (failed > 0) runOne(ctx, env, land, "fp32", Accelerator.NPU, false, input, ref, log)
-        // sizes for v7 (sr_train/PLAN_V7.md), untrained: their speed only
-        val timing = ctx.assets.list(DIR).orEmpty().filter { it.startsWith("timing_") && it.endsWith("_fp32.tflite") }.sorted()
+        // sizes for v7 (sr_train/PLAN_V7.md), untrained: their speed only (MediaTek: compiled on the phone)
+        val timing = if (LiteRtSr.vendor == LiteRtSr.Vendor.QUALCOMM) emptyList() else
+            ctx.assets.list(DIR).orEmpty().filter { it.startsWith("timing_") && it.endsWith("_fp32.tflite") }.sorted()
         if (timing.isNotEmpty()) log("v7 candidate sizes (weights are filler: time only):")
         for (f in timing) {
             val m = Model(W, H, port.io, f.removeSuffix("_${W}x${H}_fp32.tflite"))
@@ -95,6 +116,14 @@ object LiteRtSrProbe {
     /** One model file set: frame [w] × [h], its I/O types (export_litert.py's json) and the
      *  file names' prefix. */
     private class Model(val w: Int, val h: Int, val io: JSONObject, val prefix: String = "thermal_sr")
+
+    /** The model file for [acc]: Snapdragon's NPU takes the one compiled for this SoC. */
+    private fun path(m: Model, name: String, acc: Accelerator) =
+        if (acc == Accelerator.NPU && LiteRtSr.vendor == LiteRtSr.Vendor.QUALCOMM)
+            "$DIR/qnn/${m.prefix}_${m.w}x${m.h}_${name}_${LiteRtSr.soc}.tflite"
+        else "$DIR/${m.prefix}_${m.w}x${m.h}_$name.tflite"
+
+    private fun has(ctx: Context, asset: String) = runCatching { ctx.assets.open(asset).close() }.isSuccess
 
     /** The app's own SR (ncnn, Vulkan when there is a GPU) on the same frames; its output
      *  through an identity palette = levels 0..255, range guard included. */
@@ -123,16 +152,17 @@ object LiteRtSrProbe {
     /** One model on one accelerator ([strict]: no CPU fallback): timings and the output (0..1). */
     private fun runOne(ctx: Context, env: Environment, m: Model, name: String, acc: Accelerator,
                        strict: Boolean, input: FloatArray, ref: FloatArray?, log: (String) -> Unit,
-                       runs: Int = RUNS): FloatArray? {
+                       runs: Int = RUNS, qc: CompiledModel.QualcommOptions.HtpPerformanceMode? = null): FloatArray? {
         val tag = (if (m.prefix == "thermal_sr") "" else m.prefix.removePrefix("timing_") + " ") +
-            "${m.w}x${m.h} $name on ${acc.name}${if (strict) "" else " + CPU fallback"}"
+            "${m.w}x${m.h} $name on ${acc.name}${qc?.let { " $it" } ?: ""}${if (strict) "" else " + CPU fallback"}"
         val q = m.io.getJSONObject(name)
         var model: CompiledModel? = null
         return try {
             val t0 = System.nanoTime()
             val opts = CompiledModel.Options(acc)
             if (strict && acc != Accelerator.CPU) opts.disableAutoFallbackToCpu()
-            model = CompiledModel.create(ctx.assets, "$DIR/${m.prefix}_${m.w}x${m.h}_$name.tflite", opts, env)
+            if (qc != null) opts.qualcommOptions = CompiledModel.QualcommOptions(htpPerformanceMode = qc)
+            model = CompiledModel.create(ctx.assets, path(m, name, acc), opts, env)
             val createMs = ms(t0)
             val ins = model.createInputBuffers()
             val outs = model.createOutputBuffers()
