@@ -23,4 +23,46 @@ object Snapshot {
                 .format(f.file.name, f.width, f.height, f.frameCount, r.index, r.tMs, r.min, r.max, r.center(), r.lo, r.hi))
         }
     }
+
+    /**
+     * `--live-snapshot <camera # | file.mgt> out.png [frames] [rec.mgt]`: reads [frames] frames
+     * (default 50) from a camera (its number in the list printed) or a recording replayed as
+     * one, the way the window does — optionally recording them — and draws the last.
+     */
+    fun live(args: List<String>) {
+        System.setProperty("java.awt.headless", "true")
+        if (args.size < 2) {
+            System.err.println("usage: --live-snapshot <camera # | file.mgt> out.png [frames] [rec.mgt]")
+            exitProcess(2)
+        }
+        val src: LiveSource = if (args[0].endsWith(".${MgtFile.EXT}")) ReplaySource(File(args[0])) else {
+            val cams = UvcSource.candidates()
+            cams.forEachIndexed { i, (d, f) -> println("camera $i: ${d.name} [${d.id}] $f → ${CameraKind.of(f)}; all: ${d.formats}") }
+            val (d, f) = cams.getOrNull(args[0].toInt()) ?: run { System.err.println("no camera ${args[0]}"); exitProcess(1) }
+            UvcSource(d, f)
+        }
+        val want = args.getOrNull(2)?.toIntOrNull() ?: 50
+        val rec = args.getOrNull(3)?.let { MgtWriter(File(it), src.width, src.height) }
+        val renderer = Renderer()
+        val look = Settings.loadLook()
+        var r: Rendered? = null
+        val t0 = System.nanoTime()
+        src.use {
+            var n = 0; var timeouts = 0
+            while (n < want && timeouts < 20) {
+                val t = src.next(500) ?: run { timeouts++; null } ?: continue
+                rec?.add(t)
+                r = renderer.renderLive(src, t, src.width, src.height, n, (System.nanoTime() - t0) / 1_000_000, look)
+                n++
+            }
+            rec?.close()
+            println("${src.label}: $n frames in %.2f s (%.1f fps), $timeouts timeouts; ${src.diag()}"
+                .format((System.nanoTime() - t0) / 1e9, n / ((System.nanoTime() - t0) / 1e9)))
+        }
+        val d = r ?: run { System.err.println("no frame"); exitProcess(1) }
+        val img = BufferedImage(d.pw, d.ph, BufferedImage.TYPE_INT_RGB)
+        img.setRGB(0, 0, d.pw, d.ph, d.argb, 0, d.pw)
+        ImageIO.write(img, "png", File(args[1]))
+        println("last frame: min %.2f max %.2f centre %.2f, range %.2f…%.2f".format(d.min, d.max, d.center(), d.lo, d.hi))
+    }
 }

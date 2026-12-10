@@ -15,6 +15,23 @@
   - 驗證：Linux 視窗版開檔、繪圖、讀數正常；Windows 版在 Wine（Docker）裡無視窗繪圖讀數與 Linux 相同，
     視窗版也能開。點擊 / 播放沒有自動測（這台沒有模擬輸入的工具），**要你在 Windows 實機測**。
 
+- **即時來源框架（2026-12-11）**：不靠廠商 SDK、不用裝驅動。
+  - 原生函式庫 `native/uvcraw*`：Linux 用 V4L2、Windows 用 Media Foundation（系統內建 UVC 驅動，
+    關掉轉換器拿原始位元組）。Windows DLL 在 Docker 的 MinGW-w64 交叉編譯，只依賴系統 DLL；兩個平台的
+    函式庫都打包進 jar，執行時解到使用者快取資料夾。
+  - `LiveSource`：`UvcSource`（Tiny1C/1B 256×384、Tiny2C 256×386 依解析度辨認，溫度列的解法照手機版；
+    其他鏡頭當「亮度＝溫度」測試用）、`ReplaySource`（.mgt 當即時來源）。
+  - 即時畫面：側欄「尋找熱像儀」→ 點選連線；底部錄影列（fps、錄影 / 停止、資料夾）。錄影每一幀都寫進
+    `.mgt`（`MgtWriter`，和手機同格式），預設存到 `Videos/MagViewer`。
+  - 測試用參數：`--camera <# | file.mgt>` 啟動就連線；`--live-snapshot` 無視窗抓幀（可同時錄影）。
+  - 驗證：Linux 內建鏡頭（V4L2 YUYV 640×360）收幀正常；回放→錄影→讀回數值一致；Linux 視窗截圖
+    （Docker Xvfb）即時畫面與錄影列正常；Windows 版在 Wine 裡 DLL 載入、MF 列舉不當機、回放錄影讀回與
+    Linux 相同。**Tiny 機種、Windows 實機鏡頭都沒測過**（這台沒接熱像儀，Wine 沒有鏡頭）。
+  - 還沒做：Tiny 的指令（FFC、發射率、增益）——模組會自己做 FFC，發射率先固定 0.95 寫進檔頭。
+    Tiny2C 選 256×386 是否就會輸出溫度列（手機版是 SDK 設 YUYV_AND_TEMP_OUTPUT）待實機確認。
+  - 下一步：HIK 4117 走系統 UVC 驅動 + 擴充單元控制（Linux `UVCIOC_CTRL_QUERY`、Windows
+    `IKsControl` / KSPROPERTY_EXTENSION_UNIT），這樣 **Windows 也不用 Zadig**；MAG160 等 SDK。
+
 ## 結論
 - 影像處理與 AI（超分、補幀、降噪、DDE、色盤）可以做到**比手機好**：電腦 GPU 可即時跑大模型。
 - 最大的卡點是 **MAG160 的原廠 SDK**：手機版用的 `libcoresdk.so` 是從 MAG-Mx.apk 取出的 Android ARM
@@ -102,7 +119,18 @@ android2/
 - Compose Desktop 的停駐視窗、表格等進階元件較少，分析工具介面要自己刻。
 - Windows 版主要靠你實測，我這邊只能用 Wine 冒煙。
 
-## 待你決定
-1. 哪幾台熱像儀一定要支援（決定 D4 範圍與順序）。
-2. 能不能向 Magnity 要 MAG160 的 Windows / Linux SDK（決定 D1 走 A 還是 B）。
-3. 分支：建議從 `feature/fusion-guided-sr` 開 `feature/desktop`；S1 等兩邊都合進 main 再做。
+## 使用者決定（2026-12-11）
+1. **熱像儀：除了高德 MobIR，全部支援**：MAG160、Tiny1C / Tiny1B、Tiny2C、HIK 4117。
+2. **MAG160 走 A**：使用者應該拿得到 Magnity 的電腦版 SDK；拿到前 MAG160 即時影像先不做。
+3. 分支 `feature/desktop`（從 main 開，獨立 worktree）。
+
+## 熱像儀的電腦版 SDK 盤點（2026-12-11）
+| 機種 | 電腦版 | 做法 |
+|---|---|---|
+| MAG160 | 等 Magnity 的 SDK | 拿到後依它的介面（多半是 DLL / .so）用 JNA 接 |
+| Tiny1C / Tiny1B | `Tiny1C-SDK.zip` 的 `AC010_256_SDK_V2.0.2`：Windows x64 DLL、Linux x86-64 .so（libiruvc / libircmd / libirparse / libirtemp / libirprocess），和手機用的是同一套 IRUVC | JNA 呼叫 C 介面；廠商函式庫不進 git，打包時從 SDK 取出 |
+| Tiny2C | 手邊只有 Android AAR（AC020） | **要找電腦版 SDK** |
+| HIK 4117 | 我們自己的 USB 協定 | 改走 libusb（Windows 要 Zadig 換 WinUSB） |
+
+順序：先做即時來源的共用框架（`LiveSource` 介面、即時畫面、錄成 .mgt），用「把 .mgt 當成即時來源」在這台
+電腦上測；再接 Tiny1C、HIK；MAG160 等 SDK；Tiny2C 等找到 SDK。熱像儀都要你在自己的電腦上接實機測。

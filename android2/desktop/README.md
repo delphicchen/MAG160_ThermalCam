@@ -1,9 +1,10 @@
 # MagViewer Desktop (Windows / Linux)
 
-The desktop viewer, stage D0 of [PLAN_DESKTOP.md](../../PLAN_DESKTOP.md): it plays the phone
-app's temperature recordings (`.mgt`, saved next to a snapshot or recording in
-Download/MagViewer) with the phone's own pipeline code — palettes, display γ, auto range,
-temporal denoise, DDE — and reads temperatures anywhere in the picture. No camera yet (D1).
+The desktop viewer ([PLAN_DESKTOP.md](../../PLAN_DESKTOP.md)): it plays the phone app's
+temperature recordings (`.mgt`, saved next to a snapshot or recording in Download/MagViewer)
+with the phone's own pipeline code — palettes, display γ, auto range, temporal denoise, DDE —
+reads temperatures anywhere in the picture, and shows and records the UVC thermal cameras
+(InfiRay Tiny1C / Tiny1B / Tiny2C) through the system's own camera driver.
 
 ## Use
 
@@ -14,8 +15,15 @@ temporal denoise, DDE — and reads temperatures anywhere in the picture. No cam
   under it; a click pins a spot, a click on it again removes it.
 - Readouts always come from the recorded temperatures; denoise, DDE and smoothing change only
   the picture. Settings are kept between runs.
+- **Find cameras** lists the cameras; a click on one shows it live. **Record** writes every
+  frame to a `.mgt` (the phone's format; Videos/MagViewer unless **Folder…** picks another),
+  **Stop** closes it. Nothing to install: V4L2 on Linux, Media Foundation on Windows.
+  A camera that is not a thermal one is listed too, its brightness shown as °C — a test of the
+  path only.
 - `MagViewer --snapshot in.mgt out.png [frame]` renders one frame without a window and prints
-  its readouts.
+  its readouts; `--live-snapshot <camera # | file.mgt> out.png [frames] [rec.mgt]` does the
+  same from a camera (listing them) or a recording replayed as one; `--camera <# | file.mgt>`
+  starts the window on one.
 
 ## Run the builds
 
@@ -39,6 +47,10 @@ JAVA_HOME=/opt/android-studio/jbr ./gradlew run --args="path/to/file.mgt"       
 JAVA_HOME=/opt/android-studio/jbr ./gradlew linuxTarGz windowsDist \
     -PjdkLinux=/path/to/jdk-21-linux -PjdkWindows=/path/to/jdk-21-windows       # → build/dist/
 ```
+
+The camera library (`native/`: `uvcraw_v4l2.cpp`, `uvcraw_mf.cpp`, `uvcraw_jni.cpp`) is built
+by `native/build.sh` — Linux with the host's g++, Windows with MinGW-w64 in Docker — and both
+ride in the jar (`/native/<os>-x64/`), unpacked at run time to a per-user cache folder.
 
 The Windows runtime is made by the Linux `jlink` from the Windows JDK's `jmods` (their
 versions must match); the jars are the same, with Skiko's Windows natives. Checked under Wine

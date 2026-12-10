@@ -20,7 +20,8 @@ import java.io.File
 
 /**
  * MagViewer Desktop (PLAN_DESKTOP.md, D0): plays the phone's temperature recordings (.mgt)
- * with the phone's own pipeline code. `MagViewer [file.mgt]` opens a file;
+ * with the phone's own pipeline code, and shows / records the cameras (Live.kt).
+ * `MagViewer [file.mgt]` opens a file, `MagViewer --camera <# | file.mgt>` starts on a camera;
  * `MagViewer --snapshot in.mgt out.png [frame]` renders one frame without a window.
  */
 fun main(args: Array<String>) {
@@ -28,16 +29,36 @@ fun main(args: Array<String>) {
         Snapshot.run(args.drop(1))
         return
     }
+    if (args.firstOrNull() == "--live-snapshot") {
+        Snapshot.live(args.drop(1))
+        return
+    }
     application {
         val scope = rememberCoroutineScope()
         val player = remember { Player(scope) }
-        LaunchedEffect(Unit) { args.firstOrNull()?.let { player.open(File(it)) } }
+        LaunchedEffect(Unit) {
+            when (val a = args.firstOrNull()) {
+                null -> {}
+                // `--camera <# | file.mgt>`: start on a camera (the --live-snapshot list's
+                // number) or a recording replayed as one
+                "--camera" -> args.getOrNull(1)?.let { c ->
+                    if (c.endsWith(".${MgtFile.EXT}")) player.startLive(c) { ReplaySource(File(c)) }
+                    else player.startLive("camera $c") {
+                        val (d, f) = UvcSource.candidates()[c.toInt()]
+                        UvcSource(d, f)
+                    }
+                }
+                else -> player.open(File(a))
+            }
+        }
         val state = rememberWindowState(width = 1280.dp, height = 820.dp)
         /** The window, for the open dialog from a key press (the key handler is outside its scope). */
         val owner = remember { arrayOfNulls<Frame>(1) }
         Window(
-            onCloseRequest = ::exitApplication,
-            title = player.file?.let { "${it.file.name} — ${S.appName}" } ?: S.appName,
+            // a recording running is closed (its frame count written) before the app goes
+            onCloseRequest = { player.stopLive(); exitApplication() },
+            title = player.file?.let { "${it.file.name} — ${S.appName}" }
+                ?: player.live?.let { "${it.label} — ${S.appName}" } ?: S.appName,
             state = state,
             onKeyEvent = { e ->
                 if (e.type != KeyEventType.KeyDown) return@Window false
@@ -54,10 +75,19 @@ fun main(args: Array<String>) {
         ) {
             owner[0] = window
             MaterialTheme(colorScheme = darkColorScheme()) {
-                App(player) { chooseFile(window)?.let(player::open) }
+                App(player, onOpen = { chooseFile(window)?.let(player::open) },
+                    onRecordDir = { chooseDir()?.let { Settings.recordDir = it.path } })
             }
         }
     }
+}
+
+/** A folder for the recordings (AWT's dialog can't pick folders on Windows; Swing's can). */
+private fun chooseDir(): File? {
+    val c = javax.swing.JFileChooser(Settings.recordDir)
+    c.dialogTitle = S.recordFolderTitle
+    c.fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
+    return if (c.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) c.selectedFile else null
 }
 
 /** The system's open dialog, starting in the last folder; .mgt only. */

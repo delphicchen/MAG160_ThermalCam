@@ -72,6 +72,23 @@ compose.desktop {
     }
 }
 
+/** The camera library (native/, UvcRaw): Linux with this machine's g++, Windows with MinGW-w64
+ *  in Docker; both ride in the jar under /native/<os>-x64/, so either OS's build has both. */
+val nativeOut = layout.buildDirectory.dir("native-res/native")
+fun nativeTask(os: String, jdk: () -> String?) = tasks.register<Exec>("native${os.replaceFirstChar { it.uppercase() }}") {
+    inputs.files(fileTree("native"))
+    outputs.dir(nativeOut.map { it.dir("$os-x64") })
+    doFirst { require(jdk() != null) { "pass -PjdkLinux=… -PjdkWindows=… (their include/ has jni.h)" } }
+    executable = "sh"
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf("native/build.sh", os, jdk() ?: "", nativeOut.get().asFile.path)
+    })
+}
+val nativeLinux = nativeTask("linux") { jdkLinux }
+val nativeWindows = nativeTask("windows") { jdkWindows }
+sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("native-res"))
+tasks.processResources { dependsOn(nativeLinux, nativeWindows) }
+
 /** Linux: the app image (createDistributable) as a tar.gz. */
 tasks.register<Tar>("linuxTarGz") {
     dependsOn("createDistributable")

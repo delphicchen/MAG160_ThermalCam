@@ -45,30 +45,39 @@ class Rendered(
 class Renderer {
     private val denoise = TemporalDenoise()
     private val dde = DetailEnhance()
-    /** The last frame fed to [denoise]; a seek elsewhere rebuilds its history. */
+    /** The last frame fed to [denoise] and whose frames they were (a file or a camera); a
+     *  seek elsewhere, or another source, rebuilds its history. */
     private var filteredUpTo = -2
-    private var filteredFile: MgtFile? = null
+    private var filteredFrom: Any? = null
 
     fun render(f: MgtFile, index: Int, look: Look): Rendered {
         val idx = index.coerceIn(0, f.frameCount - 1)
         val fr = f.frame(idx)
-        val t = fr.temps
-        val w = f.width; val h = f.height
+        if (look.denoise && (idx != filteredUpTo + 1 || f !== filteredFrom)) {
+            denoise.reset(); dde.reset()
+            for (j in maxOf(0, idx - WARM_FRAMES) until idx) denoise.apply(f.frame(j).temps, 0)
+        }
+        filteredUpTo = if (look.denoise) idx else -2
+        filteredFrom = f
+        return draw(fr.temps, f.width, f.height, look, idx, fr.tMs)
+    }
+
+    /** Frame [n] of a live [source]: the denoiser runs on from the frame before. */
+    fun renderLive(source: Any, t: FloatArray, w: Int, h: Int, n: Int, tMs: Long, look: Look): Rendered {
+        if (source !== filteredFrom || !look.denoise || filteredUpTo < 0) { denoise.reset(); dde.reset() }
+        filteredUpTo = if (look.denoise) n else -2
+        filteredFrom = source
+        return draw(t, w, h, look, n, tMs)
+    }
+
+    private fun draw(t: FloatArray, w: Int, h: Int, look: Look, idx: Int, tMs: Long): Rendered {
         var mn = Float.MAX_VALUE; var mx = -Float.MAX_VALUE; var mnI = 0; var mxI = 0
         for (p in t.indices) {
             val v = t[p]
             if (v < mn) { mn = v; mnI = p }
             if (v > mx) { mx = v; mxI = p }
         }
-        val shown = if (look.denoise) {
-            if (idx != filteredUpTo + 1 || f !== filteredFile) {
-                denoise.reset(); dde.reset()
-                for (j in maxOf(0, idx - WARM_FRAMES) until idx) denoise.apply(f.frame(j).temps, 0)
-            }
-            denoise.apply(t, 0).copyOf()
-        } else t
-        filteredUpTo = if (look.denoise) idx else -2
-        filteredFile = f
+        val shown = if (look.denoise) denoise.apply(t, 0).copyOf() else t
         val (lo, hi) = if (look.auto) ImageOps.autoRange(shown, MIN_SPAN)
                        else look.lo to maxOf(look.hi, look.lo + 0.1f)
         val disp = if (look.dde) dde.apply(shown, w, h, lo, hi) else shown
@@ -80,7 +89,7 @@ class Renderer {
             val v = ((up[i] - lo) * k + 0.5f).toInt()
             lut[if (v < 0) 0 else if (v > 255) 255 else v]
         }
-        return Rendered(idx, fr.tMs, t, w, h, argb, w * s, h * s, lo, hi, mn, mx, mnI, mxI)
+        return Rendered(idx, tMs, t, w, h, argb, w * s, h * s, lo, hi, mn, mx, mnI, mxI)
     }
 
     companion object {

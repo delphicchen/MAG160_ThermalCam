@@ -70,17 +70,17 @@ private const val BAR_GAP = 12f
 private const val BAR_LABELS = 64f
 
 @Composable
-fun App(p: Player, onOpen: () -> Unit) {
+fun App(p: Player, onOpen: () -> Unit, onRecordDir: () -> Unit) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Row(Modifier.fillMaxSize()) {
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Box(Modifier.weight(1f).fillMaxWidth().background(Color.Black)) {
-                    if (p.file == null) {
+                    if (p.file == null && p.live == null) {
                         Text(p.error ?: S.noFile, Modifier.align(Alignment.Center).padding(24.dp),
                              color = Color.LightGray)
                     } else Picture(p)
                 }
-                Transport(p)
+                if (p.live != null) LiveBar(p, onRecordDir) else Transport(p)
             }
             SidePanel(p, onOpen)
         }
@@ -208,6 +208,31 @@ private fun Transport(p: Player) {
 
 private val SPEEDS = listOf(0.25f, 0.5f, 1f, 2f, 4f)
 
+/** In place of the transport while a camera is shown: frame rate, recording. */
+@Composable
+private fun LiveBar(p: Player, onRecordDir: () -> Unit) {
+    val src = p.live ?: return
+    var saved by remember { mutableStateOf<String?>(null) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("● ", color = Color(0xFF40D060))
+        Text(src.label, fontSize = 13.sp)
+        Text("  %.1f fps".format(p.liveFps), fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+        Spacer(Modifier.weight(1f))
+        if (p.recFile != null) {
+            Text(S.recording(p.recFrames, p.recFrames / maxOf(p.liveFps, 1f)), color = Color(0xFFFF5040),
+                 fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+            Spacer(Modifier.width(8.dp))
+            Button(onClick = { saved = p.stopRecording()?.let { S.saved(it.name) } }) { Text("■ " + S.stopRecord) }
+        } else {
+            saved?.let { Text(it, fontSize = 12.sp, color = Color.Gray); Spacer(Modifier.width(8.dp)) }
+            TextButton(onClick = onRecordDir) { Text(S.recordFolder) }
+            Button(onClick = { saved = null; p.startRecording(java.io.File(Settings.recordDir)) }) {
+                Text("● " + S.record, color = Color(0xFFFF8070))
+            }
+        }
+    }
+}
+
 @Composable
 private fun SidePanel(p: Player, onOpen: () -> Unit) {
     val look = p.look
@@ -219,6 +244,7 @@ private fun SidePanel(p: Player, onOpen: () -> Unit) {
         Button(onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
             Icon(AppIcons.Open, null); Spacer(Modifier.width(8.dp)); Text(S.open)
         }
+        CameraSection(p)
         p.file?.let { f ->
             Info(S.file, f.file.name)
             Info(S.size, "${f.width} × ${f.height}")
@@ -228,7 +254,7 @@ private fun SidePanel(p: Player, onOpen: () -> Unit) {
             Info(S.emissivity, "%.2f".format(f.emissivity))
             if (f.startEpochMs > 0) Info(S.recorded, SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(Date(f.startEpochMs)))
         }
-        p.error?.takeIf { p.file != null }?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+        p.error?.takeIf { p.file != null || p.live != null }?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
 
         Section(S.readouts)
         val d = p.shown
@@ -279,6 +305,36 @@ private fun SidePanel(p: Player, onOpen: () -> Unit) {
 }
 
 private fun round1(v: Float) = Math.round(v * 10f) / 10f
+
+@Composable
+private fun CameraSection(p: Player) {
+    Section(S.camera)
+    p.live?.let { src ->
+        Info(S.size, "${src.width} × ${src.height}")
+        Info(S.rate, "%.1f fps".format(p.liveFps))
+        if (p.liveInfo.isNotEmpty()) Text(p.liveInfo, fontSize = 11.sp, color = Color.Gray)
+        TextButton(onClick = { p.stopLive() }) { Text(S.disconnect) }
+        HorizontalDivider()
+    }
+    OutlinedButtonRow(S.findCameras) { p.scanCameras() }
+    for ((dev, fmt) in p.cameras) {
+        val kind = CameraKind.of(fmt)
+        Column(
+            Modifier.fillMaxWidth().clickable { p.startLive(dev.name) { UvcSource(dev, fmt) } }
+                .border(1.dp, Color.DarkGray, RoundedCornerShape(4.dp)).padding(6.dp)
+        ) {
+            Text(kind.title.ifEmpty { dev.name }, fontSize = 13.sp)
+            Text(if (kind == CameraKind.GENERIC) "$fmt — ${S.otherCamera}" else "${dev.name} · $fmt",
+                 fontSize = 11.sp, color = Color.Gray)
+        }
+    }
+    p.cameraNote?.let { Text(it, fontSize = 12.sp, color = Color.Gray) }
+}
+
+@Composable
+private fun OutlinedButtonRow(label: String, onClick: () -> Unit) {
+    androidx.compose.material3.OutlinedButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) { Text(label) }
+}
 
 @Composable
 private fun Section(title: String) {

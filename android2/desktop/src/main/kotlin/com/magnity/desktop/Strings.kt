@@ -19,9 +19,9 @@ object S {
     val appName = "MagViewer Desktop"
     val open = t("Open…", "開啟…", "打开…")
     val openTitle = t("Open a temperature recording", "開啟溫度錄影", "打开温度录像")
-    val noFile = t("Open a MagViewer temperature recording (.mgt) — Open… or Ctrl+O.",
-                   "開啟 MagViewer 的溫度錄影（.mgt）— 按「開啟」或 Ctrl+O。",
-                   "打开 MagViewer 的温度录像（.mgt）— 按「打开」或 Ctrl+O。")
+    val noFile = t("Open a MagViewer temperature recording (.mgt) — Open… or Ctrl+O — or connect a camera.",
+                   "開啟 MagViewer 的溫度錄影（.mgt）— 按「開啟」或 Ctrl+O — 或接上熱像儀。",
+                   "打开 MagViewer 的温度录像（.mgt）— 按「打开」或 Ctrl+O — 或接上热像仪。")
     val palette = t("Palette", "色盤", "色盘")
     val gamma = t("Display γ", "顯示 γ", "显示 γ")
     val range = t("Range", "溫度範圍", "温度范围")
@@ -51,6 +51,22 @@ object S {
     val recorded = t("Recorded", "錄製時間", "录制时间")
     val speed = t("Speed", "速度", "速度")
     val loop = t("Loop", "循環", "循环")
+    val camera = t("Camera", "熱像儀", "热像仪")
+    val findCameras = t("Find cameras", "尋找熱像儀", "寻找热像仪")
+    val noCamera = t("No camera found. Plug the camera in and try again.", "找不到熱像儀，接上後再按一次。",
+                     "找不到热像仪，接上后再按一次。")
+    val otherCamera = t("not a thermal camera — brightness shown as °C, to test the path only",
+                        "不是熱像儀 — 亮度當溫度顯示，只用來測試", "不是热像仪 — 亮度当温度显示，仅用于测试")
+    val disconnect = t("Disconnect", "中斷連線", "断开连接")
+    val record = t("Record", "錄影", "录像")
+    val stopRecord = t("Stop", "停止", "停止")
+    val recordFolder = t("Folder…", "資料夾…", "文件夹…")
+    val recordFolderTitle = t("Where to save recordings", "錄影存放的資料夾", "录像保存的文件夹")
+    fun recording(n: Int, s: Float) = t("REC %d frames · %.1f s", "錄影中 %d 幀 · %.1f 秒", "录像中 %d 帧 · %.1f 秒").format(n, s)
+    fun saved(name: String) = t("Saved $name", "已存 $name", "已保存 $name")
+    fun cameraFailed(why: String) = t("Camera: $why", "熱像儀：$why", "热像仪：$why")
+    fun cameraLost(why: String) = t("The camera stopped: $why", "熱像儀中斷：$why", "热像仪中断：$why")
+    fun recordFailed(why: String) = t("Recording failed: $why", "錄影失敗：$why", "录像失败：$why")
     fun openFailed(why: String) = t("Cannot open: $why", "無法開啟：$why", "无法打开：$why")
 
     fun paletteName(id: String) = when (id) {

@@ -14,7 +14,9 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Bitmap
@@ -22,12 +24,16 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.concurrent.Executors
 
 /**
- * The playback state behind the window: the open recording, the frame shown, the look.
- * Frames are rendered on one background thread, the newest request wins; playback follows
- * the frames' own timestamps (× [speed]), skipping frames rather than falling behind.
+ * The state behind the window: the open recording or the live camera, the frame shown, the
+ * look. Frames are rendered on one background thread, the newest request wins; playback
+ * follows the frames' own timestamps (× [speed]), skipping frames rather than falling behind.
+ * A camera is read on its own thread ([startLive]); [startRecording] writes its frames to a
+ * .mgt as they arrive, every one, whatever the display keeps up with.
  */
 class Player(private val scope: CoroutineScope) {
     var file by mutableStateOf<MgtFile?>(null); private set
@@ -45,6 +51,23 @@ class Player(private val scope: CoroutineScope) {
     var spot by mutableStateOf<Pair<Int, Int>?>(null)
     var hover by mutableStateOf<Pair<Int, Int>?>(null)
 
+    /** The camera shown, while one is; [file] is null then. */
+    var live by mutableStateOf<LiveSource?>(null); private set
+    var liveFps by mutableFloatStateOf(0f); private set
+    var liveInfo by mutableStateOf(""); private set
+    /** The recording being written, and its frames so far. */
+    var recFile by mutableStateOf<File?>(null); private set
+    var recFrames by mutableIntStateOf(0); private set
+    /** Cameras found by the last [scanCameras], or why there are none. */
+    var cameras by mutableStateOf<List<Pair<UvcRaw.Device, UvcRaw.Format>>>(emptyList()); private set
+    var cameraNote by mutableStateOf<String?>(null); private set
+
+    private class LiveFrame(val src: LiveSource, val t: FloatArray, val n: Int, val tMs: Long)
+    private val liveFrames = MutableStateFlow<LiveFrame?>(null)
+    @Volatile private var liveThread: Thread? = null
+    private val recLock = Any()
+    private var writer: MgtWriter? = null
+
     private val renderer = Renderer()
     private val renderThread = Executors.newSingleThreadExecutor { Thread(it, "render").apply { isDaemon = true } }
         .asCoroutineDispatcher()
@@ -60,6 +83,19 @@ class Player(private val scope: CoroutineScope) {
                     .onFailure { if (file === f) error = it.message ?: it.javaClass.simpleName }
             }
         }
+        // the newest camera frame (a StateFlow keeps only that one while a render runs)
+        scope.launch {
+            liveFrames.filterNotNull().collect { fr ->
+                if (live !== fr.src) return@collect
+                val l = look
+                val r = withContext(renderThread) {
+                    runCatching { renderer.renderLive(fr.src, fr.t, fr.src.width, fr.src.height, fr.n, fr.tMs, l)
+                        .let { it to toImage(it.argb, it.pw, it.ph) } }
+                }
+                r.onSuccess { (rd, img) -> if (live === fr.src) { shown = rd; image = img } }
+                    .onFailure { error = it.message ?: it.javaClass.simpleName }
+            }
+        }
         scope.launch { snapshotFlow { look }.drop(1).collect { Settings.saveLook(it) } }
         scope.launch { snapshotFlow { loop }.drop(1).collect { Settings.loop = it } }
         scope.launch { snapshotFlow { playing }.collectLatest { if (it) play() } }
@@ -71,6 +107,7 @@ class Player(private val scope: CoroutineScope) {
                 runCatching { MgtFile(f).let { m -> m to LongArray(m.frameCount) { m.timeOf(it) } } }
             }
             opened.onSuccess { (m, t) ->
+                stopLive()
                 val old = file
                 playing = false
                 times = t
@@ -113,6 +150,90 @@ class Player(private val scope: CoroutineScope) {
             }
             delay(((times[i + 1] - target) / sp).toLong().coerceIn(1, 50))
         }
+    }
+
+    /** The cameras on this computer, thermal ones first (UvcSource.candidates). */
+    fun scanCameras() {
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { UvcSource.candidates() } }
+            r.onSuccess { cameras = it; cameraNote = if (it.isEmpty()) S.noCamera else null }
+             .onFailure { cameras = emptyList(); cameraNote = S.cameraFailed(it.message ?: it.javaClass.simpleName) }
+        }
+    }
+
+    /** Show [open]'s camera, in place of a file or another camera. */
+    fun startLive(label: String, open: () -> LiveSource) {
+        val prev = liveThread
+        stopLive()
+        scope.launch {
+            // the camera may be the one just shown: its thread lets go of it first
+            val r = withContext(Dispatchers.IO) { prev?.join(2000); runCatching(open) }
+            r.onSuccess { src ->
+                playing = false
+                file?.let { old -> scope.launch(renderThread) { old.close() } }
+                file = null; times = LongArray(0); spot = null; error = null; shown = null; image = null
+                live = src
+                liveThread = Thread({ readLive(src) }, "camera").apply { isDaemon = true; start() }
+            }.onFailure { error = S.cameraFailed("$label: ${it.message ?: it.javaClass.simpleName}") }
+        }
+    }
+
+    /** The camera thread: every frame to the recording, the newest to the display. */
+    private fun readLive(src: LiveSource) {
+        var n = 0; var count = 0; var t0 = System.nanoTime(); val start = System.currentTimeMillis()
+        try {
+            while (live === src && !Thread.currentThread().isInterrupted) {
+                val t = src.next(500) ?: continue
+                synchronized(recLock) {
+                    writer?.let { w -> w.add(t); val k = w.frames; scope.launch { recFrames = k } }
+                }
+                liveFrames.value = LiveFrame(src, t, n++, System.currentTimeMillis() - start)
+                count++
+                val now = System.nanoTime()
+                if (now - t0 >= 1_000_000_000L) {
+                    val fps = count * 1e9f / (now - t0); val d = src.diag()
+                    scope.launch { liveFps = fps; liveInfo = d }
+                    count = 0; t0 = now
+                }
+            }
+        } catch (e: Throwable) {
+            if (live === src) scope.launch { error = S.cameraLost(e.message ?: e.javaClass.simpleName); stopLive() }
+        } finally {
+            runCatching { src.close() }
+        }
+    }
+
+    fun stopLive() {
+        stopRecording()
+        val src = live ?: return
+        live = null                                  // the camera thread sees it and closes the camera
+        liveThread = null
+        liveFps = 0f; liveInfo = ""
+        if (file == null) { shown = null; image = null }
+        liveFrames.value = null
+        check(src !== live)
+    }
+
+    /** Start writing the camera's frames to a new .mgt in [dir]. */
+    fun startRecording(dir: File) {
+        val src = live ?: return
+        val f = File(dir, "MagViewer_" + SimpleDateFormat("yyyyMMdd_HHmmss").format(Date()) + "." + MgtFile.EXT)
+        runCatching {
+            dir.mkdirs()
+            val w = MgtWriter(f, src.width, src.height)
+            synchronized(recLock) { writer = w }
+            recFile = f; recFrames = 0
+            Settings.recordDir = dir.path
+        }.onFailure { error = S.recordFailed(it.message ?: it.javaClass.simpleName) }
+    }
+
+    /** Close the recording; returns it, or null when none was running. */
+    fun stopRecording(): File? {
+        val w = synchronized(recLock) { writer.also { writer = null } } ?: return null
+        runCatching { w.close() }.onFailure { error = S.recordFailed(it.message ?: it.javaClass.simpleName) }
+        val f = recFile
+        recFile = null
+        return f
     }
 
     /** Length of the recording, ms. */
