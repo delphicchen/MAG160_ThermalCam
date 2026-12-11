@@ -115,6 +115,53 @@ int main(int argc, char** argv) {
         std::_Exit(0);   // guest threads the SDK left running must not run host destructors
     }
 
+    if (argc > 3 && std::string(argv[3]) == "--live") {
+        double secs = argc > 4 ? std::atof(argv[4]) : 10;
+        u32 linked = u32(call(fn("MAG_LinkCamera"), {ch, 0}));
+        std::printf("LinkCamera=%u (%.0f ms)\n", linked, ms());
+        if (!linked) { call(fn("MAG_DelChannel"), {ch}); std::fflush(stdout); std::_Exit(1); }
+        u64 info = gcalloc(1, 0x50);
+        call(fn("MAG_GetCamInfo"), {ch, info, 0x50});
+        u32 fw = rd<u32>(info), fh = rd<u32>(info + 4), bw = rd<u32>(info + 0x40), bh = rd<u32>(info + 0x44);
+        std::printf("CamInfo: FPA %ux%u, BMP %ux%u, words:", fw, fh, bw, bh);
+        for (int i = 0; i < 20; ++i) std::printf(" %u", rd<u32>(info + 4 * u64(i)));
+        std::printf("\n");
+        u64 para = gcalloc(1, 64);
+        u32 pv[6] = {fw, fh, bw, bh, 4, 4};
+        std::memcpy(H(para), pv, sizeof pv);
+        u64 cb = make_callback("frame_callback", on_frame);
+        u32 started = u32(call(fn("MAG_StartProcessImage"), {ch, para, cb, 2, 0}));
+        std::printf("StartProcessImage=%u (%.0f ms)\n", started, ms());
+        size_t n = size_t(fw) * fh;
+        u64 buf = gmalloc(n * 4);
+        std::vector<i32> t(n);
+        double t_start = ms(); int f0 = g_frames.load();
+        for (int s = 1; ms() - t_start < secs * 1000; ++s) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            if (s == int(secs / 2)) {
+                u32 ffc = u32(call(fn("MAG_TriggerFFC"), {ch}));
+                std::printf("TriggerFFC=%u\n", ffc);
+            }
+            u32 ok = u32(call(fn("MAG_GetTemperatureData"), {ch, buf, n * 4, 1}));
+            std::memcpy(t.data(), H(buf), n * 4);
+            i32 lo = t[0], hi = t[0];
+            for (i32 v : t) { lo = std::min(lo, v); hi = std::max(hi, v); }
+            size_t cc = size_t(fh / 2) * fw + fw / 2;
+            std::printf("t=%2ds frames %d (%.1f fps)  ok=%u  centre %.2f °C  min %.2f  max %.2f\n", s,
+                        g_frames.load(), (g_frames.load() - f0) * 1000.0 / (ms() - t_start), ok,
+                        t[cc] / 1000.0, lo / 1000.0, hi / 1000.0);
+            std::fflush(stdout);
+        }
+        FILE* o = std::fopen((std::string(dir) + "/live_last.i32").c_str(), "wb");
+        if (o) { std::fwrite(t.data(), 4, n, o); std::fclose(o); }
+        call(fn("MAG_StopProcessImage"), {ch});
+        call(fn("MAG_DisLinkCamera"), {ch});
+        call(fn("MAG_DelChannel"), {ch});
+        std::printf("stopped, unlinked (%.0f ms)\n", ms());
+        std::fflush(stdout);
+        std::_Exit(0);
+    }
+
     i32 n = i32(call(fn("MAG_EnumCameras")));
     std::printf("EnumCameras=%d\n", n);
     u32 linked = u32(call(fn("MAG_LinkCamera"), {ch, 3}));

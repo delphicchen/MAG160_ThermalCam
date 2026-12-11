@@ -17,11 +17,14 @@ set(DYNARMIC_USE_PRECOMPILED_HEADERS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${DYNARMIC_DIR} dynarmic EXCLUDE_FROM_ALL)
 
 find_package(ZLIB REQUIRED)
+find_path(LIBUSB_INCLUDE_DIR libusb-1.0/libusb.h REQUIRED)
+find_library(LIBUSB_LIBRARY NAMES usb-1.0 REQUIRED)
 
 add_library(magbridge_core STATIC
     memory.cpp cpu.cpp loader.cpp format.cpp
-    shims_libc.cpp shims_stdio.cpp shims_pthread.cpp shims_misc.cpp shims_usb_zlib.cpp)
-target_link_libraries(magbridge_core PUBLIC dynarmic ZLIB::ZLIB)
+    shims_libc.cpp shims_stdio.cpp shims_pthread.cpp shims_misc.cpp shims_zlib.cpp usb_bridge.cpp)
+target_link_libraries(magbridge_core PUBLIC dynarmic ZLIB::ZLIB ${LIBUSB_LIBRARY})
+target_include_directories(magbridge_core PRIVATE ${LIBUSB_INCLUDE_DIR})
 target_compile_options(magbridge_core PRIVATE -Wall -fno-strict-aliasing -mcx16)
 set_target_properties(magbridge_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
