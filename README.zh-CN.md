@@ -2,11 +2,12 @@
 
 # 🔥 MAG160 ThermalCam
 
-### 开源的手机热成像程序——一个 App 支持多款热成像模组。
+### 开源的手机热成像程序，现在也有 Windows / Linux 电脑版——一个 App 支持多款热成像模组。
 
 [English](README.md) · [繁體中文](README.zh-TW.md) · **简体中文**
 
 ![Android](https://img.shields.io/badge/Android-15%2B-3DDC84?logo=android&logoColor=white)
+![Desktop](https://img.shields.io/badge/Desktop-Windows%20%7C%20Linux%20(preview)-0078D6)
 ![Sensor](https://img.shields.io/badge/sensor-160×120%20%40%2015%20fps-orange)
 ![GPU](https://img.shields.io/badge/AI%20upscale-ncnn%20%2B%20Vulkan-purple)
 ![License](https://img.shields.io/badge/license-noncommercial-blue)
@@ -26,13 +27,13 @@
 
 ## 📷 支持的模组
 
-| 模组 | 分辨率 | 状态 |
-|---|---|---|
-| Magnity **MAG160 / MAG-Mx / MAG-Cx** | 160×120 | ✅ 支持（原厂 SDK） |
-| InfiRay **Tiny2C**（AC020） | 256×192 | ✅ 支持（原厂 AC020 SDK） |
-| InfiRay **Tiny1C** / **Tiny1B**（USB） | 256×192 | ✅ 支持（2.9，原厂 IRUVC SDK） |
-| 海康 **TB-4117-3/S**（USB） | 160×120 | ✅ 支持（2.9）— 新版固件约 23 fps，旧版 V5.x 约 3 fps |
-| 高德智感 **MobIR 2S** / **2T**（USB） | 256×192 | 🧪 实验性 — 2S 实机可出图；不控制对焦（原厂 ZM11A SDK） |
+| 模组 | 分辨率 | Android | 电脑版（预览） |
+|---|---|---|---|
+| Magnity **MAG160 / MAG-Mx / MAG-Cx** | 160×120 | ✅ 支持（原厂 SDK） | ⏳ 规划中 — 需要 Magnity 电脑版 SDK |
+| InfiRay **Tiny2C**（AC020） | 256×192 | ✅ 支持（原厂 AC020 SDK） | 🧪 实时画面，尚未实机测试 |
+| InfiRay **Tiny1C** / **Tiny1B**（USB） | 256×192 | ✅ 支持（2.9，原厂 IRUVC SDK） | 🧪 实时画面，尚未实机测试 |
+| 海康 **TB-4117-3/S**（USB） | 160×120 | ✅ 支持（2.9）— 新版固件约 23 fps，旧版 V5.x 约 3 fps | ⏳ 下一个 |
+| 高德智感 **MobIR 2S** / **2T**（USB） | 256×192 | 🧪 实验性 — 2S 实机可出图；不控制对焦（原厂 ZM11A SDK） | — 不支持 |
 
 ## 🤝 一起支持更多模组
 
@@ -84,9 +85,31 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 > **注意：**原厂 SDK（`libcoresdk.so` 及 `android2/lib/` 下的 AAR 文件）**不包含**在本
 > 仓库中，请从你自己持有的原厂软件获取。
 
+## 🖥️ 电脑版（Windows / Linux）— 预览
+
+**MagViewer Desktop** 把 App 搬到电脑上，画面处理和手机版用同一份代码。第一个预览版可以播放手机
+录的温度文件，也能接 UVC 热像仪看实时画面。
+
+| | |
+|---|---|
+| 🎞️ **播放 `.mgt` 温度文件** | 手机拍照或录像时一起保存的温度文件：播放、逐帧、拖动、0.25–4 倍速，色板、显示 γ、自动或手动范围、时域降噪、DDE 都和手机一样。 |
+| 🌡️ **任意点读温度** | 最高 / 最低 / 中心标记，光标所在点的温度，点一下固定测点——读数一律来自原始温度。 |
+| 📷 **实时画面** | InfiRay Tiny1C / Tiny1B / Tiny2C 走系统自带的摄像头驱动（不用装驱动），可以录成 `.mgt`。**还没在实机上测过。** |
+
+**下载**：[desktop-v0.1.0](https://github.com/delphicchen/MAG160_ThermalCam/releases/tag/desktop-v0.1.0)，免安装、已内置 Java：
+
+- **Windows 10 / 11（x64）**：`MagViewer-desktop-0.1.0-windows-x64.exe`——单个文件，双击即可打开。
+  首次启动会解压到 `%LOCALAPPDATA%\MagViewerDesktop`（约 85 MB，几秒钟），之后启动很快。
+  目前没有代码签名，SmartScreen 可能会拦：点 **更多信息 → 仍要运行**。另有免安装 `.zip`
+  （文件夹里的 `MagViewer.exe`）。
+- **Linux（x64）**：解开 `MagViewer-desktop-0.1.0-linux-x64.tar.gz`，运行 `MagViewer/bin/MagViewer`。
+
+**接下来**：海康 TB-4117、MAG160（等 Magnity 的电脑版 SDK）、GPU 超分辨率、分析工具；高德 MobIR
+不在电脑版规划内。细节与编译方式见 [`android2/desktop/`](android2/desktop/README.md)。
+
 ## 🧰 本项目还包含
 
-- **🐧 Linux 桌面版**（`viewer.py`）——纯 Python 实时 160×120 @ 15 fps、与原厂逐位一致的
+- **🐧 Python 版 MAG160 Linux 查看器**（`viewer.py`，最早的原型）——纯 Python 实时 160×120 @ 15 fps、与原厂逐位一致的
   NUC、平场 / 坏点 / 降噪处理、基于 Planck 的 °C 读数。快速开始：
   ```bash
   pip install pyusb numpy pillow PySide6 matplotlib
@@ -102,6 +125,10 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 
 完整说明与各版本 APK 都在
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases)。
+
+### 电脑版 0.1.0 — 2026-12-11（预览）
+- 第一个 Windows / Linux **电脑版**：播放 `.mgt` 温度文件，Tiny1C / Tiny1B / Tiny2C 实时画面与录像——
+  见[电脑版](#️-电脑版windows--linux-预览)。
 
 ### 2.16.1 — 2026-12-11
 - **AI 对齐：近距离不再算出错误的距离** — 对齐网络的结果要足够有把握才会移动叠图（置信度 0.4 才锁定、低于 0.2 才放开；2.16 只要高于 0.05 就采用）。以前近拍时，置信度很低的误判会把距离一路推到最近的 0.4 m；现在匹配不到时，叠图停在对焦距离（读数后面没有 `AI`）。横跨视差方向的修正改成随距离变大，不再有固定上限，匹配不到时也会慢慢归零。近距离准不准仍取决于校准：请在 0.5 m、2 m 和远处都校准。

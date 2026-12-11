@@ -2,11 +2,12 @@
 
 # 🔥 MAG160 ThermalCam
 
-### An open-source thermal imaging app for Android phones — one app for many thermal modules.
+### An open-source thermal imaging app for Android phones, now also on Windows / Linux — one app for many thermal modules.
 
 **English** · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md)
 
 ![Android](https://img.shields.io/badge/Android-15%2B-3DDC84?logo=android&logoColor=white)
+![Desktop](https://img.shields.io/badge/Desktop-Windows%20%7C%20Linux%20(preview)-0078D6)
 ![Sensor](https://img.shields.io/badge/sensor-160×120%20%40%2015%20fps-orange)
 ![GPU](https://img.shields.io/badge/AI%20upscale-ncnn%20%2B%20Vulkan-purple)
 ![License](https://img.shields.io/badge/license-noncommercial-blue)
@@ -27,13 +28,13 @@ fusion whichever module it is.
 
 ## 📷 Supported modules
 
-| Module | Resolution | Status |
-|---|---|---|
-| Magnity **MAG160 / MAG-Mx / MAG-Cx** | 160×120 | ✅ Supported (factory SDK) |
-| InfiRay **Tiny2C** (AC020) | 256×192 | ✅ Supported (vendor AC020 SDK) |
-| InfiRay **Tiny1C** / **Tiny1B** (USB) | 256×192 | ✅ Supported (2.9, vendor IRUVC SDK) |
-| Hikvision **TB-4117-3/S** (USB) | 160×120 | ✅ Supported (2.9) — ~23 fps on newer firmware, ~3 fps on older V5.x |
-| Guide Sensmart **MobIR 2S** / **2T** (USB) | 256×192 | 🧪 Experimental — picture works on a 2S; no focus control (vendor ZM11A SDK) |
+| Module | Resolution | Android | PC (preview) |
+|---|---|---|---|
+| Magnity **MAG160 / MAG-Mx / MAG-Cx** | 160×120 | ✅ Supported (factory SDK) | ⏳ Planned — needs Magnity's PC SDK |
+| InfiRay **Tiny2C** (AC020) | 256×192 | ✅ Supported (vendor AC020 SDK) | 🧪 Live view, untested on a unit |
+| InfiRay **Tiny1C** / **Tiny1B** (USB) | 256×192 | ✅ Supported (2.9, vendor IRUVC SDK) | 🧪 Live view, untested on a unit |
+| Hikvision **TB-4117-3/S** (USB) | 160×120 | ✅ Supported (2.9) — ~23 fps on newer firmware, ~3 fps on older V5.x | ⏳ Next |
+| Guide Sensmart **MobIR 2S** / **2T** (USB) | 256×192 | 🧪 Experimental — picture works on a 2S; no focus control (vendor ZM11A SDK) | — Not planned |
 
 ## 🤝 Help add more modules
 
@@ -87,9 +88,32 @@ SDK, and grew from there to other modules.
 > **Note:** the vendor SDK (`libcoresdk.so` / the AAR files under `android2/lib/`) is **not**
 > included in this repository. Supply it from your own copy of the vendor software.
 
+## 🖥️ Desktop app (Windows / Linux) — preview
+
+**MagViewer Desktop** brings the app to the PC, with the phone app's own picture code. This
+first preview plays the phone's temperature recordings and shows UVC thermal cameras live.
+
+| | |
+|---|---|
+| 🎞️ **Play `.mgt` recordings** | The temperature files the phone saves next to a snapshot or recording: play, step, scrub at 0.25–4×, with the phone's palettes, display γ, auto or fixed range, temporal denoise and DDE. |
+| 🌡️ **Read any point** | Max / min / centre markers, the temperature under the pointer, a click pins a spot — always from the recorded temperatures. |
+| 📷 **Live cameras** | InfiRay Tiny1C / Tiny1B / Tiny2C through the system's own camera driver (nothing to install), recorded to `.mgt`. **Not yet tested on real units.** |
+
+**Download** from [desktop-v0.1.0](https://github.com/delphicchen/MAG160_ThermalCam/releases/tag/desktop-v0.1.0) — nothing to install, Java included:
+
+- **Windows 10 / 11 (x64)**: `MagViewer-desktop-0.1.0-windows-x64.exe` — one file, double-click
+  it. The first start unpacks it (about 85 MB, a few seconds) to `%LOCALAPPDATA%\MagViewerDesktop`;
+  later starts are quick. It is not code-signed yet, so SmartScreen may ask: **More info → Run
+  anyway**. A portable `.zip` (a folder with `MagViewer.exe`) is there too.
+- **Linux (x64)**: untar `MagViewer-desktop-0.1.0-linux-x64.tar.gz`, run `MagViewer/bin/MagViewer`.
+
+**Next**: Hikvision TB-4117, MAG160 (waiting for Magnity's PC SDK), GPU super-resolution and
+analysis tools; Guide MobIR is not planned on the PC. Details and building:
+[`android2/desktop/`](android2/desktop/README.md).
+
 ## 🧰 Also in this repository
 
-- **🐧 Linux desktop viewer** (`viewer.py`) — live 160×120 @ 15 fps in pure Python, bit-exact
+- **🐧 Python MAG160 viewer for Linux** (`viewer.py`, the first prototype) — live 160×120 @ 15 fps in pure Python, bit-exact
   factory NUC, flat-field / bad-pixel / denoise pipeline, Planck-based °C readout.
   Quick start:
   ```bash
@@ -107,6 +131,10 @@ SDK, and grew from there to other modules.
 
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
+
+### Desktop 0.1.0 — 2026-12-11 (preview)
+- First **MagViewer Desktop** for Windows and Linux: plays `.mgt` recordings and shows / records
+  Tiny1C / Tiny1B / Tiny2C live — see [Desktop app](#️-desktop-app-windows--linux--preview).
 
 ### 2.16.1 — 2026-12-11
 - **AI align: no more wrong distances close up** — the alignment net's answers now have to be confident before they move the overlay (a lock from 0.4, held down to 0.2; 2.16 took anything above 0.05). Close up, weak false matches used to drive the distance to the 0.4 m limit; now, when nothing matches, the overlay stays at the lens-focus distance (no `AI` after the reading). The correction across the parallax line now grows with nearness instead of stopping at a fixed limit, and fades away while nothing matches. Close-range accuracy still depends on the calibration: calibrate at 0.5 m and 2 m as well as far away.

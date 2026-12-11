@@ -1,0 +1,184 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.security.MessageDigest
+
+plugins {
+    kotlin("jvm") version "2.0.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
+    id("org.jetbrains.compose") version "1.7.3"
+}
+
+group = "io.github.delphicchen.openthermal"
+version = "0.1.0"
+
+/** The phone app's sources: only the platform-free pipeline files below are compiled here. */
+val phoneSrc = "../app/src/main/java"
+
+kotlin {
+    jvmToolchain(21)
+    sourceSets["main"].kotlin.apply {
+        srcDir(phoneSrc)
+        include(
+            "com/magnity/desktop/**",
+            "android/graphics/**",            // stand-in for the one Android class ImageOps names
+            "com/magnity/viewer/pipeline/Palettes.kt",
+            "com/magnity/viewer/pipeline/ImageOps.kt",
+            "com/magnity/viewer/pipeline/TemporalDenoise.kt",
+            "com/magnity/viewer/pipeline/DetailEnhance.kt",
+        )
+    }
+}
+
+/** Windows build from this Linux machine (windowsDist): the same jars with skiko's Windows natives. */
+val windowsRuntime: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    // resolved as the JVM runtime classpath is (skiko also publishes an Android variant)
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+        attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment.STANDARD_JVM))
+        attribute(KotlinPlatformType.attribute, KotlinPlatformType.jvm)
+    }
+}
+
+dependencies {
+    implementation(compose.desktop.common)
+    implementation(compose.material3)
+    runtimeOnly(compose.desktop.currentOs)
+    windowsRuntime(compose.desktop.windows_x64)
+    windowsRuntime(compose.material3)
+}
+
+/** A full JDK 21 with jmods (jpackage / jlink): -PjdkLinux=…, -PjdkWindows=… (PLAN_DESKTOP.md). */
+val jdkLinux = providers.gradleProperty("jdkLinux").orNull
+val jdkWindows = providers.gradleProperty("jdkWindows").orNull
+
+/** What the app needs of the JDK (compose's suggestRuntimeModules, plus prefs). */
+val runtimeModules = listOf("java.base", "java.desktop", "java.prefs", "java.logging", "java.management",
+                            "java.naming", "jdk.unsupported", "jdk.accessibility", "jdk.zipfs")
+
+compose.desktop {
+    application {
+        mainClass = "com.magnity.desktop.MainKt"
+        jdkLinux?.let { javaHome = it }
+        nativeDistributions {
+            targetFormats(TargetFormat.Deb)
+            packageName = "MagViewer"
+            packageVersion = project.version.toString()
+            description = "Thermal camera viewer"
+            vendor = "OpenThermal"
+            modules(*runtimeModules.toTypedArray())
+            linux { shortcut = true; menuGroup = "Graphics"; iconFile.set(project.file("src/main/resources/icon.png")) }
+        }
+    }
+}
+
+/** The camera library (native/, UvcRaw): Linux with this machine's g++, Windows with MinGW-w64
+ *  in Docker; both ride in the jar under /native/<os>-x64/, so either OS's build has both. */
+val nativeOut = layout.buildDirectory.dir("native-res/native")
+fun nativeTask(os: String, jdk: () -> String?) = tasks.register<Exec>("native${os.replaceFirstChar { it.uppercase() }}") {
+    inputs.files(fileTree("native"))
+    outputs.dir(nativeOut.map { it.dir("$os-x64") })
+    doFirst { require(jdk() != null) { "pass -PjdkLinux=… -PjdkWindows=… (their include/ has jni.h)" } }
+    executable = "sh"
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf("native/build.sh", os, jdk() ?: "", nativeOut.get().asFile.path)
+    })
+}
+val nativeLinux = nativeTask("linux") { jdkLinux }
+val nativeWindows = nativeTask("windows") { jdkWindows }
+sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("native-res"))
+tasks.processResources { dependsOn(nativeLinux, nativeWindows) }
+
+/** Linux: the app image (createDistributable) as a tar.gz. */
+tasks.register<Tar>("linuxTarGz") {
+    dependsOn("createDistributable")
+    from(layout.buildDirectory.dir("compose/binaries/main/app"))
+    archiveFileName.set("MagViewer-desktop-${project.version}-linux-x64.tar.gz")
+    destinationDirectory.set(layout.buildDirectory.dir("dist"))
+    compression = Compression.GZIP
+}
+
+/** Windows: a runtime made by jlink from the Windows JDK's jmods, the jars, a launcher. */
+val windowsJre = tasks.register<Exec>("windowsJre") {
+    val out = layout.buildDirectory.dir("windows/runtime").get().asFile
+    onlyIf { jdkLinux != null && jdkWindows != null }
+    doFirst { out.deleteRecursively() }
+    executable = "$jdkLinux/bin/jlink"
+    args("--module-path", "$jdkWindows/jmods", "--add-modules", runtimeModules.joinToString(","),
+         "--output", out.path, "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=zip-6")
+}
+
+/** MagViewer.exe (packaging/windows/launcher): starts the runtime on the jars, no console window. */
+val windowsLauncher = tasks.register<Exec>("windowsLauncher") {
+    val out = layout.buildDirectory.dir("windows/launcher")
+    inputs.files(fileTree("packaging/windows/launcher")); inputs.property("version", project.version)
+    outputs.file(out.map { it.file("MagViewer.exe") })
+    executable = "sh"
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf("packaging/windows/launcher/build.sh", out.get().asFile.path, project.version.toString())
+    })
+}
+
+/** The app folder's contents: the runtime and the jars (the launcher is added per layout). */
+fun CopySpec.windowsApp() {
+    into("runtime") { from(layout.buildDirectory.dir("windows/runtime")) }
+    into("legal") { from("packaging/windows/launcher/third_party/miniz/LICENSE") { rename { "miniz-LICENSE.txt" } } }
+    into("lib") {
+        from(tasks.jar)
+        from(windowsRuntime)
+    }
+}
+
+/** The folder layout: MagViewer\MagViewer.exe next to runtime\ and lib\. */
+tasks.register<Zip>("windowsDist") {
+    dependsOn(windowsJre, tasks.jar, windowsLauncher)
+    doFirst { require(jdkLinux != null && jdkWindows != null) { "pass -PjdkLinux=… -PjdkWindows=…" } }
+    into("MagViewer") {
+        windowsApp()
+        from(windowsLauncher)
+    }
+    archiveFileName.set("MagViewer-desktop-${project.version}-windows-x64.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("dist"))
+}
+
+/** The single-file layout's payload: the app folder as a zip, the same bytes for the same content. */
+val windowsPayload = tasks.register<Zip>("windowsPayload") {
+    dependsOn(windowsJre, tasks.jar)
+    windowsApp()
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    archiveFileName.set("payload.zip")
+    destinationDirectory.set(layout.buildDirectory.dir("windows"))
+}
+
+/**
+ * One exe: MagViewer.exe, the payload zip, then the 48-byte trailer launcher.c reads
+ * (zip offset, zip size, the unpack folder's name "<version>-<hash>", "MVPACK01").
+ */
+tasks.register("windowsExe") {
+    dependsOn(windowsLauncher, windowsPayload)
+    val launcher = layout.buildDirectory.file("windows/launcher/MagViewer.exe")
+    val payload = layout.buildDirectory.file("windows/payload.zip")
+    val out = layout.buildDirectory.file("dist/MagViewer-desktop-${project.version}-windows-x64.exe")
+    inputs.files(launcher, payload); outputs.file(out)
+    doLast {
+        val exe = launcher.get().asFile.readBytes()
+        val zip = payload.get().asFile
+        val hash = MessageDigest.getInstance("SHA-256").let { md ->
+            zip.inputStream().use { s -> val b = ByteArray(1 shl 16); while (true) { val n = s.read(b); if (n < 0) break; md.update(b, 0, n) } }
+            md.digest().take(4).joinToString("") { b: Byte -> "%02x".format(b) }
+        }
+        val tag = "${project.version}-$hash".toByteArray()
+        require(tag.size < 24) { "tag too long: ${String(tag)}" }
+        val trailer = ByteBuffer.allocate(48).order(ByteOrder.LITTLE_ENDIAN)
+            .putLong(exe.size.toLong()).putLong(zip.length()).put(tag.copyOf(24)).put("MVPACK01".toByteArray())
+        out.get().asFile.outputStream().use { o ->
+            o.write(exe)
+            zip.inputStream().use { it.copyTo(o) }
+            o.write(trailer.array())
+        }
+    }
+}

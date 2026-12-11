@@ -1,0 +1,4 @@
+# The MinGW-w64 cross compiler for uvcraw.dll (build.sh), so the host needs only Docker.
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends g++-mingw-w64-x86-64 \
+    && rm -rf /var/lib/apt/lists/*
