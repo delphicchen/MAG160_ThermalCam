@@ -38,8 +38,8 @@
 
 ## 結論
 - 影像處理與 AI（超分、補幀、降噪、DDE、色盤）可以做到**比手機好**：電腦 GPU 可即時跑大模型。
-- 最大的卡點是 **MAG160 的原廠 SDK**：手機版用的 `libcoresdk.so` 是從 MAG-Mx.apk 取出的 Android ARM
-  函式庫，電腦上不能用。電腦版要嘛向 Magnity 要 Windows / Linux SDK，要嘛走我們自己逆向的
+- 最大的卡點是 **MAG160 的原廠 SDK**：手機版用的 arm64 `libcoresdk.so` 來自 Elo Touch 2020 年體溫篩檢機的
+  Android SDK（內含 Magnity coresdk，見 `android2/lib/README.md`；MAG-Mx APK 裡只有 32 位元版），電腦上不能用。電腦版要嘛向 Magnity 要 Windows / Linux SDK，要嘛走我們自己逆向的
   管線（`magcam.py` / git `fe26271`），後者每次 FFC 後溫度會漂（當初在手機上移除的原因）。
 - 可見光融合要另外固定一顆 USB 鏡頭並重新校正；電腦鏡頭讀不到對焦距離，只靠 AI 影像測距。
 
