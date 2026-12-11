@@ -37,7 +37,7 @@ android {
         noCompress += listOf("param", "bin", "tflite", "so")
     }
 
-    defaultConfig.manifestPlaceholders["appLabel"] = "MagViewer"
+    defaultConfig.manifestPlaceholders["appLabel"] = "LibreTherm"
 
     // Snapdragon NPU (PLAN_NPU_SR.md, stage 2): Qualcomm's QAIRT libraries and the SR models
     // compiled ahead of time per SoC, made by tools/qnn_prepare.py into app/qnn/ — never
@@ -47,15 +47,15 @@ android {
     sourceSets["main"].assets.srcDir("qnn/assets")
 
     // Release key: kept out of the repo. ~/.gradle/gradle.properties holds
-    //   OPENTHERMAL_STORE_FILE / OPENTHERMAL_STORE_PASSWORD / OPENTHERMAL_KEY_ALIAS /
-    //   OPENTHERMAL_KEY_PASSWORD; without them assembleRelease gives an unsigned APK.
-    val releaseKey = providers.gradleProperty("OPENTHERMAL_STORE_FILE").orNull
+    //   LIBRETHERM_STORE_FILE / LIBRETHERM_STORE_PASSWORD / LIBRETHERM_KEY_ALIAS /
+    //   LIBRETHERM_KEY_PASSWORD; without them assembleRelease gives an unsigned APK.
+    val releaseKey = providers.gradleProperty("LIBRETHERM_STORE_FILE").orNull
     signingConfigs {
         if (releaseKey != null) create("release") {
             storeFile = file(releaseKey)
-            storePassword = providers.gradleProperty("OPENTHERMAL_STORE_PASSWORD").get()
-            keyAlias = providers.gradleProperty("OPENTHERMAL_KEY_ALIAS").get()
-            keyPassword = providers.gradleProperty("OPENTHERMAL_KEY_PASSWORD").get()
+            storePassword = providers.gradleProperty("LIBRETHERM_STORE_PASSWORD").get()
+            keyAlias = providers.gradleProperty("LIBRETHERM_KEY_ALIAS").get()
+            keyPassword = providers.gradleProperty("LIBRETHERM_KEY_PASSWORD").get()
         }
     }
 
@@ -65,12 +65,12 @@ android {
             if (releaseKey != null) signingConfig = signingConfigs.getByName("release")
         }
         // Side-by-side test build: own application id, so it installs next to the stable
-        // app (separate settings and model dir) and is labelled "MagViewer β".
+        // app (separate settings and model dir) and is labelled "LibreTherm β".
         create("beta") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".beta"
             versionNameSuffix = "-beta"
-            manifestPlaceholders["appLabel"] = "MagViewer β"
+            manifestPlaceholders["appLabel"] = "LibreTherm β"
             matchingFallbacks += listOf("debug")
         }
     }

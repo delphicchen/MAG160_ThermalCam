@@ -65,10 +65,10 @@ compose.desktop {
         jdkLinux?.let { javaHome = it }
         nativeDistributions {
             targetFormats(TargetFormat.Deb)
-            packageName = "MagViewer"
+            packageName = "LibreTherm"
             packageVersion = project.version.toString()
             description = "Thermal camera viewer"
-            vendor = "OpenThermal"
+            vendor = "LibreTherm"
             modules(*runtimeModules.toTypedArray())
             linux { shortcut = true; menuGroup = "Graphics"; iconFile.set(project.file("src/main/resources/icon.png")) }
         }
@@ -96,7 +96,7 @@ tasks.processResources { dependsOn(nativeLinux, nativeWindows) }
 tasks.register<Tar>("linuxTarGz") {
     dependsOn("createDistributable")
     from(layout.buildDirectory.dir("compose/binaries/main/app"))
-    archiveFileName.set("MagViewer-desktop-${project.version}-linux-x64.tar.gz")
+    archiveFileName.set("LibreTherm-desktop-${project.version}-linux-x64.tar.gz")
     destinationDirectory.set(layout.buildDirectory.dir("dist"))
     compression = Compression.GZIP
 }
@@ -111,7 +111,7 @@ tasks.register<Tar>("linuxTarGz") {
 tasks.register<Exec>("linuxDeb") {
     dependsOn("packageDeb")
     val tmp = layout.buildDirectory.dir("deb-fix").get().asFile
-    val out = layout.buildDirectory.file("dist/MagViewer-desktop-${project.version}-linux-amd64.deb").get().asFile
+    val out = layout.buildDirectory.file("dist/LibreTherm-desktop-${project.version}-linux-amd64.deb").get().asFile
     outputs.file(out)
     commandLine("sh", "-c", """
         set -e
@@ -120,7 +120,7 @@ tasks.register<Exec>("linuxDeb") {
         sed -i -E '/^Depends:/ s/(lib[a-z0-9.-]+)t64([,]|${'$'})/\1t64 | \1\2/g; /^Depends:/ s/, xdg-utils//' "$1/DEBIAN/control"
         sed -i '/xdg-desktop-menu/d' "$1/DEBIAN/postinst" "$1/DEBIAN/prerm"
         mkdir -p "$1/usr/share/applications"
-        sed 's/^Exec=.*/& %f/' "$1/opt/magviewer/lib/magviewer-MagViewer.desktop" > "$1/usr/share/applications/magviewer.desktop"
+        sed 's/^Exec=.*/& %f/' "$1/opt/libretherm/lib/libretherm-LibreTherm.desktop" > "$1/usr/share/applications/libretherm.desktop"
         chmod -R go-w "$1/usr"
         dpkg-deb --root-owner-group -Zxz --build "$1" "$2" > /dev/null
         rm -rf "$1"
@@ -137,11 +137,11 @@ val windowsJre = tasks.register<Exec>("windowsJre") {
          "--output", out.path, "--strip-debug", "--no-header-files", "--no-man-pages", "--compress=zip-6")
 }
 
-/** MagViewer.exe (packaging/windows/launcher): starts the runtime on the jars, no console window. */
+/** LibreTherm.exe (packaging/windows/launcher): starts the runtime on the jars, no console window. */
 val windowsLauncher = tasks.register<Exec>("windowsLauncher") {
     val out = layout.buildDirectory.dir("windows/launcher")
     inputs.files(fileTree("packaging/windows/launcher")); inputs.property("version", project.version)
-    outputs.file(out.map { it.file("MagViewer.exe") })
+    outputs.file(out.map { it.file("LibreTherm.exe") })
     executable = "sh"
     argumentProviders.add(CommandLineArgumentProvider {
         listOf("packaging/windows/launcher/build.sh", out.get().asFile.path, project.version.toString())
@@ -158,15 +158,15 @@ fun CopySpec.windowsApp() {
     }
 }
 
-/** The folder layout: MagViewer\MagViewer.exe next to runtime\ and lib\. */
+/** The folder layout: LibreTherm\LibreTherm.exe next to runtime\ and lib\. */
 tasks.register<Zip>("windowsDist") {
     dependsOn(windowsJre, tasks.jar, windowsLauncher)
     doFirst { require(jdkLinux != null && jdkWindows != null) { "pass -PjdkLinux=… -PjdkWindows=…" } }
-    into("MagViewer") {
+    into("LibreTherm") {
         windowsApp()
         from(windowsLauncher)
     }
-    archiveFileName.set("MagViewer-desktop-${project.version}-windows-x64.zip")
+    archiveFileName.set("LibreTherm-desktop-${project.version}-windows-x64.zip")
     destinationDirectory.set(layout.buildDirectory.dir("dist"))
 }
 
@@ -181,14 +181,14 @@ val windowsPayload = tasks.register<Zip>("windowsPayload") {
 }
 
 /**
- * One exe: MagViewer.exe, the payload zip, then the 48-byte trailer launcher.c reads
+ * One exe: LibreTherm.exe, the payload zip, then the 48-byte trailer launcher.c reads
  * (zip offset, zip size, the unpack folder's name "<version>-<hash>", "MVPACK01").
  */
 tasks.register("windowsExe") {
     dependsOn(windowsLauncher, windowsPayload)
-    val launcher = layout.buildDirectory.file("windows/launcher/MagViewer.exe")
+    val launcher = layout.buildDirectory.file("windows/launcher/LibreTherm.exe")
     val payload = layout.buildDirectory.file("windows/payload.zip")
-    val out = layout.buildDirectory.file("dist/MagViewer-desktop-${project.version}-windows-x64.exe")
+    val out = layout.buildDirectory.file("dist/LibreTherm-desktop-${project.version}-windows-x64.exe")
     inputs.files(launcher, payload); outputs.file(out)
     doLast {
         val exe = launcher.get().asFile.readBytes()

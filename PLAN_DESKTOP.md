@@ -1,4 +1,4 @@
-# PLAN: MagViewer 電腦版（Windows + Linux）
+# PLAN: LibreTherm 電腦版（Windows + Linux）
 
 2026-12-10 使用者：要電腦版上位機，搬移手機版功能，兼容 Windows / Linux。
 2026-12-11 使用者：「繼續弄電腦版」→ 開始 D0（分支 `feature/desktop`，worktree `../mag160_thermalcam_desktop`）。
@@ -12,9 +12,9 @@
   - `--snapshot` 無視窗繪圖（給驗證和腳本用）。
   - 打包：Linux tar.gz（67 MB，jpackage app image）、Windows 免安裝 zip（69 MB，Linux 的 jlink 用
     Windows JDK 的 jmods 做執行環境）。JDK 用 Temurin 21.0.13.1（兩平台同版）。
-  - 2026-12-11 `.bat` 換成 `MagViewer.exe`（C 啟動器，MinGW，無主控台視窗、有圖示）：zip 裡就地執行；
+  - 2026-12-11 `.bat` 換成 `LibreTherm.exe`（C 啟動器，MinGW，無主控台視窗、有圖示）：zip 裡就地執行；
     另出**單一 exe**（70 MB）＝啟動器＋app zip＋48 位元組尾標，第一次啟動解壓到
-    `%LOCALAPPDATA%\MagViewerDesktop\app\<版本>-<hash>\`（Wine 約 4 秒，之後約 1 秒），新版會刪舊版資料夾。
+    `%LOCALAPPDATA%\LibreTherm\app\<版本>-<hash>\`（Wine 約 4 秒，之後約 1 秒），新版會刪舊版資料夾。
     zip 讀取用 miniz（MIT，授權放 `legal/`）。Wine 測過：兩種版型、參數與結束碼傳遞、舊版清除。
   - 驗證：Linux 視窗版開檔、繪圖、讀數正常；Windows 版在 Wine（Docker）裡無視窗繪圖讀數與 Linux 相同，
     視窗版也能開。點擊 / 播放沒有自動測（這台沒有模擬輸入的工具），**要你在 Windows 實機測**。
@@ -26,7 +26,7 @@
   - `LiveSource`：`UvcSource`（Tiny1C/1B 256×384、Tiny2C 256×386 依解析度辨認，溫度列的解法照手機版；
     其他鏡頭當「亮度＝溫度」測試用）、`ReplaySource`（.mgt 當即時來源）。
   - 即時畫面：側欄「尋找熱像儀」→ 點選連線；底部錄影列（fps、錄影 / 停止、資料夾）。錄影每一幀都寫進
-    `.mgt`（`MgtWriter`，和手機同格式），預設存到 `Videos/MagViewer`。
+    `.mgt`（`MgtWriter`，和手機同格式），預設存到 `Videos/LibreTherm`。
   - 測試用參數：`--camera <# | file.mgt>` 啟動就連線；`--live-snapshot` 無視窗抓幀（可同時錄影）。
   - 驗證：Linux 內建鏡頭（V4L2 YUYV 640×360）收幀正常；回放→錄影→讀回數值一致；Linux 視窗截圖
     （Docker Xvfb）即時畫面與錄影列正常；Windows 版在 Wine 裡 DLL 載入、MF 列舉不當機、回放錄影讀回與

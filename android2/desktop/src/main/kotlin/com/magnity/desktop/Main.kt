@@ -21,10 +21,10 @@ import java.awt.Frame
 import java.io.File
 
 /**
- * MagViewer Desktop (PLAN_DESKTOP.md, D0): plays the phone's temperature recordings (.mgt)
+ * LibreTherm Desktop (PLAN_DESKTOP.md, D0): plays the phone's temperature recordings (.mgt)
  * with the phone's own pipeline code, and shows / records the cameras (Live.kt).
- * `MagViewer [file.mgt]` opens a file, `MagViewer --camera <# | file.mgt>` starts on a camera;
- * `MagViewer --snapshot in.mgt out.png [frame]` renders one frame without a window.
+ * `LibreTherm [file.mgt]` opens a file, `LibreTherm --camera <# | file.mgt>` starts on a camera;
+ * `LibreTherm --snapshot in.mgt out.png [frame]` renders one frame without a window.
  */
 fun main(args: Array<String>) {
     if (args.firstOrNull() == "--snapshot") {

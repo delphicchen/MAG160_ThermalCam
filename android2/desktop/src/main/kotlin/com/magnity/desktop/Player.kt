@@ -217,7 +217,7 @@ class Player(private val scope: CoroutineScope) {
     /** Start writing the camera's frames to a new .mgt in [dir]. */
     fun startRecording(dir: File) {
         val src = live ?: return
-        val f = File(dir, "MagViewer_" + SimpleDateFormat("yyyyMMdd_HHmmss").format(Date()) + "." + MgtFile.EXT)
+        val f = File(dir, "LibreTherm_" + SimpleDateFormat("yyyyMMdd_HHmmss").format(Date()) + "." + MgtFile.EXT)
         runCatching {
             dir.mkdirs()
             val w = MgtWriter(f, src.width, src.height)

@@ -174,9 +174,9 @@ object MediaSaver {
 
             val cr = ctx.contentResolver
             val v = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, "MagViewer_${stamp()}.png")
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "LibreTherm_${stamp()}.png")
                 put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/MagViewer")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/LibreTherm")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             val uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return null
@@ -219,9 +219,9 @@ object MediaSaver {
 
     fun newVideoUri(ctx: Context): Uri? {
         val v = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "MagViewer_${stamp()}.mp4")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "LibreTherm_${stamp()}.mp4")
             put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/MagViewer")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/LibreTherm")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         return ctx.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, v)

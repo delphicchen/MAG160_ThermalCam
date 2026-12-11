@@ -1,11 +1,11 @@
 /*
- * MagViewer.exe: starts MagViewer Desktop on Windows with the bundled Java runtime, no console.
+ * LibreTherm.exe: starts LibreTherm on Windows with the bundled Java runtime, no console.
  * One program, two layouts:
  *  - folder (the zip): next to runtime\ and lib\, it runs them in place;
  *  - single file: the app folder appended to this exe as a zip, then a Trailer. The first start
- *    unpacks it to %LOCALAPPDATA%\MagViewerDesktop\app\<tag>\ (a small window shows progress);
+ *    unpacks it to %LOCALAPPDATA%\LibreTherm\app\<tag>\ (a small window shows progress);
  *    later starts run from there, and a new version's start removes the old folders.
- * Arguments go on to the app (MagViewer.exe file.mgt, --camera 0, --snapshot …); the exit code
+ * Arguments go on to the app (LibreTherm.exe file.mgt, --camera 0, --snapshot …); the exit code
  * is the app's. Built by build.sh with MinGW-w64; the zip reader is miniz (third_party, MIT).
  */
 #define WIN32_LEAN_AND_MEAN
@@ -36,13 +36,13 @@ _Static_assert(sizeof(Trailer) == 48, "trailer layout");
 
 enum { M_TITLE, M_UNPACK, M_UNPACK_FAIL, M_NO_JAVA };
 static const wchar_t *const MSG_TW[] = {
-    L"MagViewer Desktop", L"第一次啟動，正在準備檔案…", L"無法解壓到\n%ls\n\n%ls",
+    L"LibreTherm", L"第一次啟動，正在準備檔案…", L"無法解壓到\n%ls\n\n%ls",
     L"無法啟動 Java 執行環境：\n%ls\n\n錯誤碼 %lu" };
 static const wchar_t *const MSG_CN[] = {
-    L"MagViewer Desktop", L"首次启动，正在准备文件…", L"无法解压到\n%ls\n\n%ls",
+    L"LibreTherm", L"首次启动，正在准备文件…", L"无法解压到\n%ls\n\n%ls",
     L"无法启动 Java 运行环境：\n%ls\n\n错误码 %lu" };
 static const wchar_t *const MSG_EN[] = {
-    L"MagViewer Desktop", L"Preparing files for the first start…", L"Cannot unpack to\n%ls\n\n%ls",
+    L"LibreTherm", L"Preparing files for the first start…", L"Cannot unpack to\n%ls\n\n%ls",
     L"Cannot start the Java runtime:\n%ls\n\nerror %lu" };
 
 static const wchar_t *msg(int id) {
@@ -230,7 +230,7 @@ static int prepare(const wchar_t *exe, const Trailer *t, wchar_t *root) {
     if (!GetEnvironmentVariableW(L"LOCALAPPDATA", base, PATH_N) &&
         !GetTempPathW(PATH_N, base)) return 0;
     MultiByteToWideChar(CP_UTF8, 0, t->tag, -1, tag, 32);
-    _snwprintf(appDir, PATH_N, L"%ls\\MagViewerDesktop\\app", base); appDir[PATH_N - 1] = 0;
+    _snwprintf(appDir, PATH_N, L"%ls\\LibreTherm\\app", base); appDir[PATH_N - 1] = 0;
     _snwprintf(root, PATH_N, L"%ls\\%ls", appDir, tag); root[PATH_N - 1] = 0;
     _snwprintf(mark, PATH_N, L"%ls\\.complete", root); mark[PATH_N - 1] = 0;
     if (exists(mark)) return 1;
