@@ -167,6 +167,15 @@ Full notes and the APK for each version are in
 - First **LibreTherm Desktop** for Windows and Linux: plays `.mgt` recordings and shows / records
   Tiny1C / Tiny1B / Tiny2C live — see [Desktop app](#️-desktop-app-windows--linux--preview).
 
+### 2.17.2 — 2026-12-12
+- **Thermal SR shows where it runs**: under the fps readout, `SR NPU`, `SR GPU` or `SR CPU` says
+  which processor upscaled the frame; it is hidden while SR is off.
+- **Hikvision TB-4117: fewer freezes in the 25 fps stream** — on some phones the USB read fails
+  about ten times a second. After each failure the app paused 20 ms, which lost data: the stream
+  ran at about 21 instead of 25 fps and froze for seconds at a time. A single failure is now read
+  past at once; when the stream still stops for over 1 s, temperature snapshots fill in until it
+  is back. The diagnostic report counts the stream's gaps (issue #4).
+
 ### 2.17.1 — 2026-12-11
 - **Hikvision TB-4117: "Run stream test" no longer drops a working stream** — after its stream
   mode changes, the camera can send nothing for a while (about 40 s on a realme GT5). A test that
