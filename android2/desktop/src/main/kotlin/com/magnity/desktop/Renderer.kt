@@ -32,8 +32,9 @@ data class Look(
     val sr: Boolean = true,
     /** The device for [sr]: ThermalSr.AUTO, ThermalSr.CPU or a Vulkan GPU's index. */
     val srGpu: Int = ThermalSr.AUTO,
-    /** Which model (ThermalSr.MODELS): v6, light; v7, sharper, for a discrete GPU. */
-    val srModel: String = "v6",
+    /** Which model: ThermalSr.AUTO_MODEL — the sharpest that keeps up ([Renderer.srBudgetMs]) —
+     *  or one of ThermalSr.MODELS (v7 sharpest … v6l lightest). */
+    val srModel: String = ThermalSr.AUTO_MODEL,
     /** Read at [emissivity] (and [reflected] °C surroundings) instead of the file's or the
      *  camera's own ε — converted here, nothing is sent to the camera (Emissivity). */
     val emisCustom: Boolean = false,
@@ -85,6 +86,11 @@ class Renderer {
      *  can't run, and the fields before this one for a multi-frame model, newest first —
      *  dropped on a seek, a new source or a scene cut, as the phone does. */
     private var sr: ThermalSr.Session? = null
+    /** AUTO quality's time per frame for SR, ms: 75 % of the source's frame period (Player);
+     *  the model AUTO picked for it and the budget it was picked at. */
+    @Volatile var srBudgetMs = 50f
+    private var autoPicked = ""
+    private var autoPickedAt = 0f
     private var srFor = ""                     // the Look.srGpu / srModel [sr] was made for
     private var srFailed: String? = null
     private var srFailedFor = ""
@@ -143,16 +149,31 @@ class Renderer {
 
     /** The SR session for [look]'s device, or null with the reason left in [srFailed]. */
     private fun srSession(look: Look): ThermalSr.Session? {
-        val want = "${look.srModel}/${look.srGpu}"
+        val name = if (look.srModel == ThermalSr.AUTO_MODEL) autoModel() else look.srModel
+        val want = "$name/${look.srGpu}"
         sr?.let { s -> if (srFor == want) return s; s.close(); sr = null }
         if (srFailed != null && srFailedFor == want) return null
         return runCatching {
             ThermalSr.loaded.getOrThrow()
-            val model = ThermalSr.model(look.srModel).getOrThrow()
+            val model = ThermalSr.model(name).getOrThrow()
             ThermalSr.Session(model, if (look.srGpu == ThermalSr.AUTO) ThermalSr.autoChoice(model) else look.srGpu)
         }.onSuccess { sr = it; srFor = want; srFailed = null }
          .onFailure { srFailed = it.message ?: it.javaClass.simpleName; srFailedFor = want }
          .getOrNull()
+    }
+
+    /** AUTO quality's model for [srBudgetMs]: picked again only when the budget moves by a
+     *  fifth, and kept while it still runs within 115 % of it (no flapping at the edge). */
+    private fun autoModel(): String {
+        val b = srBudgetMs
+        val cur = autoPicked
+        if (cur.isNotEmpty() && kotlin.math.abs(b - autoPickedAt) < autoPickedAt * 0.2f) return cur
+        val pick = ThermalSr.autoModel(b)
+        val keep = cur.isNotEmpty() && ThermalSr.LIGHT_FIRST.indexOf(cur) > ThermalSr.LIGHT_FIRST.indexOf(pick) &&
+                   (ThermalSr.timedAuto(cur)?.ms ?: Float.MAX_VALUE) <= b * 1.15f
+        autoPicked = if (keep) cur else pick
+        autoPickedAt = b
+        return autoPicked
     }
 
     /** [glide]: a camera's auto range moves smoothly (τ 0.4 s) as the phone's live view does;
@@ -194,9 +215,11 @@ class Renderer {
                     srHistory.addFirst(disp.copyOf())
                     while (srHistory.size > 2) srHistory.removeLast()
                     return Rendered(idx, tMs, t, w, h, argb.copyOf(), w * 4, h * 4, lo, hi, mn, mx, mnI, mxI,
-                                    "SR ${session.model.name} · ${session.device} · %.1f ms".format(session.netMs()), emis,
+                                    "SR ${session.model.name} · ${session.device}" +
+                                        (if (session.threads > 0) " ${session.threads}T" else "") +
+                                        " · %.1f ms".format(session.netMs()), emis,
                                     disp.copyOf(), gamma)
-                }.onFailure { e -> session.close(); sr = null; srFailed = e.message ?: e.javaClass.simpleName; srFailedFor = "${look.srModel}/${look.srGpu}" }
+                }.onFailure { e -> session.close(); sr = null; srFailed = e.message ?: e.javaClass.simpleName; srFailedFor = srFor.ifEmpty { "${look.srModel}/${look.srGpu}" } }
             }
             srNote = srFailed ?: ""
         }

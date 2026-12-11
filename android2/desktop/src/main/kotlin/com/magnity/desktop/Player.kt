@@ -58,11 +58,20 @@ class Player(private val scope: CoroutineScope) {
     var line by mutableStateOf<Line?>(null)
     /** The histogram / profile charts under the picture. */
     var charts by mutableStateOf(Settings.charts)
+    /** The side panel: shown, its page (0 display, 1 measure, 2 quality, 3 settings); the
+     *  picture kept in proportion or stretched to the window. */
+    var panel by mutableStateOf(Settings.panel)
+    var panelTab by mutableIntStateOf(Settings.panelTab)
+    var keepAspect by mutableStateOf(Settings.keepAspect)
     /** A short note for the user (a file saved); [exportProgress] while a CSV is written. */
     var notice by mutableStateOf<String?>(null)
     var exportProgress by mutableStateOf<Float?>(null)
     /** Frame interpolation's state, for the panel. */
     var interpNote by mutableStateOf(""); private set
+    /** Pictures put on screen per second (in-between ones counted): what the eye gets, against
+     *  [liveFps], what the camera sends. */
+    var displayFps by mutableFloatStateOf(0f); private set
+    private val shownCount = java.util.concurrent.atomic.AtomicInteger()
 
     /** The camera shown, while one is; [file] is null then. */
     var live by mutableStateOf<LiveSource?>(null); private set
@@ -93,13 +102,27 @@ class Player(private val scope: CoroutineScope) {
     private val renderer = Renderer()
     private val renderThread = Executors.newSingleThreadExecutor { Thread(it, "render").apply { isDaemon = true } }
         .asCoroutineDispatcher()
-    private val interp by lazy { Interp() }          // render thread only
+    /** Frame interpolation on its own thread: the next frame renders (SR) while the last two
+     *  are blended, so a slow SR no longer leaves no time for it. */
+    private val interpThread = Executors.newSingleThreadExecutor { Thread(it, "interp").apply { isDaemon = true } }
+        .asCoroutineDispatcher()
+    private val interp by lazy { Interp() }          // interp thread only
+    /** Where [present] runs: off the UI thread, which can sit in the GPU's glFinish for up to a
+     *  second (Skiko on XWayland, a window not on screen) — the pipeline, the recording's
+     *  readouts and the pacing keep going; only the drawing waits. */
+    private val presentThread = Executors.newSingleThreadExecutor { Thread(it, "present").apply { isDaemon = true } }
+        .asCoroutineDispatcher()
+    /** A rendered frame for [present]; [motion]: part of a moving sequence (a camera, playback),
+     *  not a still or a step — only those get in-between pictures. */
+    private class Ready(val rd: Rendered, val img: ImageBitmap, val from: Any, val motion: Boolean)
+    private val ready = MutableStateFlow<Ready?>(null)
     private var prevShown: Rendered? = null
     private var prevFrom: Any? = null
     private var realLater: Job? = null
 
     init {
-        scope.launch {
+        // both collectors run on the render thread itself, not the UI thread (see presentThread)
+        scope.launch(renderThread) {
             var last = -2
             snapshotFlow { Triple(file, index, look) }.conflate().collect { (f, i, l) ->
                 if (f == null) { shown = null; image = null; return@collect }
@@ -108,63 +131,111 @@ class Player(private val scope: CoroutineScope) {
                 }
                 val (rd, img) = r.getOrElse { if (file === f) error = it.message ?: it.javaClass.simpleName; return@collect }
                 if (file !== f) return@collect
-                val period = if (i > 0 && i < times.size) (times[i] - times[i - 1]) / speed else 0f
-                present(rd, img, f, playing && i == last + 1, period)
+                ready.value = Ready(rd, img, f, playing && i > last && i - last <= 4)
                 last = i
             }
         }
         // the newest camera frame (a StateFlow keeps only that one while a render runs)
-        scope.launch {
-            var last = -2
+        scope.launch(renderThread) {
             liveFrames.filterNotNull().collect { fr ->
                 if (live !== fr.src) return@collect
                 val l = look
-                val r = withContext(renderThread) {
-                    runCatching { renderer.renderLive(fr.src, fr.t, fr.src.width, fr.src.height, fr.n, fr.tMs, l, fr.src.baseEmissivity)
-                        .let { it to toImage(it.argb, it.pw, it.ph) } }
+                val r = runCatching {
+                    val t0 = System.nanoTime()
+                    val rd = renderer.renderLive(fr.src, fr.t, fr.src.width, fr.src.height, fr.n, fr.tMs, l, fr.src.baseEmissivity)
+                    val t1 = System.nanoTime()
+                    val img = toImage(rd.argb, rd.pw, rd.ph)
+                    prof.add(0, t1 - t0); prof.add(1, System.nanoTime() - t1)
+                    rd to img
                 }
                 val (rd, img) = r.getOrElse { error = it.message ?: it.javaClass.simpleName; return@collect }
                 if (live !== fr.src) return@collect
-                present(rd, img, fr.src, fr.n == last + 1, if (liveFps > 0f) 1000f / liveFps else 0f)
-                last = fr.n
+                ready.value = Ready(rd, img, fr.src, true)
+            }
+        }
+        // the second stage: in-between pictures, then on screen (the newest rendered frame)
+        scope.launch(presentThread) { ready.filterNotNull().collect { present(it) } }
+        // the pictures shown each second; AUTO quality's budget from the source's frame rate
+        scope.launch(Dispatchers.Default) {
+            while (true) {
+                delay(1000)
+                displayFps = shownCount.getAndSet(0).toFloat()
+                prof.report(displayFps)
+                // a camera's first seconds (a few frames while it starts) would ask for v7
+                val fps = if (live != null) liveFps else if (file != null) fps() * speed else 0f
+                if (fps >= 5f) renderer.srBudgetMs = 750f / fps
             }
         }
         scope.launch { snapshotFlow { look }.drop(1).collect { Settings.saveLook(it) } }
         scope.launch { snapshotFlow { charts }.drop(1).collect { Settings.charts = it } }
+        scope.launch { snapshotFlow { panel }.drop(1).collect { Settings.panel = it } }
+        scope.launch { snapshotFlow { panelTab }.drop(1).collect { Settings.panelTab = it } }
+        scope.launch { snapshotFlow { keepAspect }.drop(1).collect { Settings.keepAspect = it } }
         scope.launch { snapshotFlow { loop }.drop(1).collect { Settings.loop = it } }
         scope.launch { snapshotFlow { playing }.collectLatest { if (it) play() } }
     }
 
+    private var lastArrival = 0L
+    private var arrivalMs = 0f
+
     /**
-     * Show a finished frame. With frame interpolation on and [rd] the frame right after the one
-     * shown, the in-between picture goes up first and [rd]'s own half a [periodMs] later, as
-     * the phone does; the readouts are [rd]'s throughout (an in-between picture measures
-     * nothing).
+     * Show a rendered frame. With frame interpolation on and [r] following the frame shown in a
+     * moving sequence, an in-between picture of the two goes up first and [r]'s own half the
+     * time between arrivals later — twice the pictures the renderer makes, whatever it keeps
+     * up with (frames it skipped don't matter: the blend spans the gap). The readouts are
+     * [r]'s throughout (an in-between picture measures nothing).
      */
-    private suspend fun present(rd: Rendered, img: ImageBitmap, from: Any, consecutive: Boolean, periodMs: Float) {
-        val prev = prevShown.takeIf { prevFrom === from }
-        prevShown = rd; prevFrom = from
-        realLater?.cancel(); realLater = null
+    private suspend fun present(r: Ready) {
+        val rd = r.rd
+        val now = System.nanoTime()
+        if (lastArrival != 0L) {
+            val dt = (now - lastArrival) / 1e6f
+            arrivalMs = if (arrivalMs <= 0f || dt > 1000f) dt.coerceAtMost(1000f) else arrivalMs * 0.8f + dt * 0.2f
+        }
+        lastArrival = now
+        val prev = prevShown?.takeIf { r.motion && prevFrom === r.from && it.pw == rd.pw && it.ph == rd.ph && it.w == rd.w && it.h == rd.h }
+        prevShown = rd; prevFrom = r.from
+        val gap = prev?.let { rd.tMs - it.tMs } ?: -1L
         val why = when {
             !look.interp -> null
-            prev == null || !consecutive -> S.interpWaiting
-            prev.pw != rd.pw || prev.ph != rd.ph || prev.w != rd.w || prev.h != rd.h -> S.interpWaiting
-            periodMs !in 8f..250f -> S.interpWaiting
-            else -> ""
+            !r.motion -> ""
+            prev == null || gap !in 1L..400L -> S.interpWaiting
+            else -> "go"
         }
-        if (why != "") { interpNote = why ?: ""; shown = rd; image = img; return }
-        val mid = withContext(renderThread) {
+        if (why != "go") { realLater?.cancel(); interpNote = why ?: ""; show(rd, r.img); return }
+        val mid = withContext(interpThread) {
+            val t0 = System.nanoTime()
             runCatching {
                 interp.interpolate(prev!!.field, rd.field, rd.w, rd.h, rd.lo, rd.hi, prev.argb, rd.argb, rd.pw, rd.ph)
                     ?.let { toImage(it, rd.pw, rd.ph) to interp.stats.copyOf() }
-            }
+            }.also { prof.add(2, System.nanoTime() - t0) }
         }
-        val (pic, st) = mid.getOrElse { interpNote = S.interpFailed(it.message ?: it.javaClass.simpleName); shown = rd; image = img; return }
-            ?: run { interpNote = S.interpCut; shown = rd; image = img; return }
-        interpNote = "×2 · %.0f fps · flow %.1f + warp %.1f ms".format(2000f / periodMs, st[0], st[1])
-        shown = rd; image = pic
-        realLater = scope.launch { delay((periodMs / 2).toLong()); if (shown === rd) image = img }
+        // the frame before's own picture, if still waiting, has had its turn: this one is newer
+        realLater?.cancel(); realLater = null
+        val (pic, st) = mid.getOrElse { interpNote = S.interpFailed(it.message ?: it.javaClass.simpleName); show(rd, r.img); return }
+            ?: run { interpNote = S.interpCut; show(rd, r.img); return }
+        interpNote = S.interpOn(st[0] + st[1])
+        show(rd, pic)
+        val half = (arrivalMs / 2f).coerceIn(4f, 200f)
+        realLater = scope.launch(presentThread) { delay(half.toLong()); if (shown === rd) { image = r.img; shownCount.incrementAndGet() } }
     }
+
+    /** LIBRETHERM_PROFILE=1: each second, the frames rendered and the mean render, picture
+     *  and interpolation times, to stderr. */
+    private val prof = Prof(System.getenv("LIBRETHERM_PROFILE") != null)
+    private class Prof(val on: Boolean) {
+        private val sum = LongArray(3); private val n = IntArray(3)
+        @Synchronized fun add(i: Int, ns: Long) { if (on) { sum[i] += ns; n[i]++ } }
+        @Synchronized fun report(shown: Float) {
+            if (!on) return
+            fun ms(i: Int) = if (n[i] == 0) 0f else sum[i] / 1e6f / n[i]
+            System.err.println("prof: rendered %d (%.1f ms) + image %.1f ms; blended %d (%.1f ms); shown %.0f"
+                .format(n[0], ms(0), ms(1), n[2], ms(2), shown))
+            sum.fill(0); n.fill(0)
+        }
+    }
+
+    private fun show(rd: Rendered, img: ImageBitmap) { shown = rd; image = img; shownCount.incrementAndGet() }
 
     /** Spot, boxes and line go with the picture they were drawn on. */
     private fun clearMarks() { spot = null; rois.clear(); line = null }

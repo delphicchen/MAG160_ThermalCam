@@ -98,11 +98,12 @@ the phone's temperature recordings and shows thermal cameras live.
 | | |
 |---|---|
 | 🎞️ **Play `.mgt` recordings** | The temperature files the phone saves next to a snapshot or recording: play, step, scrub at 0.25–4×, with the phone's palettes, display γ, auto or fixed range, temporal denoise and DDE. |
-| 🌡️ **Read any point** | Max / min / centre markers, the temperature under the pointer, a click pins a spot — always from the recorded temperatures. |
+| 🌡️ **Read any point** | Max / min / centre markers, the temperature under the pointer, a click pins a spot; the readouts sit right under the picture — always from the recorded temperatures. |
 | 📷 **Live cameras** | InfiRay Tiny1C / Tiny1B / Tiny2C through the system's own camera driver (nothing to install); the MAG160 through its factory SDK run in an emulator (you supply the SDK file — LibreTherm does not ship it); the HIK 4117 with the phone's own protocol code. Recorded to `.mgt`. **Tiny and HIK not yet tested on real units.** |
-| 🧠 **Thermal SR on the GPU** | The phone's super-resolution models — v6, or the sharper v7 for a discrete GPU — on Intel / AMD / NVIDIA through Vulkan, or on the CPU; **Auto** picks the faster. Frame interpolation ×2 for smoother motion. |
+| 🧠 **Thermal SR on the GPU** | The phone's super-resolution models (v6 lite / v6 medium / v6 / the sharper v7) on Intel / AMD / NVIDIA through Vulkan, or on the CPU; **Auto** times this computer once and takes the sharpest model that keeps up with the camera, on the faster device. Frame interpolation ×2 runs on its own thread and doubles the pictures shown. |
 | 📐 **Analysis** | Spot, up to 8 boxes (mean / max / min), a profile line with its curve, the histogram; snapshot (PNG + one-frame `.mgt`, Ctrl+S); CSV of a frame's temperatures or of every frame's readouts. |
 | 🎯 **Emissivity** | Set ε and the reflected temperature; converted on the PC (8–14 µm band radiance), nothing written to the camera. |
+| 🌐 **Layout** | The common controls in a toolbar; the side panel's four pages (Display / Measure / Quality / Settings) fold away; the picture follows the window (kept in proportion or stretched); English, 繁體中文, 简体中文 or the system's language. |
 | 🔄 **Rotate, mirror, AUTO γ** | Turn the picture 90° / 180° / 270° or mirror it, remembered for recordings and per camera; recordings are saved turned as shown (as the phone does). AUTO γ makes γ follow the scene. |
 
 **Download** from [desktop-v0.2.0](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.2.0) — nothing to install, Java included:

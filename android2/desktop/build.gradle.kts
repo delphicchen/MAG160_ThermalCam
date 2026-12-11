@@ -98,10 +98,18 @@ fun nativeTask(os: String, jdk: () -> String?) = tasks.register<Exec>("native${o
 val nativeLinux = nativeTask("linux") { jdkLinux }
 val nativeWindows = nativeTask("windows") { jdkWindows }
 sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("native-res"))
-/** Thermal SR, into the jar under /sr/ (ThermalSr): v6, the phone APK's own model; v7, the
- *  phone's NPU model converted to ncnn (models/sr/). */
+/** Thermal SR, into the jar under /sr/ (ThermalSr): v6 and its medium / lite versions, the phone
+ *  APK's own models; v7, the phone's NPU model converted to ncnn (models/sr/). */
 val srModels = tasks.register<Copy>("srModels") {
     from("../app/src/main/assets/model") { include("thermal_160x120_fp16.param", "thermal_160x120_fp16.bin") }
+    from("../app/src/main/assets/model-medium") {
+        include("thermal_160x120_fp16.param", "thermal_160x120_fp16.bin")
+        rename("thermal_(.*)", "thermal_v6medium_$1")
+    }
+    from("../app/src/main/assets/model-lite") {
+        include("thermal_160x120_fp16.param", "thermal_160x120_fp16.bin")
+        rename("thermal_(.*)", "thermal_v6lite_$1")
+    }
     from("models/sr")
     into(layout.buildDirectory.dir("sr-res/sr"))
 }
