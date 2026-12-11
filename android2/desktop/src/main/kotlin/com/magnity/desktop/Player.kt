@@ -83,6 +83,12 @@ class Player(private val scope: CoroutineScope) {
     @Volatile private var liveThread: Thread? = null
     private val recLock = Any()
     private var writer: MgtWriter? = null
+    /** The orientation the recording was started in: its frames are written turned so (the
+     *  phone's .mgt holds the oriented grid), whatever the picture does meanwhile. */
+    private var recRotation = 0
+    private var recMirror = false
+    /** Whose orientation [look] carries: "file", or "cam:<name>" (Settings.orientation). */
+    private var orientKey = "file"
 
     private val renderer = Renderer()
     private val renderThread = Executors.newSingleThreadExecutor { Thread(it, "render").apply { isDaemon = true } }
@@ -163,6 +169,23 @@ class Player(private val scope: CoroutineScope) {
     /** Spot, boxes and line go with the picture they were drawn on. */
     private fun clearMarks() { spot = null; rois.clear(); line = null }
 
+    /** Turn or mirror the picture, remembered for what is shown; locked while recording. */
+    fun setOrientation(rotation: Int, mirror: Boolean) {
+        if (recFile != null) return
+        val r = ((rotation % 360) + 360) % 360
+        if (r == look.rotation && mirror == look.mirror) return
+        clearMarks(); prevShown = null
+        look = look.copy(rotation = r, mirror = mirror)
+        Settings.setOrientation(orientKey, r, mirror)
+    }
+
+    /** [look] with [key]'s remembered orientation; marks drawn in another one are dropped. */
+    private fun useOrientation(key: String) {
+        orientKey = key
+        val (r, m) = Settings.orientation(key)
+        if (r != look.rotation || m != look.mirror) { clearMarks(); look = look.copy(rotation = r, mirror = m) }
+    }
+
     /** The picture as shown, with its marks, to the snapshot folder (PNG + one-frame .mgt). */
     fun snapshot() {
         val r = shown ?: return
@@ -211,6 +234,7 @@ class Player(private val scope: CoroutineScope) {
                 times = t
                 index = 0
                 if (old == null || old.width != m.width || old.height != m.height) clearMarks()
+                useOrientation("file")
                 error = null
                 file = m
                 Settings.lastDir = f.absoluteFile.parent
@@ -288,6 +312,7 @@ class Player(private val scope: CoroutineScope) {
                 playing = false
                 file?.let { old -> scope.launch(renderThread) { old.close() } }
                 file = null; times = LongArray(0); clearMarks(); error = null; shown = null; image = null
+                useOrientation("cam:$label")
                 live = src
                 liveThread = Thread({ readLive(src) }, "camera").apply { isDaemon = true; start() }
             }.onFailure { error = S.cameraFailed("$label: ${it.message ?: it.javaClass.simpleName}") }
@@ -302,7 +327,10 @@ class Player(private val scope: CoroutineScope) {
                 val t = src.next(500)
                 if (t != null) {
                     synchronized(recLock) {
-                        writer?.let { w -> w.add(t); val k = w.frames; scope.launch { recFrames = k } }
+                        writer?.let { w ->
+                            w.add(Renderer.orient(t, src.width, src.height, recRotation, recMirror))
+                            val k = w.frames; scope.launch { recFrames = k }
+                        }
                     }
                     liveFrames.value = LiveFrame(src, t, n++, System.currentTimeMillis() - start)
                     count++
@@ -338,9 +366,12 @@ class Player(private val scope: CoroutineScope) {
         val f = File(dir, "LibreTherm_" + SimpleDateFormat("yyyyMMdd_HHmmss").format(Date()) + "." + MgtFile.EXT)
         runCatching {
             dir.mkdirs()
-            // the camera's own readings and emissivity: a custom ε is applied again on playback
-            val w = MgtWriter(f, src.width, src.height, src.baseEmissivity)
-            synchronized(recLock) { writer = w }
+            // the camera's own readings and emissivity (a custom ε is applied again on playback),
+            // turned as shown, like the phone's
+            val l = look
+            val (ow, oh) = Renderer.orientedSize(src.width, src.height, l)
+            val w = MgtWriter(f, ow, oh, src.baseEmissivity)
+            synchronized(recLock) { recRotation = l.rotation; recMirror = l.mirror; writer = w }
             recFile = f; recFrames = 0
             Settings.recordDir = dir.path
         }.onFailure { error = S.recordFailed(it.message ?: it.javaClass.simpleName) }

@@ -12,6 +12,7 @@ object Settings {
         return Look(
             palette = p.get("palette", d.palette),
             gamma = p.getFloat("gamma", d.gamma),
+            autoGamma = p.getBoolean("auto_gamma", d.autoGamma),
             auto = p.getBoolean("auto", d.auto),
             lo = p.getFloat("lo", d.lo),
             hi = p.getFloat("hi", d.hi),
@@ -29,11 +30,20 @@ object Settings {
     }
 
     fun saveLook(l: Look) {
-        p.put("palette", l.palette); p.putFloat("gamma", l.gamma); p.putBoolean("auto", l.auto)
+        p.put("palette", l.palette); p.putFloat("gamma", l.gamma); p.putBoolean("auto_gamma", l.autoGamma); p.putBoolean("auto", l.auto)
         p.putFloat("lo", l.lo); p.putFloat("hi", l.hi); p.putBoolean("denoise", l.denoise)
         p.putBoolean("dde", l.dde); p.putBoolean("smooth", l.smooth)
         p.putBoolean("sr", l.sr); p.putInt("sr_gpu", l.srGpu); p.put("sr_model", l.srModel); p.putBoolean("interp", l.interp)
         p.putBoolean("emis_custom", l.emisCustom); p.putFloat("emissivity", l.emissivity); p.putFloat("reflected", l.reflected)
+    }
+
+    /** Rotation (0/90/180/270) and mirror for [key]: "file" for recordings, "cam:<name>" per
+     *  camera, as the phone keeps its mirror per camera. Not part of [saveLook]. */
+    fun orientation(key: String): Pair<Int, Boolean> =
+        p.getInt("rotation@$key", 0).let { if (it in setOf(0, 90, 180, 270)) it else 0 } to p.getBoolean("mirror@$key", false)
+
+    fun setOrientation(key: String, rotation: Int, mirror: Boolean) {
+        p.putInt("rotation@$key", rotation); p.putBoolean("mirror@$key", mirror)
     }
 
     /** Thermal SR's AUTO pick: "<the GPUs' names>\t<device>" (ThermalSr.autoChoice). */

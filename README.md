@@ -103,6 +103,7 @@ the phone's temperature recordings and shows thermal cameras live.
 | 🧠 **Thermal SR on the GPU** | The phone's super-resolution models — v6, or the sharper v7 for a discrete GPU — on Intel / AMD / NVIDIA through Vulkan, or on the CPU; **Auto** picks the faster. Frame interpolation ×2 for smoother motion. |
 | 📐 **Analysis** | Spot, up to 8 boxes (mean / max / min), a profile line with its curve, the histogram; snapshot (PNG + one-frame `.mgt`, Ctrl+S); CSV of a frame's temperatures or of every frame's readouts. |
 | 🎯 **Emissivity** | Set ε and the reflected temperature; converted on the PC (8–14 µm band radiance), nothing written to the camera. |
+| 🔄 **Rotate, mirror, AUTO γ** | Turn the picture 90° / 180° / 270° or mirror it, remembered for recordings and per camera; recordings are saved turned as shown (as the phone does). AUTO γ makes γ follow the scene. |
 
 **Download** from [desktop-v0.2.0](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.2.0) — nothing to install, Java included:
 

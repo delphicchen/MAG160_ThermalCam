@@ -24,6 +24,17 @@ object S {
                    "打开 LibreTherm 的温度录像（.mgt）— 按「打开」或 Ctrl+O — 或接上热像仪。")
     val palette = t("Palette", "色盤", "色盘")
     val gamma = t("Display γ", "顯示 γ", "显示 γ")
+    val gammaAuto = t("AUTO γ", "AUTO γ", "AUTO γ")
+    val gammaAutoHint = t("γ follows the scene: its median temperature gets the palette's middle colour; dragging γ turns AUTO off",
+                          "γ 跟著場景：中位數溫度對到色盤的中間色；拖動 γ 就回到手動",
+                          "γ 跟着场景：中位数温度对到色盘的中间色；拖动 γ 就回到手动")
+    val orientation = t("Orientation", "畫面方向", "画面方向")
+    fun rotated(deg: Int) = t("Turned $deg°", "已轉 $deg°", "已转 $deg°")
+    val mirror = t("Mirror (left ↔ right)", "鏡像（左右翻轉）", "镜像（左右翻转）")
+    val orientHint = t("remembered for recordings and for each camera; recordings are saved turned as shown",
+                       "錄影檔和每台熱像儀各自記住；錄影會照畫面方向存",
+                       "录像文件和每台热像仪各自记住；录像会照画面方向保存")
+    val orientLocked = t("can't change while recording", "錄影中不能改", "录像中不能改")
     val range = t("Range", "溫度範圍", "温度范围")
     val auto = t("Auto", "自動", "自动")
     val low = t("Low °C", "低 °C", "低 °C")

@@ -33,8 +33,9 @@
     Linux 相同。**Tiny 機種、Windows 實機鏡頭都沒測過**（這台沒接熱像儀，Wine 沒有鏡頭）。
   - 還沒做：Tiny 的指令（FFC、發射率、增益）——模組會自己做 FFC，發射率先固定 0.95 寫進檔頭。
     Tiny2C 選 256×386 是否就會輸出溫度列（手機版是 SDK 設 YUYV_AND_TEMP_OUTPUT）待實機確認。
-  - 下一步：HIK 4117 走系統 UVC 驅動 + 擴充單元控制（Linux `UVCIOC_CTRL_QUERY`、Windows
-    `IKsControl` / KSPROPERTY_EXTENSION_UNIT），這樣 **Windows 也不用 Zadig**；MAG160 等 SDK。
+  - ~~下一步：HIK 4117 走系統 UVC 驅動 + 擴充單元控制，Windows 不用 Zadig；MAG160 等 SDK。~~
+    後來改了：HIK 編譯手機的 `Hik4117Source.kt` 接 libusb（見 B4，Windows 要 Zadig）；MAG160 拿不到
+    電腦版 SDK，改用模擬器跑手機的 arm64 原廠 SDK（`PLAN_MAG160_WRAPPER.md`）。
 
 ## 結論
 - 影像處理與 AI（超分、補幀、降噪、DDE、色盤）可以做到**比手機好**：電腦 GPU 可即時跑大模型。
@@ -126,7 +127,8 @@ android2/
 
 ## 使用者決定（2026-12-11）
 1. **熱像儀：除了高德 MobIR，全部支援**：MAG160、Tiny1C / Tiny1B、Tiny2C、HIK 4117。
-2. **MAG160 走 A**：使用者應該拿得到 Magnity 的電腦版 SDK；拿到前 MAG160 即時影像先不做。
+2. ~~**MAG160 走 A**：使用者應該拿得到 Magnity 的電腦版 SDK~~ → 原廠已不維護、拿不到電腦版 SDK，
+   改為模擬器執行手機的 arm64 SDK（magbridge，`PLAN_MAG160_WRAPPER.md`），Linux 已實機串流。
 3. 分支 `feature/desktop`（從 main 開，獨立 worktree）。
 
 ## 熱像儀的電腦版 SDK 盤點（2026-12-11）
@@ -158,3 +160,17 @@ android2/
 
 - MAG160 的發射率：magbridge 只用讀取類函式，所以基準 ε 用 `MAG_GetFixPara` 讀出來，換算在主機端做。
 - 每一步做完在本機 commit，不推送。
+
+### 第三批（2026-12-11）：旋轉、AUTO γ、新圖示
+
+- **旋轉 / 鏡像**：`Look.rotation`（0/90/180/270 順時針）、`Look.mirror`，順序同手機的 `orient`（先轉再鏡像，
+  `ImageOps.rotate` / `flipHorizontal` 共用）。在 Renderer 一開頭套用，讀數、標記、拍照、CSV 都用轉過的格子；
+  方向改變時降噪 / DDE / SR 歷史重來、標記清掉。設定依來源各記一份（`rotation@file`、`rotation@cam:<名稱>`，
+  手機也是每台熱像儀各記鏡像）。錄影照畫面方向存（手機的 .mgt 存的就是轉過的格子），錄影中鎖住。
+  驗證：`--export-test` 在 0° / 90°+鏡像 / 270° 下，整幀 CSV 和單幀 .mgt 與 numpy 直接轉向逐點相同；
+  `--live-snapshot` 錄影 90°+鏡像與來源逐點相同。
+- **AUTO γ**：照手機 `updateAutoGamma`（中位數對到中間色，m 限 0.25…0.71，τ 1 s 平滑、0.05 一階），換來源時直接跳到目標值。
+  色條、直方圖、拍照的色條都用實際的 γ（`Rendered.gamma`）。驗證：手機那張手掌檔算出 γ 2.00，和公式一致。
+- **圖示**：使用者給的兩張 2048 px 原圖放 `art/`，`art/make_icons.py` 產生手機 adaptive icon 前景（方框內部，
+  外圍用擬合的底色漸層補滿）和電腦版 `icon.png` / `LibreTherm.ico`（整個圓角方框，外面透明）。
+- 側欄新區塊沒截到圖（測試環境捲不到那裡），要使用者在視窗裡看。

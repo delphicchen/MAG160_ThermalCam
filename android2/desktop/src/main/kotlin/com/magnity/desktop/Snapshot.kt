@@ -19,8 +19,8 @@ object Snapshot {
             val img = BufferedImage(r.pw, r.ph, BufferedImage.TYPE_INT_RGB)
             img.setRGB(0, 0, r.pw, r.ph, r.argb, 0, r.pw)
             ImageIO.write(img, "png", File(args[1]))
-            println("%s: %d×%d, %d frames, frame %d at %d ms: min %.2f max %.2f centre %.2f °C, range %.2f…%.2f; %s"
-                .format(f.file.name, f.width, f.height, f.frameCount, r.index, r.tMs, r.min, r.max, r.center(), r.lo, r.hi, r.srNote))
+            println("%s: %d×%d, %d frames, frame %d at %d ms: min %.2f max %.2f centre %.2f °C, range %.2f…%.2f, γ %.2f, shown %d×%d; %s"
+                .format(f.file.name, f.width, f.height, f.frameCount, r.index, r.tMs, r.min, r.max, r.center(), r.lo, r.hi, r.gamma, r.w, r.h, r.srNote))
         }
     }
 
@@ -31,7 +31,8 @@ object Snapshot {
      * window does — optionally recording them — and draws the last.
      */
     /** LIBRETHERM_SR=off | cpu | <GPU index>, LIBRETHERM_SR_MODEL=v6 | v7 and
-     *  LIBRETHERM_EMIS=<ε>: the Thermal SR and emissivity settings for a test run. */
+     *  LIBRETHERM_EMIS=<ε>: the Thermal SR and emissivity settings for a test run;
+     *  LIBRETHERM_ROT=<0|90|180|270>, LIBRETHERM_MIRROR=1, LIBRETHERM_AUTOGAMMA=1 likewise. */
     private fun testLook(l: Look): Look {
         var o = when (val e = System.getenv("LIBRETHERM_SR")) {
             null -> l
@@ -41,6 +42,9 @@ object Snapshot {
         }
         System.getenv("LIBRETHERM_SR_MODEL")?.let { o = o.copy(srModel = it) }
         System.getenv("LIBRETHERM_EMIS")?.toFloatOrNull()?.let { o = o.copy(emisCustom = true, emissivity = it) }
+        System.getenv("LIBRETHERM_ROT")?.toIntOrNull()?.let { o = o.copy(rotation = it) }
+        System.getenv("LIBRETHERM_MIRROR")?.let { o = o.copy(mirror = it == "1") }
+        System.getenv("LIBRETHERM_AUTOGAMMA")?.let { o = o.copy(autoGamma = it == "1") }
         return o
     }
 
@@ -56,9 +60,10 @@ object Snapshot {
         MgtFile(File(args[0])).use { f ->
             val rn = Renderer()
             val r0 = rn.render(f, 0, look)
-            val box = Roi(f.width / 4, f.height / 4, f.width / 2, f.height / 2)
-            val line = Line(2f, f.height / 2f, f.width - 2f, f.height / 2f)
-            val spot = f.width / 2 to f.height / 3
+            // on the picture as shown (turned by LIBRETHERM_ROT / _MIRROR)
+            val box = Roi(r0.w / 4, r0.h / 4, r0.w / 2, r0.h / 2)
+            val line = Line(2f, r0.h / 2f, r0.w - 2f, r0.h / 2f)
+            val spot = r0.w / 2 to r0.h / 3
             val st = Analysis.stats(r0.raw, r0.w, r0.h, box)
             val prof = Analysis.profile(r0.raw, r0.w, r0.h, line)
             println("frame 0: ε %.2f (file %.2f) · max %.2f min %.2f · box mean %.2f max %.2f min %.2f · profile %d pts %.2f…%.2f · %s"
@@ -106,16 +111,18 @@ object Snapshot {
             UvcSource(d, f)
         }
         val want = args.getOrNull(2)?.toIntOrNull() ?: 50
-        val rec = args.getOrNull(3)?.takeIf { it != "-" }?.let { MgtWriter(File(it), src.width, src.height, src.baseEmissivity) }
-        val renderer = Renderer()
         val look = testLook(Settings.loadLook())
+        // recorded turned as shown, as the window does
+        val (ow, oh) = Renderer.orientedSize(src.width, src.height, look)
+        val rec = args.getOrNull(3)?.takeIf { it != "-" }?.let { MgtWriter(File(it), ow, oh, src.baseEmissivity) }
+        val renderer = Renderer()
         var r: Rendered? = null
         val t0 = System.nanoTime()
         src.use {
             var n = 0; var timeouts = 0
             while (n < want && timeouts < 20) {
                 val t = src.next(500) ?: run { timeouts++; null } ?: continue
-                rec?.add(t)
+                rec?.add(Renderer.orient(t, src.width, src.height, look))
                 r = renderer.renderLive(src, t, src.width, src.height, n, (System.nanoTime() - t0) / 1_000_000, look, src.baseEmissivity)
                 n++
             }

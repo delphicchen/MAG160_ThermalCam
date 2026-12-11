@@ -55,7 +55,7 @@ object Export {
             label(g, px(l.ax), py(l.ay), "A", r.pw); label(g, px(l.bx), py(l.by), "B", r.pw)
         }
         // the colour bar
-        val lut = Palettes.lut(look.palette, look.gamma)
+        val lut = Palettes.lut(look.palette, r.gamma)
         val bx = r.pw + 10; val top = 6; val bh = r.ph - 12
         for (yy in 0 until bh) { g.color = Color(lut[255 - yy * 255 / maxOf(bh - 1, 1)]); g.drawLine(bx, top + yy, bx + 14, top + yy) }
         g.color = Color.GRAY; g.stroke = BasicStroke(1f); g.drawRect(bx, top, 14, bh)
@@ -112,8 +112,10 @@ object Export {
                 out.write(Analysis.seriesHeader(spot, rois)); out.write("\n")
                 for (i in 0 until m.frameCount) {
                     val fr = m.frame(i)
-                    val t = Renderer.withEmissivity(fr.temps, m.emissivity, look)
-                    out.write(Analysis.seriesRow(i, fr.tMs, t, m.width, m.height, spot, rois)); out.write("\n")
+                    // the marks are on the picture as shown: the frames turned the same way
+                    val t = Renderer.orient(Renderer.withEmissivity(fr.temps, m.emissivity, look), m.width, m.height, look)
+                    val (ow, oh) = Renderer.orientedSize(m.width, m.height, look)
+                    out.write(Analysis.seriesRow(i, fr.tMs, t, ow, oh, spot, rois)); out.write("\n")
                     if (i % 50 == 0) progress(i / m.frameCount.toFloat())
                 }
             }

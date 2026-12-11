@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +26,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -206,7 +208,7 @@ private fun Picture(p: Player) {
         p.hover?.let { (x, y) ->
             if (p.spot != p.hover) d.at(x, y)?.let { v -> label(tm, pos(x, y), "%.2f °C".format(v), rect) }
         }
-        colourBar(tm, rect, d.lo, d.hi, Palettes.lut(p.look.palette, p.look.gamma))
+        colourBar(tm, rect, d.lo, d.hi, Palettes.lut(p.look.palette, d.gamma))
     }
 }
 
@@ -355,12 +357,33 @@ private fun SidePanel(p: Player, onOpen: () -> Unit) {
                 Text(S.paletteName(name), fontSize = 13.sp)
             }
         }
+        // AUTO γ moves the knob itself; dragging it is a manual γ again (as the phone's bar)
+        val g = if (look.autoGamma) d?.gamma ?: look.gamma else look.gamma
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${S.gamma} %.2f".format(look.gamma), fontSize = 13.sp, modifier = Modifier.width(110.dp))
-            Slider(look.gamma, { p.look = look.copy(gamma = (it * 20).toInt() / 20f) }, valueRange = 0.4f..2.5f,
+            Text("${S.gamma} %.2f".format(g), fontSize = 13.sp, modifier = Modifier.width(110.dp))
+            Slider(g, { p.look = look.copy(autoGamma = false, gamma = (it * 20).toInt() / 20f) }, valueRange = 0.4f..2.5f,
                    modifier = Modifier.weight(1f))
         }
-        TextButton(onClick = { p.look = look.copy(gamma = 1f) }) { Text("γ = 1") }
+        SwitchRow(S.gammaAuto, look.autoGamma) { p.look = look.copy(autoGamma = it) }
+        if (look.autoGamma) Text(S.gammaAutoHint, fontSize = 11.sp, color = Color.Gray)
+        TextButton(onClick = { p.look = look.copy(autoGamma = false, gamma = 1f) }) { Text("γ = 1") }
+
+        Section(S.orientation)
+        val locked = p.recFile != null
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { p.setOrientation(look.rotation - 90, look.mirror) }, enabled = !locked,
+                           contentPadding = PaddingValues(horizontal = 10.dp)) { Text("↺ 90°") }
+            Spacer(Modifier.width(6.dp))
+            OutlinedButton(onClick = { p.setOrientation(look.rotation + 90, look.mirror) }, enabled = !locked,
+                           contentPadding = PaddingValues(horizontal = 10.dp)) { Text("↻ 90°") }
+            Spacer(Modifier.width(10.dp))
+            Text(S.rotated(look.rotation), fontSize = 13.sp)
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(S.mirror, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Switch(look.mirror, { p.setOrientation(look.rotation, it) }, enabled = !locked)
+        }
+        Text(if (locked) S.orientLocked else S.orientHint, fontSize = 11.sp, color = Color.Gray)
 
         Section(S.range)
         SwitchRow(S.auto, look.auto) { p.look = look.copy(auto = it) }
@@ -501,7 +524,7 @@ private fun EmissivitySection(p: Player) {
 private fun Charts(p: Player) {
     val d = p.shown ?: return
     val tm = rememberTextMeasurer()
-    val lut = Palettes.lut(p.look.palette, p.look.gamma)
+    val lut = Palettes.lut(p.look.palette, d.gamma)
     val small = TextStyle(color = Color.LightGray, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
     Row(Modifier.fillMaxWidth().height(170.dp).background(Color(0xFF121216)).padding(8.dp)) {
         Canvas(Modifier.weight(1f).fillMaxHeight()) {

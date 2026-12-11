@@ -27,6 +27,13 @@ through its factory SDK run in an ARM64 emulator (`native/magbridge/`,
   reflected (surroundings) temperature. It is converted on this computer (8–14 µm band
   radiance) — nothing is written to a camera — and applies to the picture, every readout,
   snapshots and CSVs. Recordings keep the camera's own readings and ε.
+- **Orientation**: ↺ / ↻ turn the picture 90°, **Mirror** flips it left–right (the phone's
+  order: turn, then mirror). Remembered for recordings and for each camera; the readouts, marks,
+  snapshots and CSVs use the turned picture, and a recording is saved turned as shown, as the
+  phone's are — so it is locked while recording. Marks are cleared when it changes.
+- **AUTO γ** (under Display γ): γ follows the scene so its median temperature gets the
+  palette's middle colour (the phone's colour-bar AUTO: γ = ln m / ln ½, m held to 0.25…0.71,
+  gliding over ~1 s); dragging the γ slider turns it off.
 - Readouts always come from the recorded temperatures; denoise, DDE and smoothing change only
   the picture. Settings are kept between runs.
 - **Find cameras** lists the cameras; a click on one shows it live. **Record** writes every
