@@ -197,6 +197,8 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
     @Volatile private var liveLabel = ""
     /** 2038 as it was before [goLive], put back on [stop]. */
     private var liveOrig: ByteArray? = null
+    /** The stream [goLive] switched to: a test that finds nothing goes back to it. */
+    private var liveNow: Live? = null
     /** Temperature frames taken from the stream ([frmiTemps]). */
     @Volatile private var streamTemps = 0L
     @Volatile private var streamFps = 0f
@@ -269,7 +271,7 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         frameCount = 0; snapErrors = 0; snapError = null; snapMs = 0f
         tempsDead = false; lastJpeg = null; jpegSeq = 0; way = LEGACY_WAYS[0]
         legacy2046 = 0; legacy2046Fixed = false; resyncs = 0
-        streamLive = false; liveLabel = ""; liveOrig = null; streamTemps = 0; streamFps = 0f
+        streamLive = false; liveLabel = ""; liveOrig = null; liveNow = null; streamTemps = 0; streamFps = 0f
 
         say("HIK 4117 diagnostic · ${ThermalSources.idText(device)} · " +
             listOfNotNull(runCatching { device.manufacturerName }.getOrNull(),
@@ -445,6 +447,8 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         fun note(coding: Int?, pk: Pick, s: Sample) {
             if (s.tps >= LIVE_MIN_FPS && s.tps > (best?.tps ?: 0f)) best = Live(coding, pk, s.tps)
         }
+        val prev = if (streamLive) liveNow else null   // the fallback when nothing qualifies
+        val prevOrig = liveOrig
         if (streamLive) {                         // test from the default stream again
             streamLive = false
             liveOrig?.let { restore2038(it, "before the test") }
@@ -500,8 +504,23 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
             say("FAIL ${t.javaClass.simpleName}: ${t.message}")
         } finally {
             val b = best
+            val o = orig ?: prevOrig
             if (b != null && running.get() && (b.coding == null || orig != null)) {
                 goLive(b, orig)
+            } else if (prev != null && running.get() && (prev.coding == null || o != null)) {
+                // the camera may stall for a while after a coding change: the stream it ran
+                // before the test is known to work, 2046 snapshots only if it stays silent
+                say("no stream gave temperatures (≥ $LIVE_MIN_FPS/s) — back to the stream before the test")
+                val t0 = streamTemps
+                goLive(prev, o)
+                streamLive = false                // until it proves itself
+                if (awaitTemps(t0)) streamLive = true
+                else {
+                    o?.let { restore2038(it, "after the test") }
+                    liveOrig = null; liveNow = null
+                    commit(def)
+                    say("  2046 snapshots stay; the stream is kept for the next connect")
+                }
             } else {
                 orig?.let { restore2038(it, "after the test") }
                 commit(def)
@@ -524,6 +543,7 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         commit(l.pick)
         liveOrig = if (l.coding != null) orig else null
         liveLabel = "coding=${l.coding ?: "–"} ${l.pick.label}"
+        liveNow = l
         streamLive = true
         prefs?.edit()?.let { e ->
             e.putString(KEY_LIVE, "${l.coding ?: 0},${l.pick.fmt},${l.pick.frame},${l.pick.interval}")
@@ -531,7 +551,8 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
             else e.remove(KEY_LIVE_ORIG)
             e.apply()
         }
-        say("LIVE stream: $liveLabel → %.1f temperature frames/s (kept for the next connect)".format(l.tps))
+        say("LIVE stream: $liveLabel" + (if (l.tps > 0f) " → %.1f temperature frames/s".format(l.tps) else "") +
+            " (kept for the next connect)")
     }
 
     /** The stream a previous test kept: start in it; if no temperatures come in 3 s, forget
@@ -555,24 +576,30 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
             val t0 = streamTemps
             goLive(Live(coding, pick, 0f), orig)
             streamLive = false                    // until it proves itself
-            val since = System.currentTimeMillis()
-            while (streamTemps - t0 < LIVE_MIN_FPS * 3 && running.get() &&
-                   System.currentTimeMillis() - since < RESUME_WAIT_MS) Thread.sleep(100)
-            val n = streamTemps - t0
-            val secs = (System.currentTimeMillis() - since) / 1000f
-            if (n >= LIVE_MIN_FPS * 3) {
+            if (awaitTemps(t0)) {
                 streamLive = true
-                say("  $n temperature frames in %.1f s — live".format(secs))
             } else {
-                say("  $n temperature frames in %.1f s — back to 2046, the test runs again".format(secs))
+                say("  back to 2046, the test runs again")
                 forget()
                 orig?.let { restore2038(it, "after a failed resume") }
-                liveOrig = null
+                liveOrig = null; liveNow = null
                 commit(defaultPick())
             }
         } finally {
             testing = false
         }
+    }
+
+    /** After [goLive]: up to [RESUME_WAIT_MS] for 3 s worth of temperature frames. */
+    private fun awaitTemps(t0: Long): Boolean {
+        val since = System.currentTimeMillis()
+        while (streamTemps - t0 < LIVE_MIN_FPS * 3 && running.get() &&
+               System.currentTimeMillis() - since < RESUME_WAIT_MS) Thread.sleep(100)
+        val n = streamTemps - t0
+        val ok = n >= LIVE_MIN_FPS * 3
+        say("  $n temperature frames in %.1f s".format((System.currentTimeMillis() - since) / 1000f) +
+            if (ok) " — live" else "")
+        return ok
     }
 
     private fun restore2038(o: ByteArray, why: String) {
