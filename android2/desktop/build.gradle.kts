@@ -101,6 +101,26 @@ tasks.register<Tar>("linuxTarGz") {
     compression = Compression.GZIP
 }
 
+/**
+ * Linux: the .deb (packageDeb, jpackage) with its dependencies opened up for older releases —
+ * built here on Debian 13 it names the 64-bit-time libraries (libasound2t64, libpng16-16t64),
+ * which Debian 12 / Ubuntu 22.04 call libasound2 / libpng16-16; either now satisfies it.
+ */
+tasks.register<Exec>("linuxDeb") {
+    dependsOn("packageDeb")
+    val tmp = layout.buildDirectory.dir("deb-fix").get().asFile
+    val out = layout.buildDirectory.file("dist/MagViewer-desktop-${project.version}-linux-amd64.deb").get().asFile
+    outputs.file(out)
+    commandLine("sh", "-c", """
+        set -e
+        deb=$(ls build/compose/binaries/main/deb/*.deb)
+        rm -rf "$1"; dpkg-deb -R "${'$'}deb" "$1"
+        sed -i -E '/^Depends:/ s/(lib[a-z0-9.-]+)t64([,]|${'$'})/\1t64 | \1\2/g' "$1/DEBIAN/control"
+        dpkg-deb --root-owner-group -Zxz --build "$1" "$2" > /dev/null
+        rm -rf "$1"
+    """.trimIndent(), "sh", tmp.path, out.path)
+}
+
 /** Windows: a runtime made by jlink from the Windows JDK's jmods, the jars, a launcher. */
 val windowsJre = tasks.register<Exec>("windowsJre") {
     val out = layout.buildDirectory.dir("windows/runtime").get().asFile
