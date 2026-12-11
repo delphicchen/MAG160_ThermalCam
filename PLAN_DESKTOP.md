@@ -33,8 +33,9 @@
     Linux 相同。**Tiny 機種、Windows 實機鏡頭都沒測過**（這台沒接熱像儀，Wine 沒有鏡頭）。
   - 還沒做：Tiny 的指令（FFC、發射率、增益）——模組會自己做 FFC，發射率先固定 0.95 寫進檔頭。
     Tiny2C 選 256×386 是否就會輸出溫度列（手機版是 SDK 設 YUYV_AND_TEMP_OUTPUT）待實機確認。
-  - 下一步：HIK 4117 走系統 UVC 驅動 + 擴充單元控制（Linux `UVCIOC_CTRL_QUERY`、Windows
-    `IKsControl` / KSPROPERTY_EXTENSION_UNIT），這樣 **Windows 也不用 Zadig**；MAG160 等 SDK。
+  - ~~下一步：HIK 4117 走系統 UVC 驅動 + 擴充單元控制，Windows 不用 Zadig；MAG160 等 SDK。~~
+    後來改了：HIK 編譯手機的 `Hik4117Source.kt` 接 libusb（見 B4，Windows 要 Zadig）；MAG160 拿不到
+    電腦版 SDK，改用模擬器跑手機的 arm64 原廠 SDK（`PLAN_MAG160_WRAPPER.md`）。
 
 ## 結論
 - 影像處理與 AI（超分、補幀、降噪、DDE、色盤）可以做到**比手機好**：電腦 GPU 可即時跑大模型。
@@ -126,7 +127,8 @@ android2/
 
 ## 使用者決定（2026-12-11）
 1. **熱像儀：除了高德 MobIR，全部支援**：MAG160、Tiny1C / Tiny1B、Tiny2C、HIK 4117。
-2. **MAG160 走 A**：使用者應該拿得到 Magnity 的電腦版 SDK；拿到前 MAG160 即時影像先不做。
+2. ~~**MAG160 走 A**：使用者應該拿得到 Magnity 的電腦版 SDK~~ → 原廠已不維護、拿不到電腦版 SDK，
+   改為模擬器執行手機的 arm64 SDK（magbridge，`PLAN_MAG160_WRAPPER.md`），Linux 已實機串流。
 3. 分支 `feature/desktop`（從 main 開，獨立 worktree）。
 
 ## 熱像儀的電腦版 SDK 盤點（2026-12-11）
@@ -158,3 +160,44 @@ android2/
 
 - MAG160 的發射率：magbridge 只用讀取類函式，所以基準 ε 用 `MAG_GetFixPara` 讀出來，換算在主機端做。
 - 每一步做完在本機 commit，不推送。
+
+### 第三批（2026-12-11）：旋轉、AUTO γ、新圖示
+
+- **旋轉 / 鏡像**：`Look.rotation`（0/90/180/270 順時針）、`Look.mirror`，順序同手機的 `orient`（先轉再鏡像，
+  `ImageOps.rotate` / `flipHorizontal` 共用）。在 Renderer 一開頭套用，讀數、標記、拍照、CSV 都用轉過的格子；
+  方向改變時降噪 / DDE / SR 歷史重來、標記清掉。設定依來源各記一份（`rotation@file`、`rotation@cam:<名稱>`，
+  手機也是每台熱像儀各記鏡像）。錄影照畫面方向存（手機的 .mgt 存的就是轉過的格子），錄影中鎖住。
+  驗證：`--export-test` 在 0° / 90°+鏡像 / 270° 下，整幀 CSV 和單幀 .mgt 與 numpy 直接轉向逐點相同；
+  `--live-snapshot` 錄影 90°+鏡像與來源逐點相同。
+- **AUTO γ**：照手機 `updateAutoGamma`（中位數對到中間色，m 限 0.25…0.71，τ 1 s 平滑、0.05 一階），換來源時直接跳到目標值。
+  色條、直方圖、拍照的色條都用實際的 γ（`Rendered.gamma`）。驗證：手機那張手掌檔算出 γ 2.00，和公式一致。
+- **圖示**：使用者給的兩張 2048 px 原圖放 `art/`，`art/make_icons.py` 產生手機 adaptive icon 前景（方框內部，
+  外圍用擬合的底色漸層補滿）和電腦版 `icon.png` / `LibreTherm.ico`（整個圓角方框，外面透明）。
+- 側欄新區塊沒截到圖（測試環境捲不到那裡），要使用者在視窗裡看。
+
+### S1 第一步（2026-12-11）：手機和電腦共用的純 Kotlin 部分
+
+- `media/MgtFormat.kt`：`.mgt` 的格式、讀（`Reader`）、寫（`Sink`），只用 FileChannel。手機的 `ThermalStream` 只剩
+  MediaStore / SAF 的部分；電腦的 `MgtFile` / `MgtWriter` 只剩開檔。
+- `pipeline/AutoDisplay.kt`：`RangeGlide`（自動範圍 0.4 s 平滑，手機傳入目前顯示的範圍當起點，行為不變）、
+  `AutoGamma`（手機原本的 `updateAutoGamma`）。
+- `ImageOps.orient` / `orientedSize`：手機原本的 `orient`。
+- 電腦版因此多了手機即時畫面的範圍平滑（回放仍是每幀自己的範圍，和手機回放一樣）。
+- 驗證：手機 `compileDebugKotlin`、`assembleDebug` 通過；電腦版 `--export-test` 三種方向的 CSV、補幀 PNG、AUTO γ 拍照
+  和抽出前逐位元組相同，單幀 .mgt 只差存檔當下的時間戳；錄影 90°+鏡像逐點正確。手機要實機回歸（2.17-test2）。
+- 第二步（還沒做）：整條處理順序（降噪 → 範圍 → DDE → γ → 超分歷史）抽成共用類別，手機的執行緒、NPU、融合不動。
+
+## 第四批：版面改版與流暢度（2026-12-11，使用者回饋）
+
+回饋：版面太複雜；顯示 15 fps 但不流暢；補幀沒作用；畫面不隨視窗縮放；高低溫要在畫面旁邊；要能選繁中／簡中／英文。
+
+查到的原因（i5-8250U + UHD 620 筆電）：
+- 超分太慢：CPU 跑 v6 106 ms、v7 240 ms；內顯更慢（v6 231 ms）。相機 15 fps 只給 67 ms，畫面實際只有 5～9 fps，「15 fps」是相機的幀率。
+- ncnn CPU 執行緒：7 緒反而比 2 緒慢（160×120 太小，分不開）。2 緒：v6l 39 ms、v6m 74、v6 106。
+- 補幀要求「連續兩幀」，超分慢時一定掉幀，所以從來沒有補過；補幀還和超分擠同一條執行緒。
+
+改法：
+1. 超分「自動」畫質：從最輕的模型往上量，挑在幀時間 75% 內跑得完的最清晰模型（v6 輕 → v6 中 → v6 → v7），量一次記住；CPU 執行緒數也量一次挑最快的。手動仍可選 v7 / v6 / v6 中 / v6 輕。手機的 v6 中、v6 輕模型一起打包。
+2. 補幀：改成兩段管線（算圖、補幀各一條執行緒），不再要求連續幀，用實際到幀間隔排程；狀態列顯示相機 fps 和實際顯示 fps。
+3. 版面：上方工具列（開啟、熱像儀、工具、色盤、超分、補幀、拍照、錄影、FFC、側欄開關）；畫面下方一條讀數列（最高、最低、中心、測點、游標、各框）；側欄分頁「顯示／量測／畫質／設定」，可以收起來；可選「保持比例／填滿視窗」；記住視窗大小。
+4. 語言：設定頁可選「跟隨系統／繁體中文／简体中文／English」，即時切換。

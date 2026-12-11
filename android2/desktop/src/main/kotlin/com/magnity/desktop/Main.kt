@@ -16,6 +16,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.delay
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.window.WindowPlacement
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
@@ -54,6 +57,10 @@ fun main(args: Array<String>) {
         }
         return
     }
+    if (args.firstOrNull() == "--sr-bench") {
+        ThermalSr.bench(args.drop(1))
+        return
+    }
     if (args.firstOrNull() == "--export-test") {
         Snapshot.exportTest(args.drop(1))
         return
@@ -80,6 +87,8 @@ fun main(args: Array<String>) {
                 }
                 else -> player.open(File(a))
             }
+            // LIBRETHERM_TAB=<0…3>: the side panel's page (screenshots)
+            System.getenv("LIBRETHERM_TAB")?.toIntOrNull()?.let { player.panel = true; player.panelTab = it.coerceIn(0, 3) }
             // LIBRETHERM_DEMO=1: a box, a profile line and the charts on the file opened (screenshots)
             if (System.getenv("LIBRETHERM_DEMO") != null) {
                 while (player.shown == null) kotlinx.coroutines.delay(100)
@@ -93,7 +102,21 @@ fun main(args: Array<String>) {
         }
         // LIBRETHERM_WINDOW=<w>x<h>: another size (screenshots of the whole side panel)
         val size = System.getenv("LIBRETHERM_WINDOW")?.split('x')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 2 }
-        val state = rememberWindowState(width = (size?.get(0) ?: 1280).dp, height = (size?.get(1) ?: 820).dp)
+        val last = Settings.windowSize
+        val state = rememberWindowState(
+            width = (size?.get(0) ?: last?.first ?: 1280).dp, height = (size?.get(1) ?: last?.second ?: 820).dp,
+            placement = if (size == null && Settings.windowMaximized) WindowPlacement.Maximized else WindowPlacement.Floating,
+        )
+        // LIBRETHERM_RESIZE=<w>x<h>: resized so, 4 s in (a test that the picture follows the window)
+        System.getenv("LIBRETHERM_RESIZE")?.split('x')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 2 }?.let { r ->
+            LaunchedEffect(Unit) { delay(4000); state.size = DpSize(r[0].dp, r[1].dp) }
+        }
+        /** The window's size and whether it is maximised, for the next run. */
+        fun remember() {
+            Settings.windowMaximized = state.placement == WindowPlacement.Maximized
+            if (state.placement == WindowPlacement.Floating)
+                Settings.windowSize = state.size.width.value.toInt() to state.size.height.value.toInt()
+        }
         /** The window, for the open dialog from a key press (the key handler is outside its scope). */
         val owner = remember { arrayOfNulls<Frame>(1) }
         val icon = remember {
@@ -103,7 +126,7 @@ fun main(args: Array<String>) {
         Window(
             icon = icon,
             // a recording running is closed (its frame count written) before the app goes
-            onCloseRequest = { player.stopLive(); exitApplication() },
+            onCloseRequest = { if (size == null) remember(); player.stopLive(); exitApplication() },
             title = player.file?.let { "${it.file.name} — ${S.appName}" }
                 ?: player.live?.let { "${it.label} — ${S.appName}" } ?: S.appName,
             state = state,
@@ -122,6 +145,7 @@ fun main(args: Array<String>) {
             },
         ) {
             owner[0] = window
+            LaunchedEffect(Unit) { window.minimumSize = java.awt.Dimension(960, 600) }
             MaterialTheme(colorScheme = darkColorScheme()) {
                 App(player, onOpen = { chooseFile(window)?.let(player::open) },
                     onRecordDir = { chooseDir()?.let { Settings.recordDir = it.path } })

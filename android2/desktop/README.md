@@ -27,6 +27,13 @@ through its factory SDK run in an ARM64 emulator (`native/magbridge/`,
   reflected (surroundings) temperature. It is converted on this computer (8–14 µm band
   radiance) — nothing is written to a camera — and applies to the picture, every readout,
   snapshots and CSVs. Recordings keep the camera's own readings and ε.
+- **Orientation**: ↺ / ↻ turn the picture 90°, **Mirror** flips it left–right (the phone's
+  order: turn, then mirror). Remembered for recordings and for each camera; the readouts, marks,
+  snapshots and CSVs use the turned picture, and a recording is saved turned as shown, as the
+  phone's are — so it is locked while recording. Marks are cleared when it changes.
+- **AUTO γ** (under Display γ): γ follows the scene so its median temperature gets the
+  palette's middle colour (the phone's colour-bar AUTO: γ = ln m / ln ½, m held to 0.25…0.71,
+  gliding over ~1 s); dragging the γ slider turns it off.
 - Readouts always come from the recorded temperatures; denoise, DDE and smoothing change only
   the picture. Settings are kept between runs.
 - **Find cameras** lists the cameras; a click on one shows it live. **Record** writes every
@@ -45,20 +52,36 @@ through its factory SDK run in an ARM64 emulator (`native/magbridge/`,
   ~1 frame/s meanwhile). Linux: the kernel's UVC driver is set aside while it runs; the .deb's
   udev rule gives the user the camera. Windows: it needs the WinUSB driver (Zadig), like the
   MAG160 — the vendor's software then no longer sees it until its driver is put back.
-- **Thermal SR**: the phone's models (ncnn, `native/sr/`) — **v6**, light, and **v7**, the
-  phone's NPU model converted to ncnn (`models/sr/`, sr_train/PLAN_V7.md): sharper, about three
-  times the work, for a discrete GPU. **Auto** takes a discrete GPU; with only an integrated
-  one it times it against the CPU once and keeps the faster (an old UHD 620: GPU 220 ms, CPU
-  93 ms a frame). Without SR, or if it fails, the picture is smoothed ×4 instead and the
-  panel says why.
+- **Layout**: a toolbar (open, camera menu, FFC, spot / box / line, palette, AI SR,
+  interpolation, snapshot, record, the side panel's switch); the readouts in a bar right under
+  the picture; the side panel's pages **Display / Measure / Quality / Settings** (it folds
+  away); a status bar with the camera's rate, the pictures shown per second and the SR at work.
+  The picture follows the window, in proportion or stretched (**Display**). The language is
+  the system's or picked under **Settings** (English, 繁體中文, 简体中文), switched at once.
+- **Thermal SR**: the phone's models (ncnn, `native/sr/`) — **v6 lite** (32), **v6 medium**
+  (48), **v6** (the APK's full model) and **v7**, the phone's NPU model converted to ncnn
+  (`models/sr/`, sr_train/PLAN_V7.md): sharper, about twice v6's work. **Auto** (model and
+  device) times this computer once and remembers it: each model on a discrete GPU, or — with
+  only an integrated one — on it and the CPU, keeping the faster; the CPU's thread count is
+  timed too (a 4-core / 8-thread i5-8250U: 2 threads beat 7). The model is the sharpest that
+  runs within 75 % of the source's frame time (that laptop with a 15 fps MAG160: v6 lite on its
+  UHD 620, 42 ms). Without SR, or if it fails, the picture is smoothed ×4 instead and the panel
+  says why.
 - **Frame interpolation ×2**: the phone's (`app/src/main/cpp/frame_interp.cpp`, in the SR
-  library): an in-between picture between two frames in a row, shown half a frame early —
-  display only; readouts stay the real frame's.
+  library) on its own thread, so the next frame's SR runs meanwhile: an in-between picture of
+  the last two frames rendered (frames SR had to skip don't matter), the real one half the time
+  between them later — display only; readouts stay the real frame's. Rendering and
+  interpolation run off the UI thread, which on XWayland can wait up to a second in the GPU
+  driver while the window is not on screen.
 - `LibreTherm --snapshot in.mgt out.png [frame]` renders one frame without a window and prints
   its readouts; `--live-snapshot <camera # | mag160 | file.mgt> out.png [frames] [rec.mgt | -] [SDK]`
   does the same from a camera (listing them) or a recording replayed as one; `--camera <# |
   mag160 | file.mgt>` starts the window on one. `LIBRETHERM_SR=off | cpu | <GPU #>`,
-  `LIBRETHERM_SR_MODEL=v6 | v7` and `LIBRETHERM_EMIS=<ε>` override those settings for a run.
+  `LIBRETHERM_SR_MODEL=auto | v7 | v6 | v6m | v6l`, `LIBRETHERM_SR_THREADS=<n>` and
+  `LIBRETHERM_EMIS=<ε>` override those settings for a run; `--sr-bench [runs]` times every
+  model on the CPU and each GPU; `LIBRETHERM_PROFILE=1` prints the render / interpolation
+  times each second; `LIBRETHERM_LANG=en | zh-TW | zh-CN` and `LIBRETHERM_TAB=<0…3>` are for
+  screenshots.
   `--export-test in.mgt dir` runs a box, a line, a snapshot, both CSVs and one interpolated
   frame without a window; `--usb-test` lists the USB devices with the descriptors libusb
   gives (checked byte for byte against the kernel's copy in /sys).

@@ -30,10 +30,101 @@ object ThermalSr {
         }.getOrDefault(emptyList())
     }
 
+    /** The value of [Look.srModel] that picks the model by speed ([autoModel]). */
+    const val AUTO_MODEL = "auto"
+
+    /** The models from the lightest to the sharpest, for [autoModel]. */
+    val LIGHT_FIRST = listOf("v6l", "v6m", "v6", "v7")
+
+    /** Set while [autoModel] or [cpuThreads] is timing the models (shown in the status bar). */
+    @Volatile var timing = false; private set
+
+    /**
+     * CPU threads for ncnn: LIBRETHERM_SR_THREADS, else the fastest of a few counts for the
+     * lite model on this machine, timed once and remembered — on a 4-core / 8-thread laptop
+     * (i5-8250U) 2 threads beat 7 (40 ms against 80): a 160×120 frame is too small to share
+     * across many.
+     */
+    val cpuThreads: Int by lazy {
+        System.getenv("LIBRETHERM_SR_THREADS")?.toIntOrNull()?.let { return@lazy it.coerceIn(1, 64) }
+        val n = Runtime.getRuntime().availableProcessors()
+        val key = "threads|$n"
+        Settings.srTimed(key)?.toIntOrNull()?.let { return@lazy it }
+        val fallback = (n / 2).coerceIn(1, 4)
+        val m = model("v6l").getOrNull() ?: return@lazy fallback
+        timing = true
+        try {
+            val best = listOf(1, 2, 4, 6, (n - 1).coerceIn(1, 8)).distinct().filter { it <= n }
+                .associateWith { c -> runCatching { timeRuns(m, CPU, c) }.getOrDefault(Float.MAX_VALUE) }
+                .minByOrNull { it.value }?.takeIf { it.value < Float.MAX_VALUE }?.key ?: fallback
+            Settings.setSrTimed(key, best.toString())
+            best
+        } finally { timing = false }
+    }
+
+    /** A model's AUTO device and its time there. */
+    class Timed(val device: Int, val ms: Float)
+    private val timed = HashMap<String, Timed>()
+
+    /**
+     * [name]'s AUTO device and time on it: a discrete GPU when there is one; with only an
+     * integrated one, whichever of it and the CPU runs the model faster here — an old laptop's
+     * iGPU can lose to its CPU (UHD 620: v6 231 ms against 106). Timed once per model and set
+     * of devices, remembered (Settings.srTimed); null when the model can't run.
+     */
+    @Synchronized
+    fun timedAuto(name: String): Timed? {
+        timed[name]?.let { return it }
+        val key = "auto|$name|" + gpus.joinToString("|") { it.name } + "|${Runtime.getRuntime().availableProcessors()}"
+        Settings.srTimed(key)?.split('\t')?.takeIf { it.size == 2 }?.let { p ->
+            val d = p[0].toIntOrNull(); val ms = p[1].toFloatOrNull()
+            if (d != null && ms != null && (d == CPU || gpus.any { it.index == d })) return Timed(d, ms).also { timed[name] = it }
+        }
+        val m = model(name).getOrNull() ?: return null
+        timing = true
+        try {
+            val def = if (gpus.isEmpty()) CPU else nativeDefaultGpu()
+            val discrete = gpus.firstOrNull { it.index == def }?.kind == "discrete"
+            val g = if (def == CPU) Float.MAX_VALUE else runCatching { timeRuns(m, def) }.getOrDefault(Float.MAX_VALUE)
+            val c = if (discrete && g < Float.MAX_VALUE) Float.MAX_VALUE
+                    else runCatching { timeRuns(m, CPU) }.getOrDefault(Float.MAX_VALUE)
+            val t = when {
+                g == Float.MAX_VALUE && c == Float.MAX_VALUE -> return null
+                discrete && g < Float.MAX_VALUE -> Timed(def, g)
+                c <= g -> Timed(CPU, c)
+                else -> Timed(def, g)
+            }
+            Settings.setSrTimed(key, "${t.device}\t${t.ms}")
+            timed[name] = t
+            return t
+        } finally { timing = false }
+    }
+
+    /** The timings made so far ([timedAuto]), lightest model first. */
+    @Synchronized
+    fun knownTimes(): List<Pair<String, Timed>> = LIGHT_FIRST.mapNotNull { n -> timed[n]?.let { n to it } }
+
+    /**
+     * AUTO quality: the sharpest model that runs within [budgetMs] on its AUTO device —
+     * timed from the lightest up, stopping at the first that is too slow (a sharper one only
+     * takes longer); the lightest when none fits.
+     */
+    fun autoModel(budgetMs: Float): String {
+        var pick = LIGHT_FIRST.first()
+        for (name in LIGHT_FIRST) {
+            val t = timedAuto(name) ?: break
+            if (t.ms > budgetMs) break
+            pick = name
+        }
+        return pick
+    }
+
     class Model(val name: String, val param: File, val bin: File, val frames: Int, val inCh: Int)
 
-    /** [Look.srModel]'s values and their files' base names. */
-    val MODELS = linkedMapOf("v6" to "thermal_160x120_fp16", "v7" to "thermal_v7_160x120_fp16")
+    /** [Look.srModel]'s values and their files' base names, sharpest (and slowest) first: the
+     *  phone's NPU model, then the phone's v6 and its medium (48) and lite (32) versions. */
+    val MODELS = linkedMapOf("v7" to "thermal_v7_160x120_fp16", "v6" to "thermal_160x120_fp16",
+                             "v6m" to "thermal_v6medium_160x120_fp16", "v6l" to "thermal_v6lite_160x120_fp16")
 
     private val models = HashMap<String, Result<Model>>()
 
@@ -61,7 +152,7 @@ object ThermalSr {
         }
 
     /** One model on one device; [run] from one thread. */
-    class Session(val model: Model, choice: Int) : AutoCloseable {
+    class Session(val model: Model, choice: Int, threads: Int = -1) : AutoCloseable {
         val gpu: Int = when {
             choice == CPU -> CPU
             choice >= 0 && gpus.any { it.index == choice } -> choice
@@ -69,7 +160,8 @@ object ThermalSr {
         }
         val device: String = gpus.firstOrNull { it.index == gpu }?.name ?: "CPU"
         private var h = nativeInit(model.param.path, model.bin.path, gpu,
-                                   (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 8))
+                                   if (gpu != CPU) 1 else if (threads > 0) threads else cpuThreads)
+        val threads: Int = if (gpu != CPU) 0 else if (threads > 0) threads else cpuThreads
         private var out = IntArray(0)
         private var stack = FloatArray(0)
         private val t = FloatArray(3)
@@ -98,33 +190,40 @@ object ThermalSr {
         override fun close() { if (h != 0L) { nativeRelease(h); h = 0L } }
     }
 
-    /**
-     * [AUTO]'s device: a discrete GPU when there is one; with only an integrated one (or a
-     * virtual one), whichever of it and the CPU runs the model faster here — an old laptop's
-     * iGPU can lose to its CPU (UHD 620: 220 ms against 93). Timed once, remembered per set of
-     * devices (Settings.srAutoPick).
-     */
-    fun autoChoice(model: Model): Int {
-        if (gpus.isEmpty()) return CPU
-        val def = nativeDefaultGpu()
-        if (gpus.firstOrNull { it.index == def }?.kind == "discrete") return def
-        val key = model.name + "|" + gpus.joinToString("|") { it.name }
-        Settings.srAutoPick?.split('\t')?.takeIf { it.size == 2 && it[0] == key }?.get(1)?.toIntOrNull()?.let { return it }
-        val g = runCatching { timeRuns(model, def) }.getOrDefault(Float.MAX_VALUE)
-        val c = runCatching { timeRuns(model, CPU) }.getOrDefault(Float.MAX_VALUE)
-        val pick = if (c < g) CPU else def
-        Settings.srAutoPick = "$key\t$pick"
-        return pick
+    /** [AUTO]'s device for [model] ([timedAuto]); the CPU when it can't be timed. */
+    fun autoChoice(model: Model): Int = timedAuto(model.name)?.device ?: CPU
+
+    /** `--sr-bench [runs] [w h]`: each model's net time on the CPU (and each GPU), median and
+     *  90th percentile of [runs] after three warm-ups, with the history a live view has. */
+    fun bench(args: List<String>) {
+        val runs = args.getOrNull(0)?.toIntOrNull() ?: 20
+        val w = args.getOrNull(1)?.toIntOrNull() ?: 160; val h = args.getOrNull(2)?.toIntOrNull() ?: 120
+        val f = FloatArray(w * h) { i -> 20f + (i * 7919 % 97) / 10f }
+        val hist = listOf(f.copyOf(), f.copyOf())
+        val lut = IntArray(256) { it }
+        println("SR bench ${w}×$h, $runs runs, CPU threads $cpuThreads")
+        for (dev in listOf(CPU) + gpus.map { it.index }) for (name in MODELS.keys) {
+            val mr = model(name)
+            val m = mr.getOrNull() ?: run { println("$name: ${mr.exceptionOrNull()?.message}"); null } ?: continue
+            runCatching {
+                Session(m, dev).use { s ->
+                    repeat(3) { s.run(f, hist, w, h, 20f, 30f, lut) }
+                    val t = FloatArray(runs) { s.run(f, hist, w, h, 20f, 30f, lut); s.netMs() }.sorted()
+                    println("%-4s %-34s median %6.1f ms  p90 %6.1f ms".format(name, s.device, t[runs / 2], t[(runs * 9) / 10]))
+                }
+            }.onFailure { println("$name on $dev: ${it.message}") }
+        }
     }
 
-    /** The model's time on [gpu], ms: the best of three runs after two warm-ups, 160×120. */
-    private fun timeRuns(model: Model, gpu: Int): Float = Session(model, gpu).use { s ->
+    /** The model's time on [gpu] with [threads] CPU threads, ms: the median of five runs after
+     *  two warm-ups, a 160×120 frame with a live view's history. */
+    private fun timeRuns(model: Model, gpu: Int, threads: Int = -1): Float = Session(model, gpu, threads).use { s ->
         val w = 160; val h = 120
         val f = FloatArray(w * h) { i -> 20f + (i * 7919 % 97) / 10f }
+        val hist = listOf(f.copyOf(), f.copyOf())
         val lut = IntArray(256) { it }
-        var best = Float.MAX_VALUE
-        repeat(5) { i -> s.run(f, emptyList(), w, h, 20f, 30f, lut); if (i >= 2) best = minOf(best, s.netMs()) }
-        best
+        repeat(2) { s.run(f, hist, w, h, 20f, 30f, lut) }
+        FloatArray(5) { s.run(f, hist, w, h, 20f, 30f, lut); s.netMs() }.sorted()[2]
     }
 
     /** Frames a model takes: its first Convolution's input channels when the input blob is

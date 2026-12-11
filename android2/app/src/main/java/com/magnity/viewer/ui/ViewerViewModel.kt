@@ -40,6 +40,8 @@ import com.magnity.viewer.pipeline.FrameInterp
 import com.magnity.viewer.pipeline.Fusion
 import com.magnity.viewer.pipeline.FusionCalibration
 import com.magnity.viewer.pipeline.ImageOps
+import com.magnity.viewer.pipeline.AutoGamma
+import com.magnity.viewer.pipeline.RangeGlide
 import com.magnity.viewer.pipeline.DetailEnhance
 import com.magnity.viewer.pipeline.NcnnAlignNet
 import com.magnity.viewer.pipeline.LiteRtAlign
@@ -212,10 +214,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         const val WIZARD_MAX_RESIDUAL_PX = 3f
         /** Consecutive frames one press of the fusion debug dump saves. */
         private const val FUSION_DUMP_FRAMES = 10
-        /** Auto range time constant: the 1–99 % range glides instead of jumping per frame. */
-        private const val RANGE_TAU_S = 0.4f
-        /** AUTO γ glides slower than the range, or the two together make the picture pump. */
-        private const val GAMMA_TAU_S = 1.0f
+        // the auto range's glide (0.4 s) and AUTO γ's (1 s, slower, or the two together make the
+        // picture pump) are in pipeline/AutoDisplay.kt, shared with the desktop app
         /** Default [minSpan], °C: a few times an uncooled core's noise (~50 mK), still
          *  narrow enough to show half-degree differences in the middle of the palette. */
         const val DEFAULT_MIN_SPAN = 1.0f
@@ -297,8 +297,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     var autoGamma by pref("auto_gamma", false)
     /** The γ AUTO picked last (0.05 steps, glides like the range). */
     var autoGammaValue by mutableFloatStateOf(1f); private set
-    private var gammaGlide = 1f
-    private var gammaAt = 0L
+    private val autoGammaCalc = AutoGamma()       // processing thread
     /** The γ the picture uses: AUTO's or the manual one. */
     val shownGamma: Float get() = if (autoGamma) autoGammaValue else displayGamma
     /** The palette LUT as shown: [paletteName] through [shownGamma]. */
@@ -928,7 +927,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                     // the new gain's frames are a different picture: start clean
                     temporalFilter.requestReset()
                     srHistoryReset = true
-                    rangeSnap = true
+                    rangeGlide.snap()
                     notice = str(R.string.n_gain_set, str(gainLabel(g)), gainSpanText(g))
                 } else {
                     notice = str(R.string.n_gain_failed)
@@ -1743,7 +1742,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             var lastProcessed = -1L
             var lastVideo = 0L
             var learnChecked = false
-            rangeSnap = true
+            rangeGlide.snap()
             srHistoryReset = true
             var hidden = false
             // the next frame: the source's doorbell when it has one, else a short poll
@@ -1801,7 +1800,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 if (hidden) {
                     // back on screen: start clean instead of gliding from a stale scene
                     hidden = false
-                    rangeSnap = true
+                    rangeGlide.snap()
                     srHistoryReset = true
                     temporalFilter.requestReset()
                 }
@@ -2098,15 +2097,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             val (p1, tHi) = ImageOps.autoRange(oriented, minSpan)
             // glide toward it: a per-frame jump makes the whole picture pulse when
             // something warm enters or leaves the frame
-            val now = System.nanoTime()
-            if (rangeSnap) {
-                scaleLo = p1; scaleHi = tHi; rangeSnap = false
-            } else {
-                val dt = ((now - rangeAt) / 1e9f).coerceIn(0f, 1f)
-                val k = 1f - exp(-dt / RANGE_TAU_S)
-                scaleLo += k * (p1 - scaleLo); scaleHi += k * (tHi - scaleHi)
-            }
-            rangeAt = now
+            val (gLo, gHi) = rangeGlide.step(p1, tHi, scaleLo, scaleHi)
+            scaleLo = gLo; scaleHi = gHi
             slo = scaleLo
             shi = maxOf(scaleHi, slo + 0.1f)
         } else {
@@ -2915,24 +2907,15 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private val detailFilter = DetailEnhance()
 
     // auto range glide state (processing thread); snapped on each new stream
-    @Volatile private var rangeSnap = true
+    private val rangeGlide = RangeGlide()
 
     /** AUTO γ: the median's place m in the range gets the middle colour, m^(1/γ) = ½ →
      *  γ = ln m / ln ½ (the bar's knob then sits on the median). m is held to 0.25..0.71
      *  (γ 2 … ½) so a nearly empty scene is not pushed to an extreme. */
     private fun updateAutoGamma(a: FloatArray, lo: Float, hi: Float) {
-        val med = ImageOps.percentileRange(a, 50f, 50f).first
-        val m = ((med - lo) / (hi - lo)).coerceIn(0.25f, 0.71f)
-        val target = ln(m) / ln(0.5f)
-        val now = System.nanoTime()
-        if (gammaAt == 0L) gammaGlide = target
-        else gammaGlide += (1f - exp(-((now - gammaAt) / 1e9f).coerceIn(0f, 1f) / GAMMA_TAU_S)) *
-                           (target - gammaGlide)
-        gammaAt = now
-        val q = (gammaGlide * 20f).roundToInt() / 20f
+        val q = autoGammaCalc.update(a, lo, hi)
         if (q != autoGammaValue) autoGammaValue = q
     }
-    private var rangeAt = 0L
 
     /** Motion-adaptive temporal IIR on the display field (history resets on orientation
      *  change). The returned array is the filter's buffer — read-only. */
@@ -3278,16 +3261,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** rotate then mirror, applied at input so markers/stats stay consistent. */
-    private fun orient(src: FloatArray, w: Int, h: Int): FloatArray {
-        var dst = src
-        var cw = w; var ch = h
-        if (rotation != 0) {
-            dst = ImageOps.rotate(dst, w, h, rotation)
-            if (rotation % 180 != 0) { cw = h; ch = w }
-        }
-        if (mirror) dst = ImageOps.flipHorizontal(dst, cw, ch)
-        return dst
-    }
+    private fun orient(src: FloatArray, w: Int, h: Int): FloatArray = ImageOps.orient(src, w, h, rotation, mirror)
 
     // ---- HIK 4117 diagnostic ------------------------------------------------------
 

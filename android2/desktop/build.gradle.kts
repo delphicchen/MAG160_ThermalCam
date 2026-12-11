@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "io.github.delphicchen.openthermal"
-version = "0.2.0"
+version = "0.3.0"
 
 /** The phone app's sources: only the platform-free pipeline files below are compiled here. */
 val phoneSrc = "../app/src/main/java"
@@ -28,6 +28,8 @@ kotlin {
             "com/magnity/viewer/pipeline/ImageOps.kt",
             "com/magnity/viewer/pipeline/TemporalDenoise.kt",
             "com/magnity/viewer/pipeline/DetailEnhance.kt",
+            "com/magnity/viewer/pipeline/AutoDisplay.kt",   // auto range glide, AUTO γ
+            "com/magnity/viewer/media/MgtFormat.kt",        // the .mgt format, read and written
             // the HIK 4117 (Hik), on the Android USB stand-ins (android/hardware/usb)
             "com/magnity/viewer/usb/ThermalSource.kt",
             "com/magnity/viewer/usb/Hik4117Source.kt",
@@ -96,10 +98,18 @@ fun nativeTask(os: String, jdk: () -> String?) = tasks.register<Exec>("native${o
 val nativeLinux = nativeTask("linux") { jdkLinux }
 val nativeWindows = nativeTask("windows") { jdkWindows }
 sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("native-res"))
-/** Thermal SR, into the jar under /sr/ (ThermalSr): v6, the phone APK's own model; v7, the
- *  phone's NPU model converted to ncnn (models/sr/). */
+/** Thermal SR, into the jar under /sr/ (ThermalSr): v6 and its medium / lite versions, the phone
+ *  APK's own models; v7, the phone's NPU model converted to ncnn (models/sr/). */
 val srModels = tasks.register<Copy>("srModels") {
     from("../app/src/main/assets/model") { include("thermal_160x120_fp16.param", "thermal_160x120_fp16.bin") }
+    from("../app/src/main/assets/model-medium") {
+        include("thermal_160x120_fp16.param", "thermal_160x120_fp16.bin")
+        rename("thermal_(.*)", "thermal_v6medium_$1")
+    }
+    from("../app/src/main/assets/model-lite") {
+        include("thermal_160x120_fp16.param", "thermal_160x120_fp16.bin")
+        rename("thermal_(.*)", "thermal_v6lite_$1")
+    }
     from("models/sr")
     into(layout.buildDirectory.dir("sr-res/sr"))
 }
