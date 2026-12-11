@@ -46,23 +46,14 @@ android {
     sourceSets["main"].jniLibs.srcDir("qnn/jniLibs")
     sourceSets["main"].assets.srcDir("qnn/assets")
 
-    // Release key: kept out of the repo. ~/.gradle/gradle.properties holds
-    //   LIBRETHERM_STORE_FILE / LIBRETHERM_STORE_PASSWORD / LIBRETHERM_KEY_ALIAS /
-    //   LIBRETHERM_KEY_PASSWORD; without them assembleRelease gives an unsigned APK.
-    val releaseKey = providers.gradleProperty("LIBRETHERM_STORE_FILE").orNull
-    signingConfigs {
-        if (releaseKey != null) create("release") {
-            storeFile = file(releaseKey)
-            storePassword = providers.gradleProperty("LIBRETHERM_STORE_PASSWORD").get()
-            keyAlias = providers.gradleProperty("LIBRETHERM_KEY_ALIAS").get()
-            keyPassword = providers.gradleProperty("LIBRETHERM_KEY_PASSWORD").get()
-        }
-    }
+    // Publishing: the APK Gradle builds is re-signed by tools/sign_release.sh with the release
+    // key (LIBRETHERM_* in ~/.gradle/gradle.properties, kept out of the repo), rotated from the
+    // debug key that signed 2.14–2.16.x so those installs update in place. An APK signed with
+    // the release key alone would not install over them.
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            if (releaseKey != null) signingConfig = signingConfigs.getByName("release")
         }
         // Side-by-side test build: own application id, so it installs next to the stable
         // app (separate settings and model dir) and is labelled "LibreTherm β".
