@@ -38,8 +38,8 @@
 
 ## 結論
 - 影像處理與 AI（超分、補幀、降噪、DDE、色盤）可以做到**比手機好**：電腦 GPU 可即時跑大模型。
-- 最大的卡點是 **MAG160 的原廠 SDK**：手機版用的 `libcoresdk.so` 是從 MAG-Mx.apk 取出的 Android ARM
-  函式庫，電腦上不能用。電腦版要嘛向 Magnity 要 Windows / Linux SDK，要嘛走我們自己逆向的
+- 最大的卡點是 **MAG160 的原廠 SDK**：手機版用的 arm64 `libcoresdk.so` 來自 Elo Touch 2020 年體溫篩檢機的
+  Android SDK（內含 Magnity coresdk，見 `android2/lib/README.md`；MAG-Mx APK 裡只有 32 位元版），電腦上不能用。電腦版要嘛向 Magnity 要 Windows / Linux SDK，要嘛走我們自己逆向的
   管線（`magcam.py` / git `fe26271`），後者每次 FFC 後溫度會漂（當初在手機上移除的原因）。
 - 可見光融合要另外固定一顆 USB 鏡頭並重新校正；電腦鏡頭讀不到對焦距離，只靠 AI 影像測距。
 
@@ -116,6 +116,7 @@ android2/
 | D5 | 可見光融合：USB 鏡頭擷取、校正精靈、AI 對齊、AI 上色、影像測距 | |
 
 - D0 先做「回放」是刻意的：不卡 SDK，就能把框架、共用 pipeline、兩個系統的打包全部跑通。
+- D2 進度（2026-12-11）：超分完成第一版。手機的 v6 模型、ncnn 從原始碼編（Vulkan，執行時才載入 Vulkan loader），Linux `libltsr.so` / Windows `ltsr.dll`；range guard 和手機共用 `sr_core.h`。「自動」：有獨顯用獨顯，只有內顯就和 CPU 各量一次取快的（UHD 620：GPU 220 ms、CPU 93 ms）；llvmpipe 這類軟體 Vulkan 不列。Windows（Wine，CPU）輸出和 Linux 逐點相同。補幀、v7、AI 降噪還沒做。
 
 ## 風險
 - MAG160 電腦版 SDK 拿不到 → 走自有管線，溫度精度不如手機版。
@@ -138,3 +139,22 @@ android2/
 
 順序：先做即時來源的共用框架（`LiveSource` 介面、即時畫面、錄成 .mgt），用「把 .mgt 當成即時來源」在這台
 電腦上測；再接 Tiny1C、HIK；MAG160 等 SDK；Tiny2C 等找到 SDK。熱像儀都要你在自己的電腦上接實機測。
+
+## 第二批（2026-12-11 起，使用者：「先做 2 3 4 5」，能用 Colab 就別本地跑）
+
+| 步 | 內容 | 做法 | 驗收（本機能測的） |
+|---|---|---|---|
+| B1 | 拍照 PNG、ROI 框、發射率 | 拍照：目前畫面（含標記）存 PNG，旁邊存單幀 `.mgt`，Ctrl+S；ROI：拖框，多個，各自平均 / 最高 / 最低；發射率：**主機端換算**（8–14 µm 波段輻射，含反射溫度），不對模組或 SDK 下寫入指令 | 截圖、單元檢查換算公式（ε=1 不變、來回換算一致） |
+| B2 | 補幀 ×2、v7 超分 | 補幀：編譯手機的 `FrameInterp.kt`；v7：在 **Colab** 用 `export_onnx.py --arch burst` + pnnx 轉 ncnn、`verify_ncnn.py` 對照 PyTorch；介面選 v6 / v7 | ncnn 和 PyTorch 差 < 1.5 階；兩種模型在 Linux / Wine 跑得起來 |
+| B3 | 分析工具 | 剖面線（拖一條線，下方畫溫度曲線）、直方圖、多 ROI 表、CSV 匯出（整幀溫度矩陣；錄影的 ROI / 測點時間序列） | CSV 讀回和畫面讀數一致 |
+| B4 | HIK 4117 | ~~影像走系統 UVC，指令走 UVC 擴充單元~~ → 改為**直接編譯手機的 `Hik4117Source.kt`**，底下用 Android USB 類別的替身接 libusb（`native/usb/`）：兩代韌體、串流測試、FRMI 解析全部沿用，不另寫一份協定。代價：Windows 要 Zadig 換 WinUSB（同 MAG160），Linux 用時暫時卸下 uvcvideo | 只能編譯和 Wine 冒煙；實機要使用者測 |
+
+### 第二批進度（2026-12-11）
+
+- **B1/B3 完成**：拍照（PNG + 單幀 .mgt，Ctrl+S）、工具（測點 / 框 ×8 / 剖面線）、圖表（直方圖、剖面）、整幀 CSV、整段錄影讀數 CSV；發射率在主機端換算（8–14 µm 波段輻射 + 反射溫度），錄影存原始讀值和原本的 ε。`--export-test` 在 Linux 和 Wine 結果一致。
+- **B2 完成**：v7 在 Colab 轉 ncnn（`verify_ncnn` PASS：最大差 0.21 階；本機 160×120 / 120×160 / 256×192 都 ≤ 0.24 階），放 `desktop/models/sr/`；介面可選 v6 / v7。補幀：手機的 `frame_interp.cpp` 編進 ltsr，test_blob 一幀 10 ms（Wine 15 ms），中間幀落在前後兩幀之間。
+- **B4 程式完成、未實測**：手機的 `ThermalSources` 拆成獨立檔（手機編譯通過）；電腦版編譯手機的 `ThermalSource.kt`、`Hik4117Source.kt`。libusb 重組的描述元和核心 `/sys` 的原始描述元逐位元組相同（本機 7 個裝置）；手機的 HIK 描述元解析在筆電鏡頭上正確找到 XU 3、4 和 MJPEG/YUY2 格式。Windows `ltusb.dll` 在 Wine 能載入。
+- MAG160 的 INFO 多了 ε 和環境溫度（`MAG_GetFixPara`，唯讀），要等相機插回才驗得到。
+
+- MAG160 的發射率：magbridge 只用讀取類函式，所以基準 ε 用 `MAG_GetFixPara` 讀出來，換算在主機端做。
+- 每一步做完在本機 commit，不推送。

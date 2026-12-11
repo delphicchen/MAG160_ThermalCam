@@ -1425,7 +1425,18 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private var fusionDumpStamp = ""
     var fusionDumpCount by mutableStateOf(0); private set
 
-    fun requestFusionDump() { if (fusionDumpLeft == 0) fusionDumpLeft = FUSION_DUMP_FRAMES }
+    fun requestFusionDump() {
+        if (fusionDumpLeft == 0) fusionDumpLeft = FUSION_DUMP_FRAMES
+        // MAG160: also the SDK's own .ddt of this frame + its temperatures (PLAN_MAG160_WRAPPER.md 1b)
+        (sdk as? MagDeviceWrapper)?.let { mag ->
+            val dir = java.io.File(getApplication<Application>().getExternalFilesDir(null), "fusion_dump")
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss_SSS", java.util.Locale.US).format(java.util.Date())
+            viewModelScope.launch(Dispatchers.IO) {
+                val ok = runCatching { mag.dumpDdt(dir, stamp) }.getOrDefault(false)
+                withContext(Dispatchers.Main) { notice = if (ok) "MAG160 DDT: mag_$stamp" else "MAG160 DDT failed" }
+            }
+        }
+    }
 
     /**
      * Processing thread: the raw oriented thermal field (°C), the same field after the

@@ -335,6 +335,39 @@ class MagDeviceWrapper : ThermalSource {
     /** Latest per-pixel temperature frame in milli-Celsius, or null if none yet. */
     override fun getTemperatureData(): IntArray? = lock.withLock { latestTemp }
 
+    /**
+     * PLAN_MAG160_WRAPPER.md step 1b: the SDK's own snapshot of one frame (`mag_<stamp>.ddt`)
+     * and the temperatures it reports for that same frame (`.t_acc.i32` = accurate,
+     * `.t_raw.i32` = the _Raw variant, both with correction on, little-endian milli-°C), so
+     * the desktop's emulated SDK can replay the .ddt and be compared value for value.
+     * The frame is locked across the three calls.
+     */
+    fun dumpDdt(dir: java.io.File, stamp: String): Boolean = withDev { magDev ->
+        dir.mkdirs()
+        val n = width * height
+        if (n <= 0) return@withDev false
+        val acc = IntArray(n); val raw = IntArray(n)
+        val ddt = java.io.File(dir, "mag_$stamp.ddt")
+        magDev.lock()
+        val okDdt: Boolean; val okAcc: Boolean; val okRaw: Boolean
+        try {
+            okDdt = magDev.saveDDT(ddt.path)
+            okAcc = magDev.getTemperatureData(acc, true, true)
+            okRaw = magDev.getTemperatureData(raw, false, true)
+        } finally {
+            magDev.unlock()
+        }
+        fun i32(a: IntArray) = java.nio.ByteBuffer.allocate(a.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            .also { bb -> a.forEach { bb.putInt(it) } }.array()
+        java.io.File(dir, "mag_$stamp.t_acc.i32").writeBytes(i32(acc))
+        java.io.File(dir, "mag_$stamp.t_raw.i32").writeBytes(i32(raw))
+        java.io.File(dir, "mag_$stamp.json").writeText(
+            "{\"w\":$width,\"h\":$height,\"ddt\":$okDdt,\"acc\":$okAcc,\"raw\":$okRaw," +
+                "\"ddt_bytes\":${ddt.length()},\"camera\":\"$cameraName\",\"type\":\"$cameraType\"}")
+        Log.i(TAG, "dumpDdt $stamp: ddt=$okDdt (${ddt.length()} B) acc=$okAcc raw=$okRaw")
+        okDdt
+    } ?: false
+
     /** Blocking variant for the smoke test. */
     fun awaitTemperatureData(timeoutMs: Long = 5000): IntArray? {
         val t0 = System.currentTimeMillis()

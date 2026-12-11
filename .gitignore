@@ -50,6 +50,7 @@ sr_train/checkpoints/
 !android2/app/src/main/assets/model/*.bin
 !android2/app/src/main/assets/model-lite/*.bin
 !android2/app/src/main/assets/model-medium/*.bin
+!android2/desktop/models/sr/*.bin
 
 # built / vendor APKs — never commit (vendor apps are proprietary)
 *.apk
