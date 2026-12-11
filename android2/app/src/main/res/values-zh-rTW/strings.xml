@@ -234,7 +234,7 @@
     <string name="n_using_builtin">已改用內建 SR 模型</string>
     <string name="n_sr_download_failed">SR 模型下載失敗：%1$s</string>
     <string name="n_sr_download_cancelled">已取消 SR 模型下載</string>
-    <string name="n_snapshot_saved">照片已存到 Pictures/MagViewer</string>
+    <string name="n_snapshot_saved">照片已存到 Pictures/LibreTherm</string>
     <string name="n_snapshot_failed">拍照失敗</string>
     <string name="n_snapshot_failed_msg">拍照失敗：%1$s</string>
     <string name="n_temp_file_failed">（溫度檔儲存失敗）</string>
@@ -256,10 +256,10 @@
         <item quantity="other">%1$d 筆樣本 · 縮放 ×%2$.2f</item>
     </plurals>
     <plurals name="n_video_saved">
-        <item quantity="other">影片已存到 Movies/MagViewer（%1$s，%2$d 幀）</item>
+        <item quantity="other">影片已存到 Movies/LibreTherm（%1$s，%2$d 幀）</item>
     </plurals>
     <plurals name="n_video_saved_geo">
-        <item quantity="other">影片已存到 Movies/MagViewer（%1$s，%2$d 幀，已加地理標記）</item>
+        <item quantity="other">影片已存到 Movies/LibreTherm（%1$s，%2$d 幀，已加地理標記）</item>
     </plurals>
     <plurals name="playback_info">
         <item quantity="other">%1$d×%2$d · %3$d 幀 · ε %4$.2f · %5$s</item>

@@ -16,12 +16,12 @@ object S {
 
     private fun t(en: String, tw: String, cn: String) = when (lang) { Lang.EN -> en; Lang.TW -> tw; Lang.CN -> cn }
 
-    val appName = "MagViewer Desktop"
+    val appName = "LibreTherm"
     val open = t("Open…", "開啟…", "打开…")
     val openTitle = t("Open a temperature recording", "開啟溫度錄影", "打开温度录像")
-    val noFile = t("Open a MagViewer temperature recording (.mgt) — Open… or Ctrl+O — or connect a camera.",
-                   "開啟 MagViewer 的溫度錄影（.mgt）— 按「開啟」或 Ctrl+O — 或接上熱像儀。",
-                   "打开 MagViewer 的温度录像（.mgt）— 按「打开」或 Ctrl+O — 或接上热像仪。")
+    val noFile = t("Open a LibreTherm temperature recording (.mgt) — Open… or Ctrl+O — or connect a camera.",
+                   "開啟 LibreTherm 的溫度錄影（.mgt）— 按「開啟」或 Ctrl+O — 或接上熱像儀。",
+                   "打开 LibreTherm 的温度录像（.mgt）— 按「打开」或 Ctrl+O — 或接上热像仪。")
     val palette = t("Palette", "色盤", "色盘")
     val gamma = t("Display γ", "顯示 γ", "显示 γ")
     val range = t("Range", "溫度範圍", "温度范围")

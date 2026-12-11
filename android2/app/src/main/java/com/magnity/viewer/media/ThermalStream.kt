@@ -53,7 +53,7 @@ object ThermalStream {
     fun frameStride(w: Int, h: Int) = 4 + w * h * 2
 
     /**
-     * Appends frames to a MediaStore entry in Download/MagViewer. Not thread-safe; the
+     * Appends frames to a MediaStore entry in Download/LibreTherm. Not thread-safe; the
      * caller (recorder path) already serialises on its own lock.
      */
     class Writer(
@@ -62,7 +62,7 @@ object ThermalStream {
     ) {
         /** The name MediaStore actually gave the file — it may normalise the one we
          *  asked for (an unknown extension can pick up a ".bin" tail). */
-        var displayName = "MagViewer_${stamp()}.$EXT"; private set
+        var displayName = "LibreTherm_${stamp()}.$EXT"; private set
         private val uri: Uri
         private val pfd: ParcelFileDescriptor
         private val channel: FileChannel
@@ -75,7 +75,7 @@ object ThermalStream {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
                 put(MediaStore.MediaColumns.MIME_TYPE, "application/octet-stream")
                 put(MediaStore.MediaColumns.RELATIVE_PATH,
-                    Environment.DIRECTORY_DOWNLOADS + "/MagViewer")
+                    Environment.DIRECTORY_DOWNLOADS + "/LibreTherm")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
             uri = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v)

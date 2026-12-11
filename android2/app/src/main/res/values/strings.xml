@@ -235,7 +235,7 @@
     <string name="n_using_builtin">Using the built-in SR model</string>
     <string name="n_sr_download_failed">SR model download failed: %1$s</string>
     <string name="n_sr_download_cancelled">SR model download cancelled</string>
-    <string name="n_snapshot_saved">Snapshot saved to Pictures/MagViewer</string>
+    <string name="n_snapshot_saved">Snapshot saved to Pictures/LibreTherm</string>
     <string name="n_snapshot_failed">Snapshot failed</string>
     <string name="n_snapshot_failed_msg">Snapshot failed: %1$s</string>
     <string name="n_temp_file_failed">(temperature file failed)</string>
@@ -260,12 +260,12 @@
         <item quantity="other">%1$d samples · zoom ×%2$.2f</item>
     </plurals>
     <plurals name="n_video_saved">
-        <item quantity="one">Video saved to Movies/MagViewer (%1$s, %2$d frame)</item>
-        <item quantity="other">Video saved to Movies/MagViewer (%1$s, %2$d frames)</item>
+        <item quantity="one">Video saved to Movies/LibreTherm (%1$s, %2$d frame)</item>
+        <item quantity="other">Video saved to Movies/LibreTherm (%1$s, %2$d frames)</item>
     </plurals>
     <plurals name="n_video_saved_geo">
-        <item quantity="one">Video saved to Movies/MagViewer (%1$s, %2$d frame, geo-tagged)</item>
-        <item quantity="other">Video saved to Movies/MagViewer (%1$s, %2$d frames, geo-tagged)</item>
+        <item quantity="one">Video saved to Movies/LibreTherm (%1$s, %2$d frame, geo-tagged)</item>
+        <item quantity="other">Video saved to Movies/LibreTherm (%1$s, %2$d frames, geo-tagged)</item>
     </plurals>
     <plurals name="playback_info">
         <item quantity="one">%1$d×%2$d · %3$d frame · ε %4$.2f · %5$s</item>

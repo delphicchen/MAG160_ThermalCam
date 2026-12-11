@@ -1,10 +1,12 @@
 <div align="center">
 
-# 🔥 MAG160 ThermalCam
+# 🔥 LibreTherm
 
 ### 开源的手机热成像程序，现在也有 Windows / Linux 电脑版——一个 App 支持多款热成像模组。
 
 [English](README.md) · [繁體中文](README.zh-TW.md) · **简体中文**
+
+*原名 **MAG160 ThermalCam** / **MagViewer**，旧链接仍会跳转到这里。*
 
 ![Android](https://img.shields.io/badge/Android-15%2B-3DDC84?logo=android&logoColor=white)
 ![Desktop](https://img.shields.io/badge/Desktop-Windows%20%7C%20Linux%20(preview)-0078D6)
@@ -21,7 +23,7 @@
 
 ## 🎯 目标
 
-**MAG160 ThermalCam** 的目标是成为**开源的手机热成像程序**，尽可能支持多款 USB 热成像
+**LibreTherm** 的目标是成为**开源的手机热成像程序**，尽可能支持多款 USB 热成像
 模组：把模组插上你现有的手机，打开同一个 App 就能测温——不论哪款模组，都有一样的色板、
 标记、超分辨率、录像与融合功能。
 
@@ -39,7 +41,7 @@
 
 每款模组的通信协议都不一样。有原厂的 **Android SDK** 或**协议文档**，就能很快加上支持；
 没有的话得先逆向分析，要多花很多倍的时间。如果你是模组厂商或经销商，或手上有某款模组的
-SDK、文档或可供测试的实机，欢迎[提 issue](https://github.com/delphicchen/MAG160_ThermalCam/issues) 联系——这是让更多模组得到支持最直接
+SDK、文档或可供测试的实机，欢迎[提 issue](https://github.com/delphicchen/LibreTherm/issues) 联系——这是让更多模组得到支持最直接
 的方式。
 
 ## 😤 缘起
@@ -74,7 +76,7 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 
 ## 🚀 开始使用
 
-1. **从 [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases) 下载 APK**（arm64；2.8 起 Android 10 及以上，2.7 需 Android 13 及以上），或自行编译：
+1. **从 [Releases](https://github.com/delphicchen/LibreTherm/releases) 下载 APK**（arm64；2.8 起 Android 10 及以上，2.7 需 Android 13 及以上），或自行编译：
    ```sh
    cd android2
    JAVA_HOME=/path/to/android-studio/jbr ./gradlew :app:assembleDebug
@@ -87,7 +89,7 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 
 ## 🖥️ 电脑版（Windows / Linux）— 预览
 
-**MagViewer Desktop** 把 App 搬到电脑上，画面处理和手机版用同一份代码。第一个预览版可以播放手机
+**LibreTherm Desktop** 把 App 搬到电脑上，画面处理和手机版用同一份代码。第一个预览版可以播放手机
 录的温度文件，也能接 UVC 热像仪看实时画面。
 
 | | |
@@ -96,13 +98,13 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 | 🌡️ **任意点读温度** | 最高 / 最低 / 中心标记，光标所在点的温度，点一下固定测点——读数一律来自原始温度。 |
 | 📷 **实时画面** | InfiRay Tiny1C / Tiny1B / Tiny2C 走系统自带的摄像头驱动（不用装驱动），可以录成 `.mgt`。**还没在实机上测过。** |
 
-**下载**：[desktop-v0.1.0](https://github.com/delphicchen/MAG160_ThermalCam/releases/tag/desktop-v0.1.0)，免安装、已内置 Java：
+**下载**：[desktop-v0.1.0](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.1.0)，免安装、已内置 Java：
 
-- **Windows 10 / 11（x64）**：`MagViewer-desktop-0.1.0-windows-x64.exe`——单个文件，双击即可打开。
-  首次启动会解压到 `%LOCALAPPDATA%\MagViewerDesktop`（约 85 MB，几秒钟），之后启动很快。
+- **Windows 10 / 11（x64）**：`LibreTherm-desktop-0.1.0-windows-x64.exe`——单个文件，双击即可打开。
+  首次启动会解压到 `%LOCALAPPDATA%\LibreTherm`（约 85 MB，几秒钟），之后启动很快。
   目前没有代码签名，SmartScreen 可能会拦：点 **更多信息 → 仍要运行**。另有免安装 `.zip`
-  （文件夹里的 `MagViewer.exe`）。
-- **Linux（x64）**：解开 `MagViewer-desktop-0.1.0-linux-x64.tar.gz`，运行 `MagViewer/bin/MagViewer`。
+  （文件夹里的 `LibreTherm.exe`）。
+- **Linux（x64）**：`LibreTherm-desktop-0.1.0-linux-amd64.deb`（Debian 12 及以上 / Ubuntu 22.04 及以上：`sudo apt install ./LibreTherm-desktop-0.1.0-linux-amd64.deb`，装好后在「图形」菜单里），或解开 `LibreTherm-desktop-0.1.0-linux-x64.tar.gz`，运行 `LibreTherm/bin/LibreTherm`。
 
 **接下来**：海康 TB-4117、MAG160（等 Magnity 的电脑版 SDK）、GPU 超分辨率、分析工具；高德 MobIR
 不在电脑版规划内。细节与编译方式见 [`android2/desktop/`](android2/desktop/README.md)。
@@ -124,7 +126,7 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 ## 🗒️ 版本记录
 
 完整说明与各版本 APK 都在
-[Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases)。
+[Releases](https://github.com/delphicchen/LibreTherm/releases)。
 
 ### 电脑版 0.1.0 — 2026-12-11（预览）
 - 第一个 Windows / Linux **电脑版**：播放 `.mgt` 温度文件，Tiny1C / Tiny1B / Tiny2C 实时画面与录像——

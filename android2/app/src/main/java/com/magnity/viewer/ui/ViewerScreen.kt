@@ -912,7 +912,7 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
         Modifier.fillMaxHeight().verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("MagViewer", color = ACCENT, fontSize = 15.sp)
+        Text("LibreTherm", color = ACCENT, fontSize = 15.sp)
 
         // language names are written in their own language, so each is findable from any;
         // before Android 13 the app follows the system language (no per-app setting)

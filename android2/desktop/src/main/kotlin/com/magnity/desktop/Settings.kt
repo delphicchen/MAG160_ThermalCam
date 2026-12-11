@@ -31,12 +31,12 @@ object Settings {
         get() = p.get("last_dir", null)
         set(v) { if (v == null) p.remove("last_dir") else p.put("last_dir", v) }
 
-    /** Where camera recordings go: the last folder used, else Videos/MagViewer (or ~/MagViewer). */
+    /** Where camera recordings go: the last folder used, else Videos/LibreTherm (or ~/LibreTherm). */
     var recordDir: String
         get() = p.get("record_dir", null) ?: run {
             val home = java.io.File(System.getProperty("user.home"))
             val videos = java.io.File(home, "Videos")
-            java.io.File(if (videos.isDirectory) videos else home, "MagViewer").path
+            java.io.File(if (videos.isDirectory) videos else home, "LibreTherm").path
         }
         set(v) = p.put("record_dir", v)
 

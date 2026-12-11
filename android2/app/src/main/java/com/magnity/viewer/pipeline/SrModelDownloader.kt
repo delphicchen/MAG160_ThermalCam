@@ -20,7 +20,7 @@ import java.util.concurrent.CancellationException
  * one can be offered. Blocking I/O — call off the main thread.
  */
 object SrModelDownloader {
-    const val BASE = "https://github.com/delphicchen/MAG160_ThermalCam/releases/download/sr-models/"
+    const val BASE = "https://github.com/delphicchen/LibreTherm/releases/download/sr-models/"
     /** A package's version 1 is the built-in weights renamed, which already run at any
      *  frame size — only a newer (retrained) version is worth offering. */
     const val BUILTIN_VERSION = 1
@@ -107,7 +107,7 @@ object SrModelDownloader {
         conn.connectTimeout = 15_000
         conn.readTimeout = 30_000
         conn.instanceFollowRedirects = true
-        conn.setRequestProperty("User-Agent", "MagViewer")
+        conn.setRequestProperty("User-Agent", "LibreTherm")
         val code = conn.responseCode
         if (code != HttpURLConnection.HTTP_OK) {
             conn.disconnect()

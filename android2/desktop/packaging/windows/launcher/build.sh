@@ -1,5 +1,5 @@
 #!/bin/sh
-# MagViewer.exe, the Windows launcher (launcher.c), with MinGW-w64 in Docker (../../../native/Dockerfile.mingw).
+# LibreTherm.exe, the Windows launcher (launcher.c), with MinGW-w64 in Docker (../../../native/Dockerfile.mingw).
 #   build.sh <out dir> <version, e.g. 0.1.0>
 set -e
 cd "$(dirname "$0")"
@@ -14,5 +14,5 @@ docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/src:ro" -v "$tmp:/gen:ro" -v "$
   x86_64-w64-mingw32-windres -I/gen -I/src /src/launcher.rc -O coff -o /out/launcher_res.o
   x86_64-w64-mingw32-gcc -O2 -Wall -municode -mwindows -static -s -I/src/third_party/miniz \
       -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES /src/launcher.c /src/third_party/miniz/miniz.c /out/launcher_res.o \
-      -o /out/MagViewer.exe
+      -o /out/LibreTherm.exe
   rm /out/launcher_res.o'

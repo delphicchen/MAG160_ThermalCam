@@ -1,10 +1,12 @@
 <div align="center">
 
-# 🔥 MAG160 ThermalCam
+# 🔥 LibreTherm
 
 ### An open-source thermal imaging app for Android phones, now also on Windows / Linux — one app for many thermal modules.
 
 **English** · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md)
+
+*Formerly **MAG160 ThermalCam** / **MagViewer**. Old links still lead here.*
 
 ![Android](https://img.shields.io/badge/Android-15%2B-3DDC84?logo=android&logoColor=white)
 ![Desktop](https://img.shields.io/badge/Desktop-Windows%20%7C%20Linux%20(preview)-0078D6)
@@ -21,7 +23,7 @@
 
 ## 🎯 Goal
 
-**MAG160 ThermalCam** aims to be an **open-source thermal imaging app for phones** that works
+**LibreTherm** aims to be an **open-source thermal imaging app for phones** that works
 with as many USB thermal camera modules as possible: plug a module into the phone you already
 own, open one app, measure — with the same palettes, markers, super-resolution, recording and
 fusion whichever module it is.
@@ -41,7 +43,7 @@ fusion whichever module it is.
 Every module speaks its own protocol. With the vendor's **Android SDK** or its **protocol
 documentation**, support for a module can be added quickly; without them it has to be
 reverse-engineered first, which takes far longer. If you make or sell a thermal module, or
-have its SDK, documentation or a unit to test with, please [open an issue](https://github.com/delphicchen/MAG160_ThermalCam/issues) —
+have its SDK, documentation or a unit to test with, please [open an issue](https://github.com/delphicchen/LibreTherm/issues) —
 it is the most direct way to get another module supported.
 
 ## 😤 How it started
@@ -57,7 +59,7 @@ SDK, and grew from there to other modules.
 |---|---|
 | 📱 **Works on Android 15+** | Runs where the factory MAG-Cx / MAG-Mx apps no longer do. |
 | 🌡️ **Real absolute temperature** | Straight from the factory SDK — fully corrected, no manual calibration. |
-| 📷 **Several modules, one app** | Magnity MAG160 / MAG-Mx, InfiRay **Tiny2C**, **Tiny1C** / **Tiny1B**, Guide **MobIR 2S** (256×192) and Hikvision **TB-4117** — plug one in and MagViewer recognises it. |
+| 📷 **Several modules, one app** | Magnity MAG160 / MAG-Mx, InfiRay **Tiny2C**, **Tiny1C** / **Tiny1B**, Guide **MobIR 2S** (256×192) and Hikvision **TB-4117** — plug one in and LibreTherm recognises it. |
 | 🎯 **MIN / MAX / CTR / SPOT / ROI markers** | Find the hottest and coldest point instantly, read the centre crosshair, switch SPOT on and tap for a spot or drag a box for its mean, plus a live colour bar and a smoothly tracking auto range. |
 | 🔍 **Detail enhancement (DDE)** | Optional commercial-camera look: local contrast and edges brought out, flat areas quieter — display only, readouts untouched. |
 | 🎞️ **Frame interpolation ×2** | Optional: an in-between frame from optical flow on the thermal field doubles the picture rate — display only; readouts, snapshots and recordings use real frames. |
@@ -77,7 +79,7 @@ SDK, and grew from there to other modules.
 
 ## 🚀 Get started
 
-1. **Download the APK** from [Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases) (arm64, Android 10+ from 2.8; 2.7 needs Android 13+), or build it yourself:
+1. **Download the APK** from [Releases](https://github.com/delphicchen/LibreTherm/releases) (arm64, Android 10+ from 2.8; 2.7 needs Android 13+), or build it yourself:
    ```sh
    cd android2
    JAVA_HOME=/path/to/android-studio/jbr ./gradlew :app:assembleDebug
@@ -90,7 +92,7 @@ SDK, and grew from there to other modules.
 
 ## 🖥️ Desktop app (Windows / Linux) — preview
 
-**MagViewer Desktop** brings the app to the PC, with the phone app's own picture code. This
+**LibreTherm Desktop** brings the app to the PC, with the phone app's own picture code. This
 first preview plays the phone's temperature recordings and shows UVC thermal cameras live.
 
 | | |
@@ -99,13 +101,13 @@ first preview plays the phone's temperature recordings and shows UVC thermal cam
 | 🌡️ **Read any point** | Max / min / centre markers, the temperature under the pointer, a click pins a spot — always from the recorded temperatures. |
 | 📷 **Live cameras** | InfiRay Tiny1C / Tiny1B / Tiny2C through the system's own camera driver (nothing to install), recorded to `.mgt`. **Not yet tested on real units.** |
 
-**Download** from [desktop-v0.1.0](https://github.com/delphicchen/MAG160_ThermalCam/releases/tag/desktop-v0.1.0) — nothing to install, Java included:
+**Download** from [desktop-v0.1.0](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.1.0) — nothing to install, Java included:
 
-- **Windows 10 / 11 (x64)**: `MagViewer-desktop-0.1.0-windows-x64.exe` — one file, double-click
-  it. The first start unpacks it (about 85 MB, a few seconds) to `%LOCALAPPDATA%\MagViewerDesktop`;
+- **Windows 10 / 11 (x64)**: `LibreTherm-desktop-0.1.0-windows-x64.exe` — one file, double-click
+  it. The first start unpacks it (about 85 MB, a few seconds) to `%LOCALAPPDATA%\LibreTherm`;
   later starts are quick. It is not code-signed yet, so SmartScreen may ask: **More info → Run
-  anyway**. A portable `.zip` (a folder with `MagViewer.exe`) is there too.
-- **Linux (x64)**: untar `MagViewer-desktop-0.1.0-linux-x64.tar.gz`, run `MagViewer/bin/MagViewer`.
+  anyway**. A portable `.zip` (a folder with `LibreTherm.exe`) is there too.
+- **Linux (x64)**: `LibreTherm-desktop-0.1.0-linux-amd64.deb` (Debian 12+ / Ubuntu 22.04+: `sudo apt install ./LibreTherm-desktop-0.1.0-linux-amd64.deb`, then LibreTherm is in the Graphics menu), or untar `LibreTherm-desktop-0.1.0-linux-x64.tar.gz` and run `LibreTherm/bin/LibreTherm`.
 
 **Next**: Hikvision TB-4117, MAG160 (waiting for Magnity's PC SDK), GPU super-resolution and
 analysis tools; Guide MobIR is not planned on the PC. Details and building:
@@ -130,10 +132,10 @@ analysis tools; Guide MobIR is not planned on the PC. Details and building:
 ## 🗒️ Changelog
 
 Full notes and the APK for each version are in
-[Releases](https://github.com/delphicchen/MAG160_ThermalCam/releases).
+[Releases](https://github.com/delphicchen/LibreTherm/releases).
 
 ### Desktop 0.1.0 — 2026-12-11 (preview)
-- First **MagViewer Desktop** for Windows and Linux: plays `.mgt` recordings and shows / records
+- First **LibreTherm Desktop** for Windows and Linux: plays `.mgt` recordings and shows / records
   Tiny1C / Tiny1B / Tiny2C live — see [Desktop app](#️-desktop-app-windows--linux--preview).
 
 ### 2.16.1 — 2026-12-11

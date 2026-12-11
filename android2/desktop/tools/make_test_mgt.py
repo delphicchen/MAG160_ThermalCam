@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A synthetic temperature recording (.mgt, the phone's format — media/ThermalStream.kt) for
-trying MagViewer Desktop without a camera or a phone file: a warm blob circling over a
+trying LibreTherm Desktop without a camera or a phone file: a warm blob circling over a
 gradient, sensor-like noise, 25 fps.
 
   python3 tools/make_test_mgt.py out.mgt [seconds]

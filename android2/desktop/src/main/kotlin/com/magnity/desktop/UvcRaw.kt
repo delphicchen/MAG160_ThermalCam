@@ -30,7 +30,7 @@ object UvcRaw {
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes).take(6).joinToString("") { "%02x".format(it) }
         val home = System.getenv("LOCALAPPDATA")?.let(::File)
             ?: File(System.getProperty("user.home"), ".cache")
-        val f = File(home, "MagViewerDesktop/native/$hash/$name")
+        val f = File(home, "LibreTherm/native/$hash/$name")
         if (!f.isFile || f.length() != bytes.size.toLong()) {
             f.parentFile.mkdirs()
             val tmp = File(f.parentFile, "$name.tmp")
