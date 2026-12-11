@@ -167,6 +167,12 @@ Full notes and the APK for each version are in
 - First **LibreTherm Desktop** for Windows and Linux: plays `.mgt` recordings and shows / records
   Tiny1C / Tiny1B / Tiny2C live — see [Desktop app](#️-desktop-app-windows--linux--preview).
 
+### 2.17.1 — 2026-12-11
+- **Hikvision TB-4117: "Run stream test" no longer drops a working stream** — after its stream
+  mode changes, the camera can send nothing for a while (about 40 s on a realme GT5). A test that
+  found nothing usable because of that fell back to temperature snapshots at about 3 fps; it now
+  goes back to the stream that ran before the test (issue #4).
+
 ### 2.17 — 2026-12-11
 - **Now called LibreTherm** (formerly MagViewer / MAG160 ThermalCam), with a new icon. Same app id
   and signing key: installs over 2.16.1, settings and calibration stay.
