@@ -103,13 +103,13 @@ Magnity **MAG-Mx / MAG-Cx** USB 熱像儀（VID `0x833C`）硬體很好，但原
 | 🌐 **介面** | 上方工具列放常用功能，側欄分「顯示／量測／畫質／設定」四頁、可以收起；畫面隨視窗縮放（可選保持比例或填滿）；介面語言可選繁中、簡中、English 或跟隨系統。 |
 | 🔄 **旋轉、鏡像、AUTO γ** | 畫面轉 90° / 180° / 270°、左右鏡像，錄影檔和每台熱像儀各自記住，錄影照畫面方向存（和手機一樣）；AUTO γ 讓 γ 跟著場景。 |
 
-**下載**：[desktop-v0.2.0](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.2.0)，免安裝、已內附 Java：
+**下載**：[desktop-v0.3.0](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.0)，免安裝、已內附 Java：
 
-- **Windows 10 / 11（x64）**：`LibreTherm-desktop-0.2.0-windows-x64.exe`——單一檔案，雙擊就能開。
+- **Windows 10 / 11（x64）**：`LibreTherm-desktop-0.3.0-windows-x64.exe`——單一檔案，雙擊就能開。
   第一次啟動會解壓到 `%LOCALAPPDATA%\LibreTherm`（約 85 MB，幾秒鐘），之後啟動很快。
   目前沒有程式碼簽章，SmartScreen 可能會擋：按 **其他資訊 → 仍要執行**。另有免安裝 `.zip`
   （資料夾裡的 `LibreTherm.exe`）。
-- **Linux（x64）**：`LibreTherm-desktop-0.2.0-linux-amd64.deb`（Debian 12 以上 / Ubuntu 22.04 以上：`sudo apt install ./LibreTherm-desktop-0.2.0-linux-amd64.deb`，裝好後在「圖形」選單裡），或解開 `LibreTherm-desktop-0.2.0-linux-x64.tar.gz`，執行 `LibreTherm/bin/LibreTherm`。
+- **Linux（x64）**：`LibreTherm-desktop-0.3.0-linux-amd64.deb`（Debian 12 以上 / Ubuntu 22.04 以上：`sudo apt install ./LibreTherm-desktop-0.3.0-linux-amd64.deb`，裝好後在「圖形」選單裡），或解開 `LibreTherm-desktop-0.3.0-linux-x64.tar.gz`，執行 `LibreTherm/bin/LibreTherm`。
 
 **接下來**：實機測試（Tiny、HIK、Windows）、可見光融合；高德 MobIR 不在電腦版規劃內。細節與編譯方式見 [`android2/desktop/`](android2/desktop/README.md)。
 
@@ -132,6 +132,17 @@ Magnity **MAG-Mx / MAG-Cx** USB 熱像儀（VID `0x833C`）硬體很好，但原
 完整說明與各版本 APK 都在
 [Releases](https://github.com/delphicchen/LibreTherm/releases)。
 
+### 電腦版 0.3.0 — 2026-12-11（預覽）
+- **版面簡化**：常用功能在上方工具列；讀數（最高／最低／中心／測點／游標／各框）就在畫面正下方；
+  側欄分「顯示／量測／畫質／設定」四頁、可以收起；狀態列顯示相機幀率和實際顯示幀率。畫面隨視窗
+  縮放（保持比例或填滿），視窗大小會記住。
+- **語言**：繁體中文、简体中文、English 或跟隨系統，在「設定」頁切換。
+- **更流暢**：AI 超解析「自動」會先量這台電腦的速度，挑跟得上相機的最清晰模型（v7 / v6 / v6 中型 /
+  v6 輕量）和較快的裝置；補幀 ×2 改在自己的執行緒上跑，顯示幀率真的加倍（i5-8250U 筆電用內顯接
+  MAG160：相機 15 fps，畫面每秒 32 張）。
+- **旋轉／鏡像**和 **AUTO γ**，和手機一樣；`.mgt` 讀寫改和手機版共用同一份程式。
+- **海康 TB-4117**：同 Android 2.17 的串流修正。
+
 ### 電腦版 0.2.0 — 2026-12-11（預覽）
 - **MAG160 上電腦**：手機用的原廠 SDK（arm64）在輔助程式裡用模擬器（Dynarmic）執行；第一次指定
   `libcoresdk.so` 或手機 APK 即可。只用 SDK 的讀取功能，不會寫入相機。Linux 已實機測試（15 fps、
@@ -145,6 +156,16 @@ Magnity **MAG-Mx / MAG-Cx** USB 熱像儀（VID `0x833C`）硬體很好，但原
 ### 電腦版 0.1.0 — 2026-12-11（預覽）
 - 第一個 Windows / Linux **電腦版**：播放 `.mgt` 溫度檔，Tiny1C / Tiny1B / Tiny2C 即時影像與錄影——
   見[電腦版](#️-電腦版windows--linux-預覽)。
+
+### 2.17 — 2026-12-11
+- **改名 LibreTherm**（原名 MagViewer / MAG160 ThermalCam），換了新圖示。App ID 和簽章不變：可以直接
+  覆蓋安裝 2.16.1，設定和校正都會保留。
+- **海康 TB-4117：25 fps 溫度串流會自己恢復**——2.0 韌體剛插上的幾秒內不回應任何指令。以前 App 這時
+  讀不到東西，就把測試找到的溫度串流忘掉、重跑 1 分鐘測試，或停在約 2 fps 的溫度快照。現在會等相機
+  回應（最多 10 秒），連同串流的原始設定一起記住，並給串流 6 秒啟動（issue #4）。
+- **和電腦版共用程式**：`.mgt` 讀寫、自動範圍平滑、AUTO γ 和旋轉，手機和電腦現在是同一份程式，
+  錄影檔保證互通。
+- **MAG160**：「存融合除錯資料」會一併存下相機原廠 `.ddt` 格式的原始幀，用來比對電腦版的 MAG160。
 
 ### 2.16.1 — 2026-12-11
 - **AI 對齊：近距離不再算出錯的距離** — 對齊網路的結果要夠有把握才會移動疊圖（信心 0.4 才鎖定、低於 0.2 才放開；2.16 只要高於 0.05 就採用）。以前近拍時，信心很低的誤判會把距離一路推到最近的 0.4 m；現在比對不到時，疊圖停在對焦距離（讀數後面沒有 `AI`）。橫跨視差方向的修正改成隨距離變大，不再有固定上限，比對不到時也會慢慢歸零。近距離準不準仍取決於校正：請在 0.5 m、2 m 和遠處都校正。

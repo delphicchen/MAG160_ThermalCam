@@ -106,13 +106,13 @@ the phone's temperature recordings and shows thermal cameras live.
 | 🌐 **Layout** | The common controls in a toolbar; the side panel's four pages (Display / Measure / Quality / Settings) fold away; the picture follows the window (kept in proportion or stretched); English, 繁體中文, 简体中文 or the system's language. |
 | 🔄 **Rotate, mirror, AUTO γ** | Turn the picture 90° / 180° / 270° or mirror it, remembered for recordings and per camera; recordings are saved turned as shown (as the phone does). AUTO γ makes γ follow the scene. |
 
-**Download** from [desktop-v0.2.0](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.2.0) — nothing to install, Java included:
+**Download** from [desktop-v0.3.0](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.0) — nothing to install, Java included:
 
-- **Windows 10 / 11 (x64)**: `LibreTherm-desktop-0.2.0-windows-x64.exe` — one file, double-click
+- **Windows 10 / 11 (x64)**: `LibreTherm-desktop-0.3.0-windows-x64.exe` — one file, double-click
   it. The first start unpacks it (about 85 MB, a few seconds) to `%LOCALAPPDATA%\LibreTherm`;
   later starts are quick. It is not code-signed yet, so SmartScreen may ask: **More info → Run
   anyway**. A portable `.zip` (a folder with `LibreTherm.exe`) is there too.
-- **Linux (x64)**: `LibreTherm-desktop-0.2.0-linux-amd64.deb` (Debian 12+ / Ubuntu 22.04+: `sudo apt install ./LibreTherm-desktop-0.2.0-linux-amd64.deb`, then LibreTherm is in the Graphics menu), or untar `LibreTherm-desktop-0.2.0-linux-x64.tar.gz` and run `LibreTherm/bin/LibreTherm`.
+- **Linux (x64)**: `LibreTherm-desktop-0.3.0-linux-amd64.deb` (Debian 12+ / Ubuntu 22.04+: `sudo apt install ./LibreTherm-desktop-0.3.0-linux-amd64.deb`, then LibreTherm is in the Graphics menu), or untar `LibreTherm-desktop-0.3.0-linux-x64.tar.gz` and run `LibreTherm/bin/LibreTherm`.
 
 **Next**: tests on real units (Tiny, HIK, Windows), visible-light fusion; Guide MobIR is not
 planned on the PC. Details and building:
@@ -139,6 +139,19 @@ planned on the PC. Details and building:
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/LibreTherm/releases).
 
+### Desktop 0.3.0 — 2026-12-11 (preview)
+- **Simpler layout**: the common controls in a toolbar, the readouts (max / min / centre / spot /
+  pointer / boxes) right under the picture, a side panel in four pages (Display / Measure /
+  Quality / Settings) that folds away, a status bar with the camera's rate and the pictures
+  shown. The picture follows the window, in proportion or stretched; the window size is kept.
+- **Languages**: English, 繁體中文, 简体中文 or the system's, switched under Settings.
+- **Smoother**: Thermal SR **Auto** times this computer once and takes the sharpest model that
+  keeps up with the camera (v7 / v6 / v6 medium / v6 lite) on the faster device; frame
+  interpolation ×2 runs on its own thread and now doubles the pictures shown (MAG160 on an
+  i5-8250U laptop with its integrated GPU: 15 fps from the camera, 32 pictures a second).
+- **Rotate / mirror** and **AUTO γ**, as on the phone; the `.mgt` code is now shared with the phone app.
+- **Hikvision TB-4117**: the stream fix of Android 2.17.
+
 ### Desktop 0.2.0 — 2026-12-11 (preview)
 - **MAG160 on the PC**: the phone's factory SDK (arm64) runs in an emulator (Dynarmic) in a helper
   process; point LibreTherm to `libcoresdk.so` or the phone APK once. Read-only use of the SDK —
@@ -153,6 +166,19 @@ Full notes and the APK for each version are in
 ### Desktop 0.1.0 — 2026-12-11 (preview)
 - First **LibreTherm Desktop** for Windows and Linux: plays `.mgt` recordings and shows / records
   Tiny1C / Tiny1B / Tiny2C live — see [Desktop app](#️-desktop-app-windows--linux--preview).
+
+### 2.17 — 2026-12-11
+- **Now called LibreTherm** (formerly MagViewer / MAG160 ThermalCam), with a new icon. Same app id
+  and signing key: installs over 2.16.1, settings and calibration stay.
+- **Hikvision TB-4117: the 25 fps temperature stream comes back by itself** — for a few seconds
+  after it is plugged in, 2.0 firmware answers no commands. The app read nothing then, forgot the
+  temperature stream its test had found and ran the one-minute test again, or stayed on
+  temperature snapshots at about 2 fps. It now waits up to 10 s for the camera to answer, keeps
+  the stream's original setting with it, and gives the stream 6 s to start (issue #4).
+- **Shared with LibreTherm Desktop**: the `.mgt` reader and writer, the auto-range glide, AUTO γ
+  and rotation are now one code base for phone and PC, so recordings stay interchangeable.
+- **MAG160**: *Save fusion debug data* also saves the camera's raw frame in the factory `.ddt`
+  format, for checking the desktop app's MAG160 bridge.
 
 ### 2.16.1 — 2026-12-11
 - **AI align: no more wrong distances close up** — the alignment net's answers now have to be confident before they move the overlay (a lock from 0.4, held down to 0.2; 2.16 took anything above 0.05). Close up, weak false matches used to drive the distance to the 0.4 m limit; now, when nothing matches, the overlay stays at the lens-focus distance (no `AI` after the reading). The correction across the parallax line now grows with nearness instead of stopping at a fixed limit, and fades away while nothing matches. Close-range accuracy still depends on the calibration: calibrate at 0.5 m and 2 m as well as far away.
