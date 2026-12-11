@@ -102,9 +102,11 @@ tasks.register<Tar>("linuxTarGz") {
 }
 
 /**
- * Linux: the .deb (packageDeb, jpackage) with its dependencies opened up for older releases —
- * built here on Debian 13 it names the 64-bit-time libraries (libasound2t64, libpng16-16t64),
- * which Debian 12 / Ubuntu 22.04 call libasound2 / libpng16-16; either now satisfies it.
+ * Linux: the .deb (packageDeb, jpackage), made to install anywhere:
+ * - built here on Debian 13 it names the 64-bit-time libraries (libasound2t64, libpng16-16t64),
+ *   which Debian 12 / Ubuntu 22.04 call libasound2 / libpng16-16; either now satisfies it;
+ * - its scripts ran xdg-desktop-menu, which fails (and leaves the package half installed) where
+ *   there is no menu folder yet: the menu entry is a plain file of the package instead.
  */
 tasks.register<Exec>("linuxDeb") {
     dependsOn("packageDeb")
@@ -115,7 +117,11 @@ tasks.register<Exec>("linuxDeb") {
         set -e
         deb=$(ls build/compose/binaries/main/deb/*.deb)
         rm -rf "$1"; dpkg-deb -R "${'$'}deb" "$1"
-        sed -i -E '/^Depends:/ s/(lib[a-z0-9.-]+)t64([,]|${'$'})/\1t64 | \1\2/g' "$1/DEBIAN/control"
+        sed -i -E '/^Depends:/ s/(lib[a-z0-9.-]+)t64([,]|${'$'})/\1t64 | \1\2/g; /^Depends:/ s/, xdg-utils//' "$1/DEBIAN/control"
+        sed -i '/xdg-desktop-menu/d' "$1/DEBIAN/postinst" "$1/DEBIAN/prerm"
+        mkdir -p "$1/usr/share/applications"
+        sed 's/^Exec=.*/& %f/' "$1/opt/magviewer/lib/magviewer-MagViewer.desktop" > "$1/usr/share/applications/magviewer.desktop"
+        chmod -R go-w "$1/usr"
         dpkg-deb --root-owner-group -Zxz --build "$1" "$2" > /dev/null
         rm -rf "$1"
     """.trimIndent(), "sh", tmp.path, out.path)
