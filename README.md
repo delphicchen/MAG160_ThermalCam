@@ -32,10 +32,10 @@ fusion whichever module it is.
 
 | Module | Resolution | Android | PC (preview) |
 |---|---|---|---|
-| Magnity **MAG160 / MAG-Mx / MAG-Cx** | 160×120 | ✅ Supported (factory SDK) | ⏳ Planned — needs Magnity's PC SDK |
+| Magnity **MAG160 / MAG-Mx / MAG-Cx** | 160×120 | ✅ Supported (factory SDK) | 🧪 The phone's factory SDK run in an emulator — streams on Linux (15 fps, FFC); you point it to `libcoresdk.so` or the APK; Windows needs WinUSB (Zadig) |
 | InfiRay **Tiny2C** (AC020) | 256×192 | ✅ Supported (vendor AC020 SDK) | 🧪 Live view, untested on a unit |
 | InfiRay **Tiny1C** / **Tiny1B** (USB) | 256×192 | ✅ Supported (2.9, vendor IRUVC SDK) | 🧪 Live view, untested on a unit |
-| Hikvision **TB-4117-3/S** (USB) | 160×120 | ✅ Supported (2.9) — ~23 fps on newer firmware, ~3 fps on older V5.x | ⏳ Next |
+| Hikvision **TB-4117-3/S** (USB) | 160×120 | ✅ Supported (2.9) — ~23 fps on newer firmware, ~3 fps on older V5.x | 🧪 The phone's own code over libusb, untested on a unit; Windows needs WinUSB (Zadig) |
 | Guide Sensmart **MobIR 2S** / **2T** (USB) | 256×192 | 🧪 Experimental — picture works on a 2S; no focus control (vendor ZM11A SDK) | — Not planned |
 
 ## 🤝 Help add more modules
@@ -92,25 +92,28 @@ SDK, and grew from there to other modules.
 
 ## 🖥️ Desktop app (Windows / Linux) — preview
 
-**LibreTherm Desktop** brings the app to the PC, with the phone app's own picture code. This
-first preview plays the phone's temperature recordings and shows UVC thermal cameras live.
+**LibreTherm Desktop** brings the app to the PC, with the phone app's own picture code: it plays
+the phone's temperature recordings and shows thermal cameras live.
 
 | | |
 |---|---|
 | 🎞️ **Play `.mgt` recordings** | The temperature files the phone saves next to a snapshot or recording: play, step, scrub at 0.25–4×, with the phone's palettes, display γ, auto or fixed range, temporal denoise and DDE. |
 | 🌡️ **Read any point** | Max / min / centre markers, the temperature under the pointer, a click pins a spot — always from the recorded temperatures. |
-| 📷 **Live cameras** | InfiRay Tiny1C / Tiny1B / Tiny2C through the system's own camera driver (nothing to install), recorded to `.mgt`. **Not yet tested on real units.** |
+| 📷 **Live cameras** | InfiRay Tiny1C / Tiny1B / Tiny2C through the system's own camera driver (nothing to install); the MAG160 through its factory SDK run in an emulator (you supply the SDK file — LibreTherm does not ship it); the HIK 4117 with the phone's own protocol code. Recorded to `.mgt`. **Tiny and HIK not yet tested on real units.** |
+| 🧠 **Thermal SR on the GPU** | The phone's super-resolution models — v6, or the sharper v7 for a discrete GPU — on Intel / AMD / NVIDIA through Vulkan, or on the CPU; **Auto** picks the faster. Frame interpolation ×2 for smoother motion. |
+| 📐 **Analysis** | Spot, up to 8 boxes (mean / max / min), a profile line with its curve, the histogram; snapshot (PNG + one-frame `.mgt`, Ctrl+S); CSV of a frame's temperatures or of every frame's readouts. |
+| 🎯 **Emissivity** | Set ε and the reflected temperature; converted on the PC (8–14 µm band radiance), nothing written to the camera. |
 
-**Download** from [desktop-v0.1.0](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.1.0) — nothing to install, Java included:
+**Download** from [desktop-v0.2.0](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.2.0) — nothing to install, Java included:
 
-- **Windows 10 / 11 (x64)**: `LibreTherm-desktop-0.1.0-windows-x64.exe` — one file, double-click
+- **Windows 10 / 11 (x64)**: `LibreTherm-desktop-0.2.0-windows-x64.exe` — one file, double-click
   it. The first start unpacks it (about 85 MB, a few seconds) to `%LOCALAPPDATA%\LibreTherm`;
   later starts are quick. It is not code-signed yet, so SmartScreen may ask: **More info → Run
   anyway**. A portable `.zip` (a folder with `LibreTherm.exe`) is there too.
-- **Linux (x64)**: `LibreTherm-desktop-0.1.0-linux-amd64.deb` (Debian 12+ / Ubuntu 22.04+: `sudo apt install ./LibreTherm-desktop-0.1.0-linux-amd64.deb`, then LibreTherm is in the Graphics menu), or untar `LibreTherm-desktop-0.1.0-linux-x64.tar.gz` and run `LibreTherm/bin/LibreTherm`.
+- **Linux (x64)**: `LibreTherm-desktop-0.2.0-linux-amd64.deb` (Debian 12+ / Ubuntu 22.04+: `sudo apt install ./LibreTherm-desktop-0.2.0-linux-amd64.deb`, then LibreTherm is in the Graphics menu), or untar `LibreTherm-desktop-0.2.0-linux-x64.tar.gz` and run `LibreTherm/bin/LibreTherm`.
 
-**Next**: Hikvision TB-4117, MAG160 (waiting for Magnity's PC SDK), GPU super-resolution and
-analysis tools; Guide MobIR is not planned on the PC. Details and building:
+**Next**: tests on real units (Tiny, HIK, Windows), visible-light fusion; Guide MobIR is not
+planned on the PC. Details and building:
 [`android2/desktop/`](android2/desktop/README.md).
 
 ## 🧰 Also in this repository
@@ -133,6 +136,17 @@ analysis tools; Guide MobIR is not planned on the PC. Details and building:
 
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/LibreTherm/releases).
+
+### Desktop 0.2.0 — 2026-12-11 (preview)
+- **MAG160 on the PC**: the phone's factory SDK (arm64) runs in an emulator (Dynarmic) in a helper
+  process; point LibreTherm to `libcoresdk.so` or the phone APK once. Read-only use of the SDK —
+  nothing is written to the camera. Linux tested on a unit (15 fps, FFC); Windows needs the
+  WinUSB driver (Zadig).
+- **Hikvision TB-4117**: the phone app's own protocol code over libusb (untested on a unit).
+- **Thermal SR** v6 / v7 on the GPU (Vulkan: Intel, AMD, NVIDIA) or the CPU; **frame interpolation ×2**.
+- **Analysis**: boxes, profile line, histogram, snapshot (Ctrl+S), CSV export.
+- **Emissivity** and reflected temperature, converted on the PC.
+- The .deb's udev rule now covers the MAG160 and the HIK 4117.
 
 ### Desktop 0.1.0 — 2026-12-11 (preview)
 - First **LibreTherm Desktop** for Windows and Linux: plays `.mgt` recordings and shows / records

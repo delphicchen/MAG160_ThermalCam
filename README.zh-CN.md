@@ -31,10 +31,10 @@
 
 | 模组 | 分辨率 | Android | 电脑版（预览） |
 |---|---|---|---|
-| Magnity **MAG160 / MAG-Mx / MAG-Cx** | 160×120 | ✅ 支持（原厂 SDK） | ⏳ 规划中 — 需要 Magnity 电脑版 SDK |
+| Magnity **MAG160 / MAG-Mx / MAG-Cx** | 160×120 | ✅ 支持（原厂 SDK） | 🧪 用模拟器运行手机的原厂 SDK — Linux 实测可串流（15 fps、FFC）；需自备 `libcoresdk.so` 或 APK；Windows 要 WinUSB（Zadig） |
 | InfiRay **Tiny2C**（AC020） | 256×192 | ✅ 支持（原厂 AC020 SDK） | 🧪 实时画面，尚未实机测试 |
 | InfiRay **Tiny1C** / **Tiny1B**（USB） | 256×192 | ✅ 支持（2.9，原厂 IRUVC SDK） | 🧪 实时画面，尚未实机测试 |
-| 海康 **TB-4117-3/S**（USB） | 160×120 | ✅ 支持（2.9）— 新版固件约 23 fps，旧版 V5.x 约 3 fps | ⏳ 下一个 |
+| 海康 **TB-4117-3/S**（USB） | 160×120 | ✅ 支持（2.9）— 新版固件约 23 fps，旧版 V5.x 约 3 fps | 🧪 沿用手机版协议（libusb），尚未实机测试；Windows 要 WinUSB（Zadig） |
 | 高德智感 **MobIR 2S** / **2T**（USB） | 256×192 | 🧪 实验性 — 2S 实机可出图；不控制对焦（原厂 ZM11A SDK） | — 不支持 |
 
 ## 🤝 一起支持更多模组
@@ -89,25 +89,27 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 
 ## 🖥️ 电脑版（Windows / Linux）— 预览
 
-**LibreTherm Desktop** 把 App 搬到电脑上，画面处理和手机版用同一份代码。第一个预览版可以播放手机
-录的温度文件，也能接 UVC 热像仪看实时画面。
+**LibreTherm Desktop** 把 App 搬到电脑上，画面处理和手机版用同一份代码：可以播放手机录的温度文件，
+也能接热像仪看实时画面。
 
 | | |
 |---|---|
 | 🎞️ **播放 `.mgt` 温度文件** | 手机拍照或录像时一起保存的温度文件：播放、逐帧、拖动、0.25–4 倍速，色板、显示 γ、自动或手动范围、时域降噪、DDE 都和手机一样。 |
 | 🌡️ **任意点读温度** | 最高 / 最低 / 中心标记，光标所在点的温度，点一下固定测点——读数一律来自原始温度。 |
-| 📷 **实时画面** | InfiRay Tiny1C / Tiny1B / Tiny2C 走系统自带的摄像头驱动（不用装驱动），可以录成 `.mgt`。**还没在实机上测过。** |
+| 📷 **实时画面** | InfiRay Tiny1C / Tiny1B / Tiny2C 走系统自带的摄像头驱动（不用装驱动）；MAG160 用模拟器运行原厂 SDK（SDK 文件要自备，LibreTherm 不附带）；HIK 4117 沿用手机版协议。都可以录成 `.mgt`。**Tiny 和 HIK 还没在实机上测过。** |
+| 🧠 **GPU 超分辨率** | 手机版的超分辨率模型——v6，或更清晰、适合独显的 v7——通过 Vulkan 运行在 Intel / AMD / NVIDIA 显卡，或运行在 CPU；「自动」会选快的那个。另有补帧 ×2，动作更顺。 |
+| 📐 **分析工具** | 测点、最多 8 个框（平均 / 最高 / 最低）、剖面线和曲线、直方图；拍照（PNG + 单帧 `.mgt`，Ctrl+S）；导出单帧温度或整段录像读数的 CSV。 |
+| 🎯 **发射率** | 设置 ε 和反射温度，在电脑上换算（8–14 µm 波段辐射），不写入热像仪。 |
 
-**下载**：[desktop-v0.1.0](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.1.0)，免安装、已内置 Java：
+**下载**：[desktop-v0.2.0](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.2.0)，免安装、已内置 Java：
 
-- **Windows 10 / 11（x64）**：`LibreTherm-desktop-0.1.0-windows-x64.exe`——单个文件，双击即可打开。
+- **Windows 10 / 11（x64）**：`LibreTherm-desktop-0.2.0-windows-x64.exe`——单个文件，双击即可打开。
   首次启动会解压到 `%LOCALAPPDATA%\LibreTherm`（约 85 MB，几秒钟），之后启动很快。
   目前没有代码签名，SmartScreen 可能会拦：点 **更多信息 → 仍要运行**。另有免安装 `.zip`
   （文件夹里的 `LibreTherm.exe`）。
-- **Linux（x64）**：`LibreTherm-desktop-0.1.0-linux-amd64.deb`（Debian 12 及以上 / Ubuntu 22.04 及以上：`sudo apt install ./LibreTherm-desktop-0.1.0-linux-amd64.deb`，装好后在「图形」菜单里），或解开 `LibreTherm-desktop-0.1.0-linux-x64.tar.gz`，运行 `LibreTherm/bin/LibreTherm`。
+- **Linux（x64）**：`LibreTherm-desktop-0.2.0-linux-amd64.deb`（Debian 12 及以上 / Ubuntu 22.04 及以上：`sudo apt install ./LibreTherm-desktop-0.2.0-linux-amd64.deb`，装好后在「图形」菜单里），或解开 `LibreTherm-desktop-0.2.0-linux-x64.tar.gz`，运行 `LibreTherm/bin/LibreTherm`。
 
-**接下来**：海康 TB-4117、MAG160（等 Magnity 的电脑版 SDK）、GPU 超分辨率、分析工具；高德 MobIR
-不在电脑版规划内。细节与编译方式见 [`android2/desktop/`](android2/desktop/README.md)。
+**接下来**：实机测试（Tiny、HIK、Windows）、可见光融合；高德 MobIR 不在电脑版规划内。细节与编译方式见 [`android2/desktop/`](android2/desktop/README.md)。
 
 ## 🧰 本项目还包含
 
@@ -127,6 +129,16 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 
 完整说明与各版本 APK 都在
 [Releases](https://github.com/delphicchen/LibreTherm/releases)。
+
+### 电脑版 0.2.0 — 2026-12-11（预览）
+- **MAG160 上电脑**：手机用的原厂 SDK（arm64）在辅助程序里用模拟器（Dynarmic）运行；第一次指定
+  `libcoresdk.so` 或手机 APK 即可。只用 SDK 的读取功能，不会写入相机。Linux 已实机测试（15 fps、
+  FFC）；Windows 要先用 Zadig 换成 WinUSB 驱动。
+- **海康 TB-4117**：沿用手机版的协议代码，底层改用 libusb（尚未实机测试）。
+- **AI 超分辨率** v6 / v7 运行在 GPU（Vulkan：Intel、AMD、NVIDIA）或 CPU；**补帧 ×2**。
+- **分析工具**：框、剖面线、直方图、拍照（Ctrl+S）、CSV 导出。
+- **发射率**和反射温度，在电脑上换算。
+- `.deb` 的 udev 规则加入 MAG160 和 HIK 4117。
 
 ### 电脑版 0.1.0 — 2026-12-11（预览）
 - 第一个 Windows / Linux **电脑版**：播放 `.mgt` 温度文件，Tiny1C / Tiny1B / Tiny2C 实时画面与录像——
