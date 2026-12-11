@@ -174,3 +174,15 @@ android2/
 - **圖示**：使用者給的兩張 2048 px 原圖放 `art/`，`art/make_icons.py` 產生手機 adaptive icon 前景（方框內部，
   外圍用擬合的底色漸層補滿）和電腦版 `icon.png` / `LibreTherm.ico`（整個圓角方框，外面透明）。
 - 側欄新區塊沒截到圖（測試環境捲不到那裡），要使用者在視窗裡看。
+
+### S1 第一步（2026-12-11）：手機和電腦共用的純 Kotlin 部分
+
+- `media/MgtFormat.kt`：`.mgt` 的格式、讀（`Reader`）、寫（`Sink`），只用 FileChannel。手機的 `ThermalStream` 只剩
+  MediaStore / SAF 的部分；電腦的 `MgtFile` / `MgtWriter` 只剩開檔。
+- `pipeline/AutoDisplay.kt`：`RangeGlide`（自動範圍 0.4 s 平滑，手機傳入目前顯示的範圍當起點，行為不變）、
+  `AutoGamma`（手機原本的 `updateAutoGamma`）。
+- `ImageOps.orient` / `orientedSize`：手機原本的 `orient`。
+- 電腦版因此多了手機即時畫面的範圍平滑（回放仍是每幀自己的範圍，和手機回放一樣）。
+- 驗證：手機 `compileDebugKotlin`、`assembleDebug` 通過；電腦版 `--export-test` 三種方向的 CSV、補幀 PNG、AUTO γ 拍照
+  和抽出前逐位元組相同，單幀 .mgt 只差存檔當下的時間戳；錄影 90°+鏡像逐點正確。手機要實機回歸（2.17-test2）。
+- 第二步（還沒做）：整條處理順序（降噪 → 範圍 → DDE → γ → 超分歷史）抽成共用類別，手機的執行緒、NPU、融合不動。

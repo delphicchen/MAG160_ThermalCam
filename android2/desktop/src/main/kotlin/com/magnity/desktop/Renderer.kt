@@ -3,10 +3,9 @@ package com.magnity.desktop
 import com.magnity.viewer.pipeline.DetailEnhance
 import com.magnity.viewer.pipeline.ImageOps
 import com.magnity.viewer.pipeline.Palettes
+import com.magnity.viewer.pipeline.AutoGamma
+import com.magnity.viewer.pipeline.RangeGlide
 import com.magnity.viewer.pipeline.TemporalDenoise
-import kotlin.math.exp
-import kotlin.math.ln
-import kotlin.math.roundToInt
 
 /** How a frame is drawn (the phone's names: Palettes, display γ, auto range, Denoise, DDE). */
 data class Look(
@@ -95,10 +94,12 @@ class Renderer {
 
     /** The orientation the filters' history was built in: another one starts them over. */
     private var orientedAs = -1
-    /** AUTO γ's glide (as the phone's updateAutoGamma); snapped again for each new source. */
-    private var gammaGlide = 1f
-    private var gammaAt = 0L
+    /** AUTO γ and, for a camera, the auto range's glide — the phone's own (AutoDisplay.kt);
+     *  both start over for each new source. */
+    private val autoGamma = AutoGamma()
     private var gammaFrom: Any? = null
+    private val rangeGlide = RangeGlide()
+    private var rangeFrom: Any? = null
 
     fun render(f: MgtFile, index: Int, look: Look): Rendered {
         val idx = index.coerceIn(0, f.frameCount - 1)
@@ -112,7 +113,8 @@ class Renderer {
         filteredUpTo = if (look.denoise) idx else -2
         filteredFrom = f
         val (ow, oh) = orientedSize(f.width, f.height, look)
-        return draw(orient(withEmissivity(fr.temps, f.emissivity, look), f.width, f.height, look), ow, oh, look, idx, fr.tMs, f, f.emissivity)
+        return draw(orient(withEmissivity(fr.temps, f.emissivity, look), f.width, f.height, look), ow, oh, look, idx, fr.tMs, f, f.emissivity,
+                    glide = false)
     }
 
     /** Frame [n] of a live [source] (its temperatures read at [baseEmissivity]): the denoiser
@@ -123,7 +125,8 @@ class Renderer {
         filteredUpTo = if (look.denoise) n else -2
         filteredFrom = source
         val (ow, oh) = orientedSize(w, h, look)
-        return draw(orient(withEmissivity(t, baseEmissivity, look), w, h, look), ow, oh, look, n, tMs, source, baseEmissivity)
+        return draw(orient(withEmissivity(t, baseEmissivity, look), w, h, look), ow, oh, look, n, tMs, source, baseEmissivity,
+                    glide = true)
     }
 
     /** True once when [look]'s orientation differs from the last frame's: the denoiser, DDE
@@ -134,21 +137,8 @@ class Renderer {
         val first = orientedAs < 0
         orientedAs = key
         srHistory.clear()
+        rangeGlide.snap()
         return !first
-    }
-
-    /** AUTO γ: the median's place m in the range gets the middle colour, m^(1/γ) = ½ →
-     *  γ = ln m / ln ½, m held to 0.25..0.71 (γ 2 … ½); glides (τ 1 s) and moves in 0.05
-     *  steps — the phone's updateAutoGamma. */
-    private fun autoGamma(a: FloatArray, lo: Float, hi: Float, from: Any): Float {
-        val med = ImageOps.percentileRange(a, 50f, 50f).first
-        val m = ((med - lo) / (hi - lo)).coerceIn(0.25f, 0.71f)
-        val target = ln(m) / ln(0.5f)
-        val now = System.nanoTime()
-        if (gammaAt == 0L || from !== gammaFrom) gammaGlide = target
-        else gammaGlide += (1f - exp(-((now - gammaAt) / 1e9f).coerceIn(0f, 1f) / GAMMA_TAU_S)) * (target - gammaGlide)
-        gammaAt = now; gammaFrom = from
-        return (gammaGlide * 20f).roundToInt() / 20f
     }
 
     /** The SR session for [look]'s device, or null with the reason left in [srFailed]. */
@@ -165,7 +155,9 @@ class Renderer {
          .getOrNull()
     }
 
-    private fun draw(t: FloatArray, w: Int, h: Int, look: Look, idx: Int, tMs: Long, from: Any, base: Float): Rendered {
+    /** [glide]: a camera's auto range moves smoothly (τ 0.4 s) as the phone's live view does;
+     *  a recording's is each frame's own, as the phone's playback. */
+    private fun draw(t: FloatArray, w: Int, h: Int, look: Look, idx: Int, tMs: Long, from: Any, base: Float, glide: Boolean): Rendered {
         val emis = if (look.emisCustom) look.emissivity else base
         var mn = Float.MAX_VALUE; var mx = -Float.MAX_VALUE; var mnI = 0; var mxI = 0
         for (p in t.indices) {
@@ -174,10 +166,22 @@ class Renderer {
             if (v > mx) { mx = v; mxI = p }
         }
         val shown = if (look.denoise) denoise.apply(t, 0).copyOf() else t
-        val (lo, hi) = if (look.auto) ImageOps.autoRange(shown, MIN_SPAN)
-                       else look.lo to maxOf(look.hi, look.lo + 0.1f)
+        val (lo, hi) = if (look.auto) {
+            val (tLo, tHi) = ImageOps.autoRange(shown, MIN_SPAN)
+            if (glide) {
+                if (from !== rangeFrom) { rangeGlide.snap(); rangeFrom = from }
+                val (gLo, gHi) = rangeGlide.step(tLo, tHi)
+                gLo to maxOf(gHi, gLo + 0.1f)
+            } else tLo to tHi
+        } else {
+            rangeGlide.snap()
+            look.lo to maxOf(look.hi, look.lo + 0.1f)
+        }
         val disp = if (look.dde) dde.apply(shown, w, h, lo, hi) else shown
-        val gamma = if (look.autoGamma) autoGamma(disp, lo, hi, from) else look.gamma
+        val gamma = if (look.autoGamma) {
+            if (from !== gammaFrom) { autoGamma.reset(); gammaFrom = from }
+            autoGamma.update(disp, lo, hi)
+        } else look.gamma
         val lut0 = Palettes.lut(look.palette, gamma)
         var srNote = ""
         if (look.sr) {
@@ -218,15 +222,10 @@ class Renderer {
          *  then flipHorizontal); [t] itself when it stays as it is. */
         fun orient(t: FloatArray, w: Int, h: Int, look: Look): FloatArray = orient(t, w, h, look.rotation, look.mirror)
 
-        fun orient(t: FloatArray, w: Int, h: Int, rotation: Int, mirror: Boolean): FloatArray {
-            var o = t
-            if (rotation != 0) o = ImageOps.rotate(o, w, h, rotation)
-            if (mirror) { val (cw, ch) = orientedSize(w, h, rotation); o = ImageOps.flipHorizontal(o, cw, ch) }
-            return o
-        }
+        fun orient(t: FloatArray, w: Int, h: Int, rotation: Int, mirror: Boolean): FloatArray =
+            ImageOps.orient(t, w, h, rotation, mirror)
 
-        fun orientedSize(w: Int, h: Int, look: Look): Pair<Int, Int> = orientedSize(w, h, look.rotation)
-        fun orientedSize(w: Int, h: Int, rotation: Int): Pair<Int, Int> = if (rotation % 180 == 0) w to h else h to w
+        fun orientedSize(w: Int, h: Int, look: Look): Pair<Int, Int> = ImageOps.orientedSize(w, h, look.rotation)
 
         /** Display upscale when [Look.smooth] and Thermal SR is off or cannot run. */
         const val SCALE = 4
@@ -234,7 +233,5 @@ class Renderer {
         const val MIN_SPAN = 1.0f
         /** Frames fed to the denoiser before a frame reached by a seek. */
         const val WARM_FRAMES = 8
-        /** AUTO γ's glide, s (ViewerViewModel.GAMMA_TAU_S). */
-        const val GAMMA_TAU_S = 1.0f
     }
 }

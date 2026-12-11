@@ -28,6 +28,8 @@ kotlin {
             "com/magnity/viewer/pipeline/ImageOps.kt",
             "com/magnity/viewer/pipeline/TemporalDenoise.kt",
             "com/magnity/viewer/pipeline/DetailEnhance.kt",
+            "com/magnity/viewer/pipeline/AutoDisplay.kt",   // auto range glide, AUTO γ
+            "com/magnity/viewer/media/MgtFormat.kt",        // the .mgt format, read and written
             // the HIK 4117 (Hik), on the Android USB stand-ins (android/hardware/usb)
             "com/magnity/viewer/usb/ThermalSource.kt",
             "com/magnity/viewer/usb/Hik4117Source.kt",

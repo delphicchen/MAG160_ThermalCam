@@ -471,6 +471,20 @@ object ImageOps {
         }
     }
 
+    /**
+     * The camera's grid turned [rotation]° clockwise, then mirrored left–right when [mirror]
+     * (the phone's orientation, shared with the desktop app). [src] itself when neither applies.
+     */
+    fun orient(src: FloatArray, w: Int, h: Int, rotation: Int, mirror: Boolean): FloatArray {
+        var dst = src
+        if (rotation != 0) dst = rotate(dst, w, h, rotation)
+        if (mirror) { val (cw, ch) = orientedSize(w, h, rotation); dst = flipHorizontal(dst, cw, ch) }
+        return dst
+    }
+
+    /** Width and height after [orient] by [rotation]. */
+    fun orientedSize(w: Int, h: Int, rotation: Int): Pair<Int, Int> = if (rotation % 180 == 0) w to h else h to w
+
     fun mean(a: FloatArray): Float {
         var s = 0.0
         for (v in a) s += v
