@@ -103,13 +103,13 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 | 🌐 **界面** | 上方工具栏放常用功能，侧栏分「显示／测量／画质／设置」四页、可以收起；画面随窗口缩放（可选保持比例或填满）；界面语言可选繁中、简中、English 或跟随系统。 |
 | 🔄 **旋转、镜像、AUTO γ** | 画面转 90° / 180° / 270°、左右镜像，录像文件和每台热像仪各自记住，录像照画面方向保存（和手机一样）；AUTO γ 让 γ 跟着场景。 |
 
-**下载**：[desktop-v0.3.0](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.0)，免安装、已内置 Java：
+**下载**：[desktop-v0.3.1](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.1)，免安装、已内置 Java：
 
-- **Windows 10 / 11（x64）**：`LibreTherm-desktop-0.3.0-windows-x64.exe`——单个文件，双击即可打开。
+- **Windows 10 / 11（x64）**：`LibreTherm-desktop-0.3.1-windows-x64.exe`——单个文件，双击即可打开。
   首次启动会解压到 `%LOCALAPPDATA%\LibreTherm`（约 85 MB，几秒钟），之后启动很快。
   目前没有代码签名，SmartScreen 可能会拦：点 **更多信息 → 仍要运行**。另有免安装 `.zip`
   （文件夹里的 `LibreTherm.exe`）。
-- **Linux（x64）**：`LibreTherm-desktop-0.3.0-linux-amd64.deb`（Debian 12 及以上 / Ubuntu 22.04 及以上：`sudo apt install ./LibreTherm-desktop-0.3.0-linux-amd64.deb`，装好后在「图形」菜单里），或解开 `LibreTherm-desktop-0.3.0-linux-x64.tar.gz`，运行 `LibreTherm/bin/LibreTherm`。
+- **Linux（x64）**：`LibreTherm-desktop-0.3.1-linux-amd64.deb`（Debian 12 及以上 / Ubuntu 22.04 及以上：`sudo apt install ./LibreTherm-desktop-0.3.1-linux-amd64.deb`，装好后在「图形」菜单里），或解开 `LibreTherm-desktop-0.3.1-linux-x64.tar.gz`，运行 `LibreTherm/bin/LibreTherm`。
 
 **接下来**：实机测试（Tiny、HIK、Windows）、可见光融合；高德 MobIR 不在电脑版规划内。细节与编译方式见 [`android2/desktop/`](android2/desktop/README.md)。
 
@@ -131,6 +131,10 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 
 完整说明与各版本 APK 都在
 [Releases](https://github.com/delphicchen/LibreTherm/releases)。
+
+### 电脑版 0.3.1 — 2026-12-12（预览）
+- **海康 TB-4117**：同 Android 2.17.1、2.17.2 的串流修复——USB 读取单次失败不再停顿；串流停超过 1 秒时
+  用温度快照补上画面；诊断报告会记录串流中断。
 
 ### 电脑版 0.3.0 — 2026-12-11（预览）
 - **界面简化**：常用功能在上方工具栏；读数（最高／最低／中心／测点／光标／各框）就在画面正下方；
