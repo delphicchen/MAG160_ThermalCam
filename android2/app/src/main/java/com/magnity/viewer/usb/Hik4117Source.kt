@@ -145,6 +145,10 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         private const val COMMANDS_WAIT_MS = 10_000L
         /** A kept stream must give its temperatures within this long after it is set. */
         private const val RESUME_WAIT_MS = 6_000L
+        /** No stream temperature frame for this long: 2046 snapshots fill in until it is back. */
+        private const val STALL_NS = 1_000_000_000L
+        /** Fast bulk failures in a row before the reader rests (an unplugged device). */
+        private const val FAST_FAILS_REST = 20
         /** Temperature frames per second a stream must give to replace 2046. */
         private const val LIVE_MIN_FPS = 2f
 
@@ -227,6 +231,13 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
     @Volatile private var badHeaders = 0L
     @Volatile private var fullReads = 0L
     @Volatile private var bulkErrors = 0L
+    @Volatile private var fastErrors = 0L          // failed within 5 ms
+    @Volatile private var timeoutErrors = 0L       // the full 500 ms timeout
+    /** The stream's last temperature frame (nanoTime), its gaps while live, and 2046 fill-ins. */
+    @Volatile private var lastStreamNs = 0L
+    @Volatile private var stalls = 0
+    @Volatile private var longestGapMs = 0L
+    @Volatile private var fillIns = 0L
     @Volatile private var videoFrames = 0L
     @Volatile private var lastFrameLen = 0
     @Volatile private var lastFrameKind = "—"
@@ -272,6 +283,7 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         tempsDead = false; lastJpeg = null; jpegSeq = 0; way = LEGACY_WAYS[0]
         legacy2046 = 0; legacy2046Fixed = false; resyncs = 0
         streamLive = false; liveLabel = ""; liveOrig = null; liveNow = null; streamTemps = 0; streamFps = 0f
+        fastErrors = 0; timeoutErrors = 0; lastStreamNs = 0; stalls = 0; longestGapMs = 0; fillIns = 0
 
         say("HIK 4117 diagnostic · ${ThermalSources.idText(device)} · " +
             listOfNotNull(runCatching { device.manufacturerName }.getOrNull(),
@@ -386,10 +398,16 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         append("\n2046 %.0f ms/frame · ok=%d err=%d".format(snapMs, frameCount, snapErrors))
         snapError?.let { append(" · ").append(it.take(60)) }
         if (matrixInfo.isNotEmpty()) append("\nmatrix $matrixInfo")
-        if (streamLive) append("\nlive stream $liveLabel · %.1f temps/s · %d".format(streamFps, streamTemps))
+        if (streamLive) {
+            append("\nlive stream $liveLabel · %.1f temps/s · %d".format(streamFps, streamTemps))
+            append("\n  gaps > 1 s: $stalls · longest %.1f s · 2046 fill-ins $fillIns".format(longestGapMs / 1000f))
+            if (lastStreamNs != 0L && streamStalled())
+                append(" · STALLED %.1f s".format((System.nanoTime() - lastStreamNs) / 1e9f))
+        }
         if (legacy) append("\nlegacy ${way.label} · 2046 ${LEGACY_2046[legacy2046]}" +
             (if (legacy2046Fixed) " ✓" else "") + " · resync $resyncs")
-        append("\nbulk pl=$payloads bad=$badHeaders full=$fullReads err=$bulkErrors · ε(dev) $devEmissivity")
+        append("\nbulk pl=$payloads bad=$badHeaders full=$fullReads err=$bulkErrors " +
+               "(fast $fastErrors, timeout $timeoutErrors) · ε(dev) $devEmissivity")
         if (testing) append("\nstream test running… (about 1 min)")
     }
 
@@ -544,6 +562,7 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         liveOrig = if (l.coding != null) orig else null
         liveLabel = "coding=${l.coding ?: "–"} ${l.pick.label}"
         liveNow = l
+        lastStreamNs = System.nanoTime()
         streamLive = true
         prefs?.edit()?.let { e ->
             e.putString(KEY_LIVE, "${l.coding ?: 0},${l.pick.fmt},${l.pick.frame},${l.pick.interval}")
@@ -731,12 +750,14 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
     private fun snapLoop() {
         var fails = 0
         while (snapping.get()) {
-            if (testing || streamLive) { Thread.sleep(50); continue }
+            if (testing || (streamLive && !streamStalled())) { Thread.sleep(50); continue }
             val t0 = System.nanoTime()
             try {
                 val m = capture2046()
                 snapMs = (System.nanoTime() - t0) / 1e6f
+                if (streamLive && !streamStalled()) continue      // the stream came back meanwhile
                 tempLock.withLock { latestTemp = m }
+                if (streamLive) fillIns++
                 frameCount++
                 frameSignal.post()
                 fails = 0
@@ -757,6 +778,8 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
             }
         }
     }
+
+    private fun streamStalled(): Boolean = System.nanoTime() - lastStreamNs > STALL_NS
 
     /** One radiometric capture → the 120×160 matrix in milli-°C. */
     private fun capture2046(): IntArray {
@@ -1047,16 +1070,26 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         val c = conn ?: return
         val ep = epIn ?: return
         var buf = ByteArray(bufSize)
+        var fastRun = 0
         while (running.get()) {
             if (buf.size != bufSize) buf = ByteArray(bufSize)
             val t0 = System.nanoTime()
             val n = c.bulkTransfer(ep, buf, buf.size, 500)
             if (n < 0) {
                 bulkErrors++
-                // an unplugged device fails at once: don't spin
-                if (System.nanoTime() - t0 < 5_000_000L) Thread.sleep(20)
+                val ns = System.nanoTime() - t0
+                if (ns < 5_000_000L) {
+                    fastErrors++
+                    // an unplugged device fails at once, again and again: only then rest; a
+                    // single failure mid-stream is read past at once (a pause loses frames)
+                    if (++fastRun >= FAST_FAILS_REST) Thread.sleep(20)
+                } else {
+                    if (ns >= 450_000_000L) timeoutErrors++
+                    fastRun = 0
+                }
                 continue
             }
+            fastRun = 0
             if (n == 0) continue
             payloads++; bytesIn += n
             if (n == buf.size) fullReads++
@@ -1103,6 +1136,12 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         videoFrames++
         val now = System.nanoTime()
         if (lastFrameKind.startsWith("FRMI")) frmiTemps(frame, n, findFrmi(frame, n))?.let { m ->
+            if (streamLive && !testing && lastStreamNs != 0L) {
+                val gap = (now - lastStreamNs) / 1_000_000L
+                if (gap > longestGapMs) longestGapMs = gap
+                if (gap * 1_000_000L > STALL_NS) stalls++
+            }
+            lastStreamNs = now
             tempLock.withLock { latestTemp = m }
             frameCount++; streamTemps++
             frameSignal.post()
