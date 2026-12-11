@@ -2261,6 +2261,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 notice = str(R.string.n_ncnn_failed, e.message ?: "")
             }
         }
+        showSrBadge(if (srRendered) ncnn else null)
         if (k > 1 && upscaler == Upscaler.ANIME4K) {
             try {
                 val gpu = anime4k ?: Anime4kGpu(getApplication()).also { anime4k = it }
@@ -2298,6 +2299,14 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     private val systemLoad = SystemLoad(app)
     private var prevRaw: FloatArray? = null
     private var frameDiffC = 0f
+
+    /** The readout's "SR NPU / GPU / CPU": what upscaled the last frame, null when Thermal SR did not. */
+    var srBadge by mutableStateOf<String?>(null); private set
+
+    private fun showSrBadge(u: NcnnUpscaler?) {
+        val b = u?.let { if (it.npu) "NPU" else if (it.vulkan) "GPU" else "CPU" }
+        if (srBadge != b) srBadge = b
+    }
 
     // Thermal SR diagnostics for the status line: which backend/model ran this frame and
     // where its time went (smoothed like the stage split; render thread)
@@ -2729,6 +2738,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val nw = if (transpose) p.oh else p.ow
         val nh = if (transpose) p.ow else p.oh
         srRendered = false              // not Thermal SR: keep its speed guard out of this
+        showSrBadge(null)
         val wantGpu = wideAiGpu && !guidedCpu
         try {
             val g = guided?.takeIf { guidedSize == nw to nh && guidedGpu == wantGpu }
