@@ -3,7 +3,8 @@
 //   magbridge --list                          number of Magnity cameras on USB (no SDK)
 //   magbridge <libcoresdk.so> <storage dir>   link the first one and stream
 // stdout carries messages: a 4-byte tag, a u32 payload length (little-endian), the payload.
-//   INFO  text, tab-separated: width height serial model maxfps
+//   INFO  text, tab-separated: width height serial model maxfps emissivity ambient
+//         (the last two: the SDK's correction block, MAG_GetFixPara — read, never set)
 //   FRAM  u32 seq, u32 width, u32 height, then width*height i32 temperatures in milli-°C
 //   FFC   u32 1 or 0
 //   ERR   text; the process then exits
@@ -170,7 +171,17 @@ int main(int argc, char** argv) {
     u32 fps = rd<u32>(info + 0x38);
     g_buf = gmalloc(size_t(g_w) * g_h * 4);
     g_frame.resize(size_t(g_w) * g_h);
-    send_text("INFO", std::to_string(g_w) + "\t" + std::to_string(g_h) + "\t" + serial + "\t" + model + "\t" + std::to_string(fps));
+    // the emissivity and ambient °C the SDK's temperatures assume (struct_FixPara: fDistance,
+    // fEmissivity, fTemp, fRH, …, the JNI GetFixPara's order); the app converts to the user's ε
+    float emis = 0, amb = 0;
+    {
+        u64 fix = gcalloc(1, 64);
+        if (u32(call(fn("MAG_GetFixPara"), {g_ch, fix}))) { emis = rd<float>(fix + 4); amb = rd<float>(fix + 8); }
+    }
+    char extra[64];
+    std::snprintf(extra, sizeof extra, "\t%.4f\t%.2f", emis, amb);
+    send_text("INFO", std::to_string(g_w) + "\t" + std::to_string(g_h) + "\t" + serial + "\t" + model + "\t" +
+              std::to_string(fps) + extra);
 
     u64 para = gcalloc(1, 64);
     u32 pv[6] = {g_w, g_h, rd<u32>(info + 0x40), rd<u32>(info + 0x44), 4, 4};

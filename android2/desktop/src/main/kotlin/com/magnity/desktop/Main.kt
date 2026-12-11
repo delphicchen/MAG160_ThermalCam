@@ -31,6 +31,33 @@ fun main(args: Array<String>) {
         Snapshot.run(args.drop(1))
         return
     }
+    if (args.firstOrNull() == "--usb-test") {
+        // each USB device's descriptors as rebuilt from libusb (hex) and its interfaces as the
+        // Android stand-ins see them — compared with the kernel's copy in /sys by a script
+        LibUsb.loaded.getOrThrow()
+        for (d in LibUsb.list()) {
+            val u = android.hardware.usb.UsbDevice.peek(d.bus, d.address) ?: continue
+            println("DEV %d %d %04x:%04x %s".format(d.bus, d.address, u.vendorId, u.productId, u.raw.joinToString("") { "%02x".format(it) }))
+            for (i in 0 until u.interfaceCount) {
+                val f = u.getInterface(i)
+                println("  if%d alt%d class %d/%d eps %s".format(f.id, f.alternateSetting, f.interfaceClass, f.interfaceSubclass,
+                    (0 until f.endpointCount).joinToString(",") { e -> f.getEndpoint(e).let { "%02x:t%d:%d".format(it.address, it.type, it.maxPacketSize) } }))
+            }
+            // a UVC device: the phone's HIK code walks its descriptors (not opened: it stops
+            // before any transfer, at the stream check or the claim)
+            if ((0 until u.interfaceCount).any { u.getInterface(it).interfaceClass == 14 }) {
+                val h = com.magnity.viewer.usb.Hik4117Source(u)
+                val why = runCatching { h.attach(android.hardware.usb.UsbManager().openDevice(u)!!) }.exceptionOrNull()?.message
+                println(h.report().lines().filter { it.isNotBlank() }.joinToString("\n") { "  hik> $it" })
+                println("  hik> stopped: $why")
+            }
+        }
+        return
+    }
+    if (args.firstOrNull() == "--export-test") {
+        Snapshot.exportTest(args.drop(1))
+        return
+    }
     if (args.firstOrNull() == "--live-snapshot") {
         Snapshot.live(args.drop(1))
         return
@@ -53,8 +80,20 @@ fun main(args: Array<String>) {
                 }
                 else -> player.open(File(a))
             }
+            // LIBRETHERM_DEMO=1: a box, a profile line and the charts on the file opened (screenshots)
+            if (System.getenv("LIBRETHERM_DEMO") != null) {
+                while (player.shown == null) kotlinx.coroutines.delay(100)
+                val r = player.shown!!
+                player.rois.add(Roi(r.w / 4, r.h / 4, r.w / 2, r.h / 2))
+                player.line = Line(2f, r.h / 2f, r.w - 2f, r.h / 2f)
+                player.spot = r.w / 2 to r.h / 3
+                player.tool = Tool.ROI
+                player.charts = true
+            }
         }
-        val state = rememberWindowState(width = 1280.dp, height = 820.dp)
+        // LIBRETHERM_WINDOW=<w>x<h>: another size (screenshots of the whole side panel)
+        val size = System.getenv("LIBRETHERM_WINDOW")?.split('x')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 2 }
+        val state = rememberWindowState(width = (size?.get(0) ?: 1280).dp, height = (size?.get(1) ?: 820).dp)
         /** The window, for the open dialog from a key press (the key handler is outside its scope). */
         val owner = remember { arrayOfNulls<Frame>(1) }
         val icon = remember {
@@ -72,6 +111,7 @@ fun main(args: Array<String>) {
                 if (e.type != KeyEventType.KeyDown) return@Window false
                 when {
                     e.key == Key.O && e.isCtrlPressed -> { chooseFile(owner[0])?.let(player::open); true }
+                    e.key == Key.S && e.isCtrlPressed -> { player.snapshot(); true }
                     e.key == Key.Spacebar -> { if (player.file != null) player.playing = !player.playing; true }
                     e.key == Key.DirectionLeft -> { player.step(-1); true }
                     e.key == Key.DirectionRight -> { player.step(1); true }

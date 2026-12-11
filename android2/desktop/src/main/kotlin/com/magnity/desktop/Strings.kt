@@ -100,6 +100,58 @@ object S {
     fun cameraLost(why: String) = t("The camera stopped: $why", "熱像儀中斷：$why", "热像仪中断：$why")
     fun recordFailed(why: String) = t("Recording failed: $why", "錄影失敗：$why", "录像失败：$why")
     fun openFailed(why: String) = t("Cannot open: $why", "無法開啟：$why", "无法打开：$why")
+    fun saveFailed(why: String) = t("Could not save: $why", "無法儲存：$why", "无法保存：$why")
+
+    val hikDetail = if (NativeFiles.windows)
+        t("the phone app's protocol over WinUSB — give it that driver with Zadig first",
+          "沿用手機版協定（WinUSB）— 要先用 Zadig 把驅動換成 WinUSB", "沿用手机版协议（WinUSB）— 要先用 Zadig 把驱动换成 WinUSB")
+    else t("the phone app's protocol over libusb", "沿用手機版協定（libusb）", "沿用手机版协议（libusb）")
+    val hikTesting = t("finding its live stream (about 1 min)", "尋找即時溫度串流中（約 1 分鐘）", "寻找实时温度串流中（约 1 分钟）")
+
+    // Thermal SR model, frame interpolation
+    val srModel = t("Model", "模型", "模型")
+    val srV6 = t("v6 — light", "v6 — 輕量", "v6 — 轻量")
+    val srV7 = t("v7 — sharper, for a discrete GPU", "v7 — 較清晰，適合獨顯", "v7 — 较清晰，适合独显")
+    val interp = t("Frame interpolation ×2", "補幀 ×2", "补帧 ×2")
+    val interpHint = t("display only — an in-between picture measures nothing", "只影響畫面 — 中間幀不是量測值",
+                       "仅影响画面 — 中间帧不是测量值")
+    val interpWaiting = t("waiting for two frames in a row", "等待連續兩幀", "等待连续两帧")
+    val interpCut = t("skipped: the frames differ too much", "略過：前後兩幀差太多", "略过：前后两帧差太多")
+    fun interpFailed(why: String) = t("cannot run: $why", "無法執行：$why", "无法运行：$why")
+
+    // emissivity
+    val emisCustom = t("Set the emissivity here", "在這裡設定發射率", "在这里设置发射率")
+    fun emisSource(e: Float) = t("off: the file's / camera's own, %.2f", "關閉時用檔案 / 熱像儀的值：%.2f",
+                                 "关闭时用文件 / 热像仪的值：%.2f").format(e)
+    val reflected = t("Reflected (surroundings) °C", "反射（環境）溫度 °C", "反射（环境）温度 °C")
+    val emisSkin = t("Skin .98", "皮膚 .98", "皮肤 .98")
+    val emisMatte = t("Matte .95", "霧面 .95", "雾面 .95")
+    val emisWood = t("Wood .90", "木材 .90", "木材 .90")
+    val emisHint = t("converted on this computer — nothing is sent to the camera; shiny metal still reads low",
+                     "在電腦上換算，不會寫入熱像儀；亮面金屬仍會偏低",
+                     "在电脑上换算，不会写入热像仪；亮面金属仍会偏低")
+
+    // tools, analysis, export
+    val tools = t("Tools", "工具", "工具")
+    val toolSpot = t("Spot", "測點", "测点")
+    val toolRoi = t("Box", "框", "框")
+    val toolLine = t("Profile line", "剖面線", "剖面线")
+    val roiHint = t("Drag on the picture to draw a box (up to 8).", "在畫面上拖曳畫框（最多 8 個）。",
+                    "在画面上拖拽画框（最多 8 个）。")
+    val lineHint = t("Drag on the picture to draw the profile line.", "在畫面上拖曳畫剖面線。", "在画面上拖拽画剖面线。")
+    val mean = t("avg", "平均", "平均")
+    val clearAll = t("Clear all", "全部清除", "全部清除")
+    val charts = t("Charts (histogram, profile)", "圖表（直方圖、剖面）", "图表（直方图、剖面）")
+    val histogram = t("Histogram", "直方圖", "直方图")
+    val profile = t("Profile A → B", "剖面 A → B", "剖面 A → B")
+    val noLine = t("draw a profile line", "先畫一條剖面線", "先画一条剖面线")
+    val snapshot = t("Snapshot", "拍照", "拍照")
+    val snapshotFolder = t("Snapshot folder…", "照片資料夾…", "照片文件夹…")
+    val snapshotFolderTitle = t("Where to save snapshots", "照片存放的資料夾", "照片保存的文件夹")
+    val exportFrame = t("Export frame CSV…", "匯出這一幀 CSV…", "导出这一帧 CSV…")
+    val exportSeries = t("Export every frame's readouts (CSV)…", "匯出每一幀的讀數（CSV）…", "导出每一帧的读数（CSV）…")
+    val exportTitle = t("Save as CSV", "存成 CSV", "保存为 CSV")
+    fun exporting(p: Float) = t("Exporting… %d %%", "匯出中… %d %%", "导出中… %d %%").format((p * 100).toInt())
 
     fun paletteName(id: String) = when (id) {
         "inferno" -> t("inferno", "熔岩", "熔岩")

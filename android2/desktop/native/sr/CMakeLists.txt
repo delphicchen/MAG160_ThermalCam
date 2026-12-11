@@ -29,7 +29,7 @@ set(NCNN_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(NCNN_PYTHON OFF CACHE BOOL "" FORCE)
 add_subdirectory(${NCNN_DIR} ncnn EXCLUDE_FROM_ALL)
 
-add_library(ltsr SHARED ltsr_jni.cpp)
+add_library(ltsr SHARED ltsr_jni.cpp ${SR_CORE_DIR}/frame_interp.cpp)   # + the phone's frame interpolation (FrameInterp)
 target_include_directories(ltsr PRIVATE ${SR_CORE_DIR} ${JNI_INCLUDE})
 if (WIN32)
     target_include_directories(ltsr PRIVATE ${JNI_INCLUDE}/win32)

@@ -170,3 +170,20 @@ JNIEXPORT jboolean JNICALL Java_com_magnity_desktop_ThermalSr_nativeRun(
 }
 
 }  // extern "C"
+
+// ---- frame interpolation ×2: the phone's frame_interp.cpp, for com.magnity.desktop.Interp ----
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_magnity_viewer_pipeline_FrameInterp_nativeInterpolate(
+    JNIEnv* env, jobject thiz, jfloatArray prevField, jfloatArray curField, jint w, jint h,
+    jfloat lo, jfloat hi, jintArray prevPx, jintArray curPx, jint outW, jint outH,
+    jintArray out, jfloatArray stats);
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_magnity_desktop_Interp_nativeInterpolate(
+    JNIEnv* env, jobject thiz, jfloatArray prevField, jfloatArray curField, jint w, jint h,
+    jfloat lo, jfloat hi, jintArray prevPx, jintArray curPx, jint outW, jint outH,
+    jintArray out, jfloatArray stats) {
+    return Java_com_magnity_viewer_pipeline_FrameInterp_nativeInterpolate(
+        env, thiz, prevField, curField, w, h, lo, hi, prevPx, curPx, outW, outH, out, stats);
+}

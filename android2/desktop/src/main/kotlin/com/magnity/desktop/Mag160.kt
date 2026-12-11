@@ -89,6 +89,9 @@ class Mag160Source : LiveSource {
     override val height: Int
     override val label: String
     private val serial: String
+    override val baseEmissivity: Float
+    /** The SDK's ambient °C (its correction block), for the log; null from an older helper. */
+    val ambient: Float?
     override val canFfc = true
 
     init {
@@ -108,6 +111,9 @@ class Mag160Source : LiveSource {
         val f = String(payload).split('\t')
         width = f[0].toInt(); height = f[1].toInt()
         serial = f.getOrElse(2) { "" }
+        // the SDK's own correction: the ε its temperatures assume (an older helper: none, 1.0)
+        baseEmissivity = f.getOrNull(5)?.toFloatOrNull()?.takeIf { it in 0.05f..1f } ?: 1f
+        ambient = f.getOrNull(6)?.toFloatOrNull()
         label = "MAG160 · ${serial.substringAfter('-', serial)}"
         Thread({ pump() }, "magbridge").apply { isDaemon = true; start() }
     }

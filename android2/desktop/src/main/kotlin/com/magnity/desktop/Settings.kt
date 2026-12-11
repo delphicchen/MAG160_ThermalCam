@@ -20,6 +20,11 @@ object Settings {
             smooth = p.getBoolean("smooth", d.smooth),
             sr = p.getBoolean("sr", d.sr),
             srGpu = p.getInt("sr_gpu", d.srGpu),
+            srModel = p.get("sr_model", d.srModel),
+            interp = p.getBoolean("interp", d.interp),
+            emisCustom = p.getBoolean("emis_custom", d.emisCustom),
+            emissivity = p.getFloat("emissivity", d.emissivity),
+            reflected = p.getFloat("reflected", d.reflected),
         )
     }
 
@@ -27,7 +32,8 @@ object Settings {
         p.put("palette", l.palette); p.putFloat("gamma", l.gamma); p.putBoolean("auto", l.auto)
         p.putFloat("lo", l.lo); p.putFloat("hi", l.hi); p.putBoolean("denoise", l.denoise)
         p.putBoolean("dde", l.dde); p.putBoolean("smooth", l.smooth)
-        p.putBoolean("sr", l.sr); p.putInt("sr_gpu", l.srGpu)
+        p.putBoolean("sr", l.sr); p.putInt("sr_gpu", l.srGpu); p.put("sr_model", l.srModel); p.putBoolean("interp", l.interp)
+        p.putBoolean("emis_custom", l.emisCustom); p.putFloat("emissivity", l.emissivity); p.putFloat("reflected", l.reflected)
     }
 
     /** Thermal SR's AUTO pick: "<the GPUs' names>\t<device>" (ThermalSr.autoChoice). */
@@ -47,6 +53,20 @@ object Settings {
             java.io.File(if (videos.isDirectory) videos else home, "LibreTherm").path
         }
         set(v) = p.put("record_dir", v)
+
+    /** Where snapshots go: the last folder used, else Pictures/LibreTherm (or ~/LibreTherm). */
+    var snapshotDir: String
+        get() = p.get("snapshot_dir", null) ?: run {
+            val home = java.io.File(System.getProperty("user.home"))
+            val pics = java.io.File(home, "Pictures")
+            java.io.File(if (pics.isDirectory) pics else home, "LibreTherm").path
+        }
+        set(v) = p.put("snapshot_dir", v)
+
+    /** The analysis charts under the picture (histogram, profile). */
+    var charts: Boolean
+        get() = p.getBoolean("charts", false)
+        set(v) = p.putBoolean("charts", v)
 
     var loop: Boolean
         get() = p.getBoolean("loop", true)

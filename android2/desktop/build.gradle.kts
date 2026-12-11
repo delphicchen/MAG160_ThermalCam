@@ -22,11 +22,15 @@ kotlin {
         srcDir(phoneSrc)
         include(
             "com/magnity/desktop/**",
-            "android/graphics/**",            // stand-in for the one Android class ImageOps names
+            "android/**",                     // stand-ins for the Android classes the phone sources name
+            "com/magnity/viewer/usb/ThermalSourcesDesktop.kt",   // ThermalSources: the desktop's own
             "com/magnity/viewer/pipeline/Palettes.kt",
             "com/magnity/viewer/pipeline/ImageOps.kt",
             "com/magnity/viewer/pipeline/TemporalDenoise.kt",
             "com/magnity/viewer/pipeline/DetailEnhance.kt",
+            // the HIK 4117 (Hik), on the Android USB stand-ins (android/hardware/usb)
+            "com/magnity/viewer/usb/ThermalSource.kt",
+            "com/magnity/viewer/usb/Hik4117Source.kt",
         )
     }
 }
@@ -81,7 +85,7 @@ compose.desktop {
 val nativeOut = layout.buildDirectory.dir("native-res/native")
 fun nativeTask(os: String, jdk: () -> String?) = tasks.register<Exec>("native${os.replaceFirstChar { it.uppercase() }}") {
     inputs.files(fileTree("native") { exclude("*/third_party/**", "*/build*/**") })
-    inputs.file("../app/src/main/cpp/sr_core.h")
+    inputs.files("../app/src/main/cpp/sr_core.h", "../app/src/main/cpp/frame_interp.cpp")
     outputs.dir(nativeOut.map { it.dir("$os-x64") })
     doFirst { require(jdk() != null) { "pass -PjdkLinux=… -PjdkWindows=… (their include/ has jni.h)" } }
     executable = "sh"
@@ -92,9 +96,11 @@ fun nativeTask(os: String, jdk: () -> String?) = tasks.register<Exec>("native${o
 val nativeLinux = nativeTask("linux") { jdkLinux }
 val nativeWindows = nativeTask("windows") { jdkWindows }
 sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("native-res"))
-/** Thermal SR: the phone APK's own model, into the jar under /sr/ (ThermalSr). */
+/** Thermal SR, into the jar under /sr/ (ThermalSr): v6, the phone APK's own model; v7, the
+ *  phone's NPU model converted to ncnn (models/sr/). */
 val srModels = tasks.register<Copy>("srModels") {
     from("../app/src/main/assets/model") { include("thermal_160x120_fp16.param", "thermal_160x120_fp16.bin") }
+    from("models/sr")
     into(layout.buildDirectory.dir("sr-res/sr"))
 }
 sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("sr-res"))
@@ -123,7 +129,8 @@ tasks.register<Tar>("linuxTarGz") {
  *   which Debian 12 / Ubuntu 22.04 call libasound2 / libpng16-16; either now satisfies it;
  * - its scripts ran xdg-desktop-menu, which fails (and leaves the package half installed) where
  *   there is no menu folder yet: the menu entry is a plain file of the package instead;
- * - the MAG160 (magbridge): libusb, and a udev rule giving the logged-in user the camera.
+ * - the MAG160 (magbridge) and the HIK 4117 (ltusb): libusb, and a udev rule giving the
+ *   logged-in user those cameras.
  */
 tasks.register<Exec>("linuxDeb") {
     dependsOn("packageDeb")
@@ -139,10 +146,11 @@ tasks.register<Exec>("linuxDeb") {
         sed -i '/xdg-desktop-menu/d' "$1/DEBIAN/postinst" "$1/DEBIAN/prerm"
         sed -i -E '/^Depends:/ s/$/, libusb-1.0-0/' "$1/DEBIAN/control"
         mkdir -p "$1/usr/lib/udev/rules.d"
-        printf '%s\n' '# LibreTherm: the logged-in user may open a Magnity MAG160 (USB 833c)' \
+        printf '%s\n' '# LibreTherm: the logged-in user may open a Magnity MAG160 (USB 833c) and a HIK 4117 (2bdf:0101)' \
             'SUBSYSTEM=="usb", ATTR{idVendor}=="833c", MODE="0660", TAG+="uaccess"' \
+            'SUBSYSTEM=="usb", ATTR{idVendor}=="2bdf", ATTR{idProduct}=="0101", MODE="0660", TAG+="uaccess"' \
             > "$1/usr/lib/udev/rules.d/70-libretherm-mag160.rules"
-        sed -i '1a command -v udevadm > /dev/null \&\& { udevadm control --reload-rules; udevadm trigger --subsystem-match=usb --attr-match=idVendor=833c; } || true' "$1/DEBIAN/postinst"
+        sed -i '1a command -v udevadm > /dev/null \&\& { udevadm control --reload-rules; udevadm trigger --subsystem-match=usb --attr-match=idVendor=833c; udevadm trigger --subsystem-match=usb --attr-match=idVendor=2bdf; } || true' "$1/DEBIAN/postinst"
         mkdir -p "$1/usr/share/applications"
         sed 's/^Exec=.*/& %f/' "$1/opt/libretherm/lib/libretherm-LibreTherm.desktop" > "$1/usr/share/applications/libretherm.desktop"
         chmod -R go-w "$1/usr"

@@ -11,6 +11,9 @@ interface LiveSource : AutoCloseable {
     /** The next frame's temperatures, °C, row-major; null on a timeout. Throws when gone. */
     fun next(timeoutMs: Int): FloatArray?
     fun diag(): String = ""
+    /** The emissivity its temperatures assume (Emissivity converts them to the user's): the
+     *  module's or SDK's own setting; the factory reading, 1.0, where nothing else is known. */
+    val baseEmissivity: Float get() = 1f
     /** Has a shutter calibration (FFC) to trigger by hand; [ffc] may come from any thread. */
     val canFfc: Boolean get() = false
     fun ffc() {}

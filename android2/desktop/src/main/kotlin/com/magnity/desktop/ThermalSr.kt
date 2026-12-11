@@ -4,8 +4,10 @@ import java.io.File
 
 /**
  * The phone's Thermal SR model on the PC (native/sr/ltsr_jni.cpp: ncnn, the phone's range
- * guard): on a Vulkan GPU — Intel, AMD or NVIDIA — or on the CPU. The model is the one the
- * phone APK carries (app/src/main/assets/model), in the jar under /sr/.
+ * guard): on a Vulkan GPU — Intel, AMD or NVIDIA — or on the CPU. In the jar under /sr/:
+ * v6, the model the phone APK carries for ncnn (app/src/main/assets/model), and v7, the
+ * phone's NPU model (sr_train/PLAN_V7.md) converted to ncnn (desktop/models/sr/): sharper,
+ * about three times the work — for a discrete GPU.
  */
 object ThermalSr {
     class Gpu(val index: Int, val name: String, val kind: String)
@@ -28,10 +30,21 @@ object ThermalSr {
         }.getOrDefault(emptyList())
     }
 
-    class Model(val param: File, val bin: File, val frames: Int, val inCh: Int)
+    class Model(val name: String, val param: File, val bin: File, val frames: Int, val inCh: Int)
 
-    /** The bundled model, on disk for ncnn. */
-    val model: Result<Model> by lazy {
+    /** [Look.srModel]'s values and their files' base names. */
+    val MODELS = linkedMapOf("v6" to "thermal_160x120_fp16", "v7" to "thermal_v7_160x120_fp16")
+
+    private val models = HashMap<String, Result<Model>>()
+
+    /** A bundled model ([MODELS]; v6 for an unknown name), on disk for ncnn. */
+    @Synchronized
+    fun model(name: String): Result<Model> {
+        val key = if (name in MODELS) name else "v6"
+        return models.getOrPut(key) { load(key, MODELS.getValue(key)) }
+    }
+
+    private fun load(name: String, base: String): Result<Model> =
         runCatching {
             val dir = File(NativeFiles.cacheHome, "LibreTherm/sr")
             fun res(name: String): File {
@@ -41,12 +54,11 @@ object ThermalSr {
                 if (!f.isFile || !f.readBytes().contentEquals(bytes)) { dir.mkdirs(); f.writeBytes(bytes) }
                 return f
             }
-            val param = res("thermal_160x120_fp16.param")
-            val bin = res("thermal_160x120_fp16.bin")
+            val param = res("$base.param")
+            val bin = res("$base.bin")
             val frames = paramFrames(param.readText())
-            Model(param, bin, frames, if (frames > 1) frames else 3)
+            Model(name, param, bin, frames, if (frames > 1) frames else 3)
         }
-    }
 
     /** One model on one device; [run] from one thread. */
     class Session(val model: Model, choice: Int) : AutoCloseable {
@@ -96,7 +108,7 @@ object ThermalSr {
         if (gpus.isEmpty()) return CPU
         val def = nativeDefaultGpu()
         if (gpus.firstOrNull { it.index == def }?.kind == "discrete") return def
-        val key = gpus.joinToString("|") { it.name }
+        val key = model.name + "|" + gpus.joinToString("|") { it.name }
         Settings.srAutoPick?.split('\t')?.takeIf { it.size == 2 && it[0] == key }?.get(1)?.toIntOrNull()?.let { return it }
         val g = runCatching { timeRuns(model, def) }.getOrDefault(Float.MAX_VALUE)
         val c = runCatching { timeRuns(model, CPU) }.getOrDefault(Float.MAX_VALUE)

@@ -48,7 +48,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextMeasurer
@@ -80,6 +82,7 @@ fun App(p: Player, onOpen: () -> Unit, onRecordDir: () -> Unit) {
                              color = Color.LightGray)
                     } else Picture(p)
                 }
+                if (p.charts && p.shown != null) Charts(p)
                 if (p.live != null) LiveBar(p, onRecordDir) else Transport(p)
             }
             SidePanel(p, onOpen)
@@ -111,14 +114,57 @@ private fun Picture(p: Player) {
         return ((o.x - rect.left) / rect.width * d.w).toInt().coerceIn(0, d.w - 1) to
                ((o.y - rect.top) / rect.height * d.h).toInt().coerceIn(0, d.h - 1)
     }
+    /** [o] on the sensor grid in pixel units, held to the picture (a drag may leave it). */
+    fun sensorF(o: Offset): Offset? {
+        val d = r ?: return null
+        val rect = fit(size, d.pw, d.ph)
+        if (rect.width <= 0f) return null
+        return Offset(((o.x - rect.left) / rect.width * d.w).coerceIn(0f, d.w.toFloat()),
+                      ((o.y - rect.top) / rect.height * d.h).coerceIn(0f, d.h.toFloat()))
+    }
+    // a box or line being drawn: from where the drag began to the pointer, sensor units
+    var dragA by remember { mutableStateOf<Offset?>(null) }
+    var dragB by remember { mutableStateOf<Offset?>(null) }
     Canvas(
         Modifier.fillMaxSize()
             .onSizeChanged { size = it }
-            .onPointerEvent(PointerEventType.Move) { p.hover = sensorAt(it.changes.first().position) }
+            .onPointerEvent(PointerEventType.Move) {
+                val pos = it.changes.first().position
+                p.hover = sensorAt(pos)
+                if (dragA != null && it.buttons.isPrimaryPressed) dragB = sensorF(pos)
+            }
             .onPointerEvent(PointerEventType.Exit) { p.hover = null }
             .onPointerEvent(PointerEventType.Press) {
-                val s = sensorAt(it.changes.first().position) ?: return@onPointerEvent
-                p.spot = if (p.spot != null && near(p.spot!!, s)) null else s
+                val pos = it.changes.first().position
+                if (!it.buttons.isPrimaryPressed) return@onPointerEvent
+                when (p.tool) {
+                    Tool.SPOT -> {
+                        val s = sensorAt(pos) ?: return@onPointerEvent
+                        p.spot = if (p.spot != null && near(p.spot!!, s)) null else s
+                    }
+                    Tool.ROI, Tool.LINE -> if (sensorAt(pos) != null) { dragA = sensorF(pos); dragB = dragA }
+                }
+            }
+            .onPointerEvent(PointerEventType.Release) {
+                val a = dragA; val b = dragB; val d = r
+                dragA = null; dragB = null
+                if (a == null || b == null || d == null) return@onPointerEvent
+                when (p.tool) {
+                    Tool.ROI -> {
+                        val box = Roi.of(a.x.toInt().coerceIn(0, d.w - 1) to a.y.toInt().coerceIn(0, d.h - 1),
+                                         b.x.toInt().coerceIn(0, d.w - 1) to b.y.toInt().coerceIn(0, d.h - 1))
+                        if (box.w >= 2 && box.h >= 2) { if (p.rois.size < Analysis.MAX_ROIS) p.rois.add(box) }
+                        else {   // a click: on a box removes it
+                            val x = a.x.toInt(); val y = a.y.toInt()
+                            p.rois.indexOfLast { x in it.x0..it.x1 && y in it.y0..it.y1 }.takeIf { it >= 0 }?.let { p.rois.removeAt(it) }
+                        }
+                    }
+                    Tool.LINE -> {
+                        val l = Line(a.x, a.y, b.x, b.y)
+                        if (l.length >= 2f) p.line = l
+                    }
+                    Tool.SPOT -> {}
+                }
             }
     ) {
         val d = r ?: return@Canvas
@@ -135,6 +181,28 @@ private fun Picture(p: Player) {
         p.spot?.let { (x, y) ->
             d.at(x, y)?.let { v -> cross(pos(x, y), Color(0xFFFFE040), 8f); label(tm, pos(x, y), "%.2f °C".format(v), rect) }
         }
+        fun at(x: Float, y: Float) = Offset(rect.left + x / d.w * rect.width, rect.top + y / d.h * rect.height)
+        p.rois.forEachIndexed { i, b ->
+            val col = Color(Analysis.ROI_COLOURS[i % Analysis.ROI_COLOURS.size] or (0xFF shl 24))
+            val tl = at(b.x0.toFloat(), b.y0.toFloat()); val br = at(b.x1 + 1f, b.y1 + 1f)
+            drawRect(Color.Black, tl, Size(br.x - tl.x, br.y - tl.y), style = Stroke(3f))
+            drawRect(col, tl, Size(br.x - tl.x, br.y - tl.y), style = Stroke(1.5f))
+            val st = Analysis.stats(d.raw, d.w, d.h, b)
+            label(tm, Offset(tl.x, tl.y + 4f), "R${i + 1} %.1f".format(st.mean), rect, col)
+        }
+        p.line?.let { l ->
+            val a = at(l.ax, l.ay); val b = at(l.bx, l.by)
+            drawLine(Color.Black, a, b, 3.5f); drawLine(Color.White, a, b, 1.5f)
+            label(tm, a, "A", rect); label(tm, b, "B", rect)
+        }
+        val da = dragA; val db = dragB
+        if (da != null && db != null) {
+            val a = at(da.x, da.y); val b = at(db.x, db.y)
+            val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
+            if (p.tool == Tool.ROI) drawRect(Color.White, Offset(minOf(a.x, b.x), minOf(a.y, b.y)),
+                                             Size(kotlin.math.abs(b.x - a.x), kotlin.math.abs(b.y - a.y)), style = Stroke(1.5f, pathEffect = dash))
+            else drawLine(Color.White, a, b, 1.5f, pathEffect = dash)
+        }
         p.hover?.let { (x, y) ->
             if (p.spot != p.hover) d.at(x, y)?.let { v -> label(tm, pos(x, y), "%.2f °C".format(v), rect) }
         }
@@ -146,8 +214,8 @@ private fun near(a: Pair<Int, Int>, b: Pair<Int, Int>) = kotlin.math.abs(a.first
 
 private val labelStyle = TextStyle(color = Color.White, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
 
-private fun DrawScope.label(tm: TextMeasurer, at: Offset, text: String, bounds: Rect) {
-    val m = tm.measure(text, labelStyle)
+private fun DrawScope.label(tm: TextMeasurer, at: Offset, text: String, bounds: Rect, col: Color = Color.White) {
+    val m = tm.measure(text, labelStyle.copy(color = col))
     var x = at.x + 10f; var y = at.y - m.size.height - 6f
     if (x + m.size.width > bounds.right) x = at.x - 10f - m.size.width
     if (y < bounds.top) y = at.y + 8f
@@ -203,6 +271,7 @@ private fun Transport(p: Player) {
         }
         Checkbox(p.loop, { p.loop = it })
         Text(S.loop, fontSize = 13.sp)
+        TextButton(onClick = { p.snapshot() }, enabled = p.shown != null) { Text(S.snapshot) }
     }
 }
 
@@ -225,6 +294,7 @@ private fun LiveBar(p: Player, onRecordDir: () -> Unit) {
             Button(onClick = { saved = p.stopRecording()?.let { S.saved(it.name) } }) { Text("■ " + S.stopRecord) }
         } else {
             saved?.let { Text(it, fontSize = 12.sp, color = Color.Gray); Spacer(Modifier.width(8.dp)) }
+            TextButton(onClick = { p.snapshot() }, enabled = p.shown != null) { Text(S.snapshot) }
             TextButton(onClick = onRecordDir) { Text(S.recordFolder) }
             Button(onClick = { saved = null; p.startRecording(java.io.File(Settings.recordDir)) }) {
                 Text("● " + S.record, color = Color(0xFFFF8070))
@@ -255,6 +325,7 @@ private fun SidePanel(p: Player, onOpen: () -> Unit) {
             if (f.startEpochMs > 0) Info(S.recorded, SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(Date(f.startEpochMs)))
         }
         p.error?.takeIf { p.file != null || p.live != null }?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+        p.notice?.let { Text(it, fontSize = 11.sp, color = Color(0xFF80D080)) }
 
         Section(S.readouts)
         val d = p.shown
@@ -264,6 +335,9 @@ private fun SidePanel(p: Player, onOpen: () -> Unit) {
         Readout(S.spot, p.spot?.let { (x, y) -> d?.at(x, y) }, Color(0xFFFFE040))
         Readout(S.cursor, p.hover?.let { (x, y) -> d?.at(x, y) }, Color.LightGray)
         Text(S.spotHint, fontSize = 11.sp, color = Color.Gray)
+
+        ToolsSection(p)
+        EmissivitySection(p)
 
         Section(S.palette)
         for (name in Palettes.NAMES) {
@@ -302,6 +376,10 @@ private fun SidePanel(p: Player, onOpen: () -> Unit) {
         if (look.dde) Text(S.ddeHint, fontSize = 11.sp, color = Color.Gray)
         SwitchRow(S.sr, look.sr) { p.look = look.copy(sr = it) }
         if (look.sr) {
+            Text(S.srModel, fontSize = 12.sp, color = Color.Gray)
+            RadioRow(S.srV6, look.srModel != "v7") { p.look = look.copy(srModel = "v6") }
+            RadioRow(S.srV7, look.srModel == "v7") { p.look = look.copy(srModel = "v7") }
+            HorizontalDivider()
             // the devices: probed off the UI thread (Player.srGpus), the first time it is shown
             val gpus = p.srGpus
             RadioRow(S.srAuto, look.srGpu == ThermalSr.AUTO) { p.look = look.copy(srGpu = ThermalSr.AUTO) }
@@ -309,11 +387,166 @@ private fun SidePanel(p: Player, onOpen: () -> Unit) {
                 RadioRow("${g.name} (${S.srKind(g.kind)})", look.srGpu == g.index) { p.look = look.copy(srGpu = g.index) }
             RadioRow(S.srCpu, look.srGpu == ThermalSr.CPU) { p.look = look.copy(srGpu = ThermalSr.CPU) }
             d?.srNote?.takeIf { it.isNotEmpty() }?.let { note ->
-                Text(if (note.startsWith("SR · ")) note else S.srCannot(note), fontSize = 11.sp, color = Color.Gray)
+                Text(if (note.startsWith("SR ")) note else S.srCannot(note), fontSize = 11.sp, color = Color.Gray)
             }
         }
         SwitchRow(S.smooth, look.smooth) { p.look = look.copy(smooth = it) }
         if (look.sr) Text(S.srSmoothHint, fontSize = 11.sp, color = Color.Gray)
+        SwitchRow(S.interp, look.interp) { p.look = look.copy(interp = it) }
+        if (look.interp) Text(p.interpNote.ifEmpty { S.interpHint }, fontSize = 11.sp, color = Color.Gray)
+    }
+}
+
+@Composable
+private fun ToolsSection(p: Player) {
+    Section(S.tools)
+    Row {
+        for ((t, name) in listOf(Tool.SPOT to S.toolSpot, Tool.ROI to S.toolRoi, Tool.LINE to S.toolLine)) {
+            Row(Modifier.clickable { p.tool = t }.padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.material3.RadioButton(p.tool == t, { p.tool = t })
+                Text(name, fontSize = 12.sp)
+            }
+        }
+    }
+    when (p.tool) {
+        Tool.ROI -> Text(S.roiHint, fontSize = 11.sp, color = Color.Gray)
+        Tool.LINE -> Text(S.lineHint, fontSize = 11.sp, color = Color.Gray)
+        Tool.SPOT -> {}
+    }
+    val d = p.shown
+    p.rois.forEachIndexed { i, b ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).background(Color(Analysis.ROI_COLOURS[i % Analysis.ROI_COLOURS.size] or (0xFF shl 24)), RoundedCornerShape(4.dp)))
+            Spacer(Modifier.width(6.dp))
+            val st = d?.let { Analysis.stats(it.raw, it.w, it.h, b) }
+            Text("R${i + 1} " + (st?.let { "${S.mean} %.2f  ↑%.1f ↓%.1f".format(it.mean, it.max, it.min) } ?: ""),
+                 fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+            TextButton(onClick = { p.rois.removeAt(i) }) { Text("×") }
+        }
+    }
+    p.line?.let { l ->
+        val prof = d?.let { Analysis.profile(it.raw, it.w, it.h, l) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("A→B %.0f px".format(l.length) + (prof?.let { "  ↑%.1f ↓%.1f".format(it.max(), it.min()) } ?: ""),
+                 fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f))
+            TextButton(onClick = { p.line = null }) { Text("×") }
+        }
+    }
+    if (p.rois.isNotEmpty() || p.line != null || p.spot != null)
+        TextButton(onClick = { p.rois.clear(); p.line = null; p.spot = null }) { Text(S.clearAll) }
+    SwitchRow(S.charts, p.charts) { p.charts = it }
+    Row {
+        TextButton(onClick = { p.snapshot() }, enabled = d != null) { Text(S.snapshot) }
+        TextButton(onClick = { chooseFolder(S.snapshotFolderTitle, Settings.snapshotDir)?.let { Settings.snapshotDir = it.path } }) {
+            Text(S.snapshotFolder)
+        }
+    }
+    TextButton(onClick = { saveCsv(csvName(p, "frame${d?.index ?: 0}"))?.let(p::exportFrameCsv) }, enabled = d != null) { Text(S.exportFrame) }
+    if (p.file != null) {
+        val prog = p.exportProgress
+        if (prog != null) Text(S.exporting(prog), fontSize = 12.sp)
+        else TextButton(onClick = { saveCsv(csvName(p, "series"))?.let(p::exportSeriesCsv) }) { Text(S.exportSeries) }
+    }
+}
+
+private fun csvName(p: Player, what: String): String =
+    (p.file?.file?.nameWithoutExtension ?: "LibreTherm_" + SimpleDateFormat("yyyyMMdd_HHmmss").format(Date())) + "_$what.csv"
+
+/** The system's save dialog for a CSV, starting in the last folder. */
+private fun saveCsv(name: String): java.io.File? {
+    val d = java.awt.FileDialog(null as java.awt.Frame?, S.exportTitle, java.awt.FileDialog.SAVE)
+    Settings.lastDir?.let { d.directory = it }
+    d.file = name
+    d.isVisible = true
+    val f = d.file ?: return null
+    return java.io.File(d.directory, if (f.endsWith(".csv", true)) f else "$f.csv")
+}
+
+/** A folder (Swing's chooser: AWT's can't pick folders on Windows). */
+private fun chooseFolder(title: String, start: String): java.io.File? {
+    val c = javax.swing.JFileChooser(start)
+    c.dialogTitle = title
+    c.fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
+    return if (c.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) c.selectedFile else null
+}
+
+@Composable
+private fun EmissivitySection(p: Player) {
+    val look = p.look
+    Section(S.emissivity)
+    val base = p.file?.emissivity ?: p.live?.baseEmissivity ?: 1f
+    SwitchRow(S.emisCustom, look.emisCustom) { p.look = look.copy(emisCustom = it) }
+    if (!look.emisCustom) { Text(S.emisSource(base), fontSize = 11.sp, color = Color.Gray); return }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("ε %.2f".format(look.emissivity), fontSize = 13.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(70.dp))
+        Slider(look.emissivity, { p.look = look.copy(emissivity = Math.round(it * 100) / 100f) }, valueRange = 0.10f..1f,
+               modifier = Modifier.weight(1f))
+    }
+    Row {
+        for ((name, e) in listOf("1.00" to 1f, S.emisSkin to 0.98f, S.emisMatte to 0.95f, S.emisWood to 0.90f)) {
+            val on = kotlin.math.abs(look.emissivity - e) < 0.005f
+            TextButton(onClick = { p.look = look.copy(emissivity = e) }, modifier = Modifier.weight(1f),
+                       contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp)) {
+                Text(name, fontSize = 11.sp, color = if (on) MaterialTheme.colorScheme.primary else Color.LightGray)
+            }
+        }
+    }
+    NumberField(S.reflected, look.reflected) { p.look = look.copy(reflected = it) }
+    Text(S.emisSource(base), fontSize = 11.sp, color = Color.Gray)
+    Text(S.emisHint, fontSize = 11.sp, color = Color.Gray)
+}
+
+/** Under the picture: the frame's histogram (coloured as drawn) and the profile along A → B. */
+@Composable
+private fun Charts(p: Player) {
+    val d = p.shown ?: return
+    val tm = rememberTextMeasurer()
+    val lut = Palettes.lut(p.look.palette, p.look.gamma)
+    val small = TextStyle(color = Color.LightGray, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+    Row(Modifier.fillMaxWidth().height(170.dp).background(Color(0xFF121216)).padding(8.dp)) {
+        Canvas(Modifier.weight(1f).fillMaxHeight()) {
+            val bins = 64
+            val lo = d.min; val hi = maxOf(d.max, d.min + 0.1f)
+            val hist = Analysis.histogram(d.raw, bins, lo, hi)
+            val top = 16f; val bottom = size.height - 16f; val hh = bottom - top
+            val peak = (hist.maxOrNull() ?: 1).coerceAtLeast(1)
+            val bw = size.width / bins
+            // light bars (the palette's dark end would vanish on the dark strip), the palette
+            // as drawn in a band under them
+            for (i in 0 until bins) {
+                val t = lo + (i + 0.5f) * (hi - lo) / bins
+                val v = (((t - d.lo) / (d.hi - d.lo)) * 255f).toInt().coerceIn(0, 255)
+                val bh = hist[i].toFloat() / peak * (hh - 6f)
+                drawRect(Color(0xFFB8BCC8), Offset(i * bw, bottom - 6f - bh), Size(bw - 1f, bh))
+                drawRect(Color(lut[v] or (0xFF shl 24)), Offset(i * bw, bottom - 4f), Size(bw, 4f))
+            }
+            drawText(tm.measure(S.histogram, small), topLeft = Offset(0f, 0f))
+            drawText(tm.measure("%.1f".format(lo), small), topLeft = Offset(0f, bottom + 1f))
+            val hiT = tm.measure("%.1f °C".format(hi), small)
+            drawText(hiT, topLeft = Offset(size.width - hiT.size.width, bottom + 1f))
+        }
+        Spacer(Modifier.width(12.dp))
+        Canvas(Modifier.weight(1f).fillMaxHeight()) {
+            drawText(tm.measure(S.profile, small), topLeft = Offset(0f, 0f))
+            val l = p.line
+            if (l == null) { drawText(tm.measure(S.noLine, small), topLeft = Offset(0f, size.height / 2)); return@Canvas }
+            val v = Analysis.profile(d.raw, d.w, d.h, l)
+            val mn = v.min(); val mx = maxOf(v.max(), mn + 0.1f)
+            val left = 44f; val top = 16f; val bottom = size.height - 16f
+            val ww = size.width - left; val hh = bottom - top
+            drawRect(Color.DarkGray, Offset(left, top), Size(ww, hh), style = Stroke(1f))
+            var prev: Offset? = null
+            for (i in v.indices) {
+                val pt = Offset(left + i * ww / (v.size - 1), bottom - (v[i] - mn) / (mx - mn) * hh)
+                prev?.let { drawLine(Color.White, it, pt, 1.5f) }
+                prev = pt
+            }
+            drawText(tm.measure("%.1f".format(mx), small), topLeft = Offset(0f, top))
+            drawText(tm.measure("%.1f".format(mn), small), topLeft = Offset(0f, bottom - 14f))
+            drawText(tm.measure("A", small), topLeft = Offset(left, bottom + 1f))
+            val bT = tm.measure("B  %.0f px".format(l.length), small)
+            drawText(bT, topLeft = Offset(size.width - bT.size.width, bottom + 1f))
+        }
     }
 }
 

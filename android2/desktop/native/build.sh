@@ -32,7 +32,12 @@ linux)
     cp "$bdir/magbridge" "$out/linux-x64/magbridge"
     # ltsr (Thermal SR, ncnn + Vulkan) in the same container
     sr ${MAGBRIDGE_NCNN:-sr/third_party/ncnn} "$(realpath "$out")/../../sr-linux" libretherm-magbridge-linux:1 "$jdk/include" ""
-    cp "$(realpath "$out")/../../sr-linux/libltsr.so" "$out/linux-x64/libltsr.so" ;;
+    cp "$(realpath "$out")/../../sr-linux/libltsr.so" "$out/linux-x64/libltsr.so"
+    ubd="$(realpath "$out")/../../usb-linux"; mkdir -p "$ubd"
+    docker run --rm -u "$(id -u):$(id -g)" -v "$PWD/usb:/src:ro" -v "$jdk/include:/jni:ro" -v "$ubd:/b" \
+        libretherm-magbridge-linux:1 sh -c \
+        '[ -f /b/build.ninja ] || cmake -G Ninja -S /src -B /b -DJNI_INCLUDE=/jni > /b/cmake.log && ninja -C /b ltusb'
+    cp "$ubd/libltusb.so" "$out/linux-x64/libltusb.so" ;;
 windows)
     mkdir -p "$out/windows-x64"
     docker build -q -t magviewer-mingw:1 - < Dockerfile.mingw > /dev/null
@@ -60,6 +65,13 @@ windows)
              -DZLIB_SRC=/deps/zlib/zlib-1.3.1 -DLIBUSB_INCLUDE_DIR=/deps/libusb/include \
              -DLIBUSB_LIBRARY=/deps/libusb/MinGW64/static/libusb-1.0.a -DBoost_INCLUDE_DIR=/tmp/boostroot/include > /b/cmake.log \
          && ninja -C /b magbridge'
-    cp "$bdir/magbridge.exe" "$out/windows-x64/magbridge.exe" ;;
+    cp "$bdir/magbridge.exe" "$out/windows-x64/magbridge.exe"
+    ubd="$(realpath "$out")/../../usb-windows"; mkdir -p "$ubd"
+    docker run --rm -u "$(id -u):$(id -g)" -v "$PWD/usb:/src:ro" -v "$jdk/include:/jni:ro" \
+        -v "$(realpath "$deps"):/deps:ro" -v "$ubd:/b" libretherm-native:1 sh -c \
+        '[ -f /b/build.ninja ] || cmake -G Ninja -S /src -B /b -DCMAKE_TOOLCHAIN_FILE=/src/mingw64.cmake -DJNI_INCLUDE=/jni \
+             -DLIBUSB_INCLUDE_DIR=/deps/libusb/include -DLIBUSB_LIBRARY=/deps/libusb/MinGW64/static/libusb-1.0.a > /b/cmake.log \
+         && ninja -C /b ltusb'
+    cp "$ubd/ltusb.dll" "$out/windows-x64/ltusb.dll" ;;
 *) echo "usage: build.sh linux|windows <jdk> <out>" >&2; exit 2 ;;
 esac
