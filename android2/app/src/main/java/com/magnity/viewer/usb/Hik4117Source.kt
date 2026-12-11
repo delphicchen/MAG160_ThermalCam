@@ -138,6 +138,13 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         private const val KEY_RESTORE_2038 = "restore_2038"
         /** "coding,fmt,frame,interval" of the stream that gave temperatures (coding 0: unchanged). */
         private const val KEY_LIVE = "live_stream"
+        /** 2038 as it was before that stream's coding was set: what [stop] puts back. */
+        private const val KEY_LIVE_ORIG = "live_orig_2038"
+        /** Right after the stream starts, 2.0 firmware answers GET_LEN 0 to every command for
+         *  a few seconds (issue #4, 12-11 report): wait this long for 2038 to read. */
+        private const val COMMANDS_WAIT_MS = 10_000L
+        /** A kept stream must give its temperatures within this long after it is set. */
+        private const val RESUME_WAIT_MS = 6_000L
         /** Temperature frames per second a stream must give to replace 2046. */
         private const val LIVE_MIN_FPS = 2f
 
@@ -312,7 +319,10 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
             else "video: no frame in 3 s (payloads=$payloads bad=$badHeaders err=$bulkErrors)")
 
         if (versionProbe()) {
-            if (!legacy) restorePending2038() else legacyProbe()
+            if (!legacy) {
+                waitCommands()
+                restorePending2038()
+            } else legacyProbe()
             readInfo()
             if (!legacy) compensationOff()        // legacy writes: format not decoded yet
             resumeLive()
@@ -457,7 +467,7 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
                 }
                 return
             }
-            val o = simpleGet(3, 5)
+            val o = read2038(COMMANDS_WAIT_MS) ?: error("2038 does not read")
             orig = o
             say("2038 stream param: ${hex(o)}")
             check(o.size >= 2) { "2038 payload too short" }
@@ -515,8 +525,12 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         liveOrig = if (l.coding != null) orig else null
         liveLabel = "coding=${l.coding ?: "–"} ${l.pick.label}"
         streamLive = true
-        prefs?.edit()?.putString(KEY_LIVE,
-            "${l.coding ?: 0},${l.pick.fmt},${l.pick.frame},${l.pick.interval}")?.apply()
+        prefs?.edit()?.let { e ->
+            e.putString(KEY_LIVE, "${l.coding ?: 0},${l.pick.fmt},${l.pick.frame},${l.pick.interval}")
+            if (l.coding != null && orig != null) e.putString(KEY_LIVE_ORIG, hex(orig, orig.size, ""))
+            else e.remove(KEY_LIVE_ORIG)
+            e.apply()
+        }
         say("LIVE stream: $liveLabel → %.1f temperature frames/s (kept for the next connect)".format(l.tps))
     }
 
@@ -524,7 +538,7 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
      *  it, go back to 2046 and let the test run again. */
     private fun resumeLive() {
         val p = prefs?.getString(KEY_LIVE, null)?.split(',')?.mapNotNull { it.toIntOrNull() } ?: return
-        val forget = { prefs?.edit()?.remove(KEY_LIVE)?.apply() }
+        val forget = { prefs?.edit()?.remove(KEY_LIVE)?.remove(KEY_LIVE_ORIG)?.apply() }
         if (p.size < 4) { forget(); return }
         val coding = p[0].takeIf { it > 0 }
         if (coding != null && legacy) { forget(); return }
@@ -533,20 +547,24 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         say("— live stream from the last test: coding=${coding ?: "–"} ${pick.label}")
         testing = true
         try {
-            val orig = if (coding == null) null else runCatching { simpleGet(3, 5) }.getOrNull()
-                ?.takeIf { it.size >= 2 }
+            // 2038 now, else the copy kept with the stream (the firmware may still be starting)
+            val orig = if (coding == null) null else read2038(3000) ?: unhex(prefs?.getString(KEY_LIVE_ORIG, null))
+                ?.also { say("  2038 does not read yet — the kept original ${hex(it)}") }
             if (coding != null && orig == null) { say("  2038 read failed — test instead"); forget(); return }
             if (orig != null) prefs?.edit()?.putString(KEY_RESTORE_2038, hex(orig, orig.size, ""))?.apply()
             val t0 = streamTemps
             goLive(Live(coding, pick, 0f), orig)
             streamLive = false                    // until it proves itself
-            Thread.sleep(3000)
+            val since = System.currentTimeMillis()
+            while (streamTemps - t0 < LIVE_MIN_FPS * 3 && running.get() &&
+                   System.currentTimeMillis() - since < RESUME_WAIT_MS) Thread.sleep(100)
             val n = streamTemps - t0
+            val secs = (System.currentTimeMillis() - since) / 1000f
             if (n >= LIVE_MIN_FPS * 3) {
                 streamLive = true
-                say("  $n temperature frames in 3 s — live")
+                say("  $n temperature frames in %.1f s — live".format(secs))
             } else {
-                say("  $n temperature frames in 3 s — back to 2046, the test runs again")
+                say("  $n temperature frames in %.1f s — back to 2046, the test runs again".format(secs))
                 forget()
                 orig?.let { restore2038(it, "after a failed resume") }
                 liveOrig = null
@@ -559,7 +577,7 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
 
     private fun restore2038(o: ByteArray, why: String) {
         val err = runCatching { simpleSet(3, 5, o.copyOf().also { it[0] = 1 }) }.getOrDefault(-1)
-        val back = runCatching { simpleGet(3, 5) }.getOrNull()
+        val back = read2038(2000)
         val same = back != null && back.size == o.size && (1 until o.size).all { back[it] == o[it] }
         if (same) prefs?.edit()?.remove(KEY_RESTORE_2038)?.apply()
         say("2038 restored $why: err=$err, now ${back?.let { hex(it) } ?: "?"}" +
@@ -569,12 +587,32 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
     /** A test that died mid-way (crash, unplug) left its original in prefs. */
     private fun restorePending2038() {
         val s = prefs?.getString(KEY_RESTORE_2038, null) ?: return
-        val o = runCatching {
-            ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-        }.getOrNull()
-        if (o == null || o.size < 2) { prefs?.edit()?.remove(KEY_RESTORE_2038)?.apply(); return }
+        val o = unhex(s)
+        if (o == null) { prefs?.edit()?.remove(KEY_RESTORE_2038)?.apply(); return }
         restore2038(o, "from an interrupted test")
     }
+
+    /** 2038, read again every 250 ms for up to [waitMs] while the firmware answers GET_LEN 0. */
+    private fun read2038(waitMs: Long): ByteArray? {
+        val until = System.currentTimeMillis() + waitMs
+        while (true) {
+            runCatching { simpleGet(3, 5) }.getOrNull()?.takeIf { it.size >= 2 }?.let { return it }
+            if (!running.get() || System.currentTimeMillis() >= until) return null
+            Thread.sleep(250)
+        }
+    }
+
+    /** Wait for the command channel before the first query (see [COMMANDS_WAIT_MS]). */
+    private fun waitCommands() {
+        val t0 = System.currentTimeMillis()
+        val ok = read2038(COMMANDS_WAIT_MS) != null
+        val secs = (System.currentTimeMillis() - t0) / 1000f
+        if (!ok) say("commands: no answer in %.0f s — going on".format(secs))
+        else if (secs >= 0.2f) say("commands answer after %.1f s".format(secs))
+    }
+
+    private fun unhex(s: String?): ByteArray? = s?.takeIf { it.length >= 4 && it.length % 2 == 0 }
+        ?.let { t -> runCatching { ByteArray(t.length / 2) { t.substring(it * 2, it * 2 + 2).toInt(16).toByte() } }.getOrNull() }
 
     private class Sample(val frames: Long, val fps: Float, val kbps: Float, val len: Int,
                          val kind: String, val head: String, val bad: Long, val full: Long,
