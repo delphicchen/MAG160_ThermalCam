@@ -53,6 +53,15 @@ Magnity 已不再維護 MAG160 的 coresdk，也拿不到 Windows / Linux 版 SD
 - libusb 攔截、`MAG_LinkCamera` 開相機（取代 Android 的 fd）、`MAG_StartProcessImage`
   的畫面回呼、FFC；校正檔下載到使用者資料夾。
 - 接進電腦版的熱像儀清單，和 Tiny / HIK 並列。
+- **進度（2026-12-11）**：
+  - USB 轉接（`usb_bridge.cpp`）完成：SDK 內建的 libusb 函式全部轉到電腦的 libusb，
+    `libusb_wrap_fd` 改成自己開第一台 833c 相機。
+  - 實機：160×120、約 15 fps、單核約 10%、記憶體 150 MB；FFC 正常（停約 0.8 秒、溫度不跳）。
+  - 接進電腦版：magbridge 改成**子行程**（`host.cpp`），用 stdout 傳畫面、stdin 收指令；
+    SDK 當掉只會結束子行程。使用者第一次選 `libcoresdk.so` 或直接選 APK，複製到快取資料夾。
+  - 打包：在 Ubuntu 22.04 容器編譯（glibc 2.35），放進 jar；`.deb` 加 libusb 相依和 udev 規則。
+  - 校正檔備份：`C:\Users\Delphic\MAG160_cali_backup\`（和 6 月的 `recon/mag_cali.bin` 相同）。
+  - 待做：電腦版視窗實機測試（相機被拔掉，等插回）、拔插測試。
 
 ### 第 3 步：Windows 和穩定性（約 1 週）
 - MinGW 交叉編譯 magbridge + Dynarmic；USB 用 libusb + WinUSB（Zadig 換驅動，寫進說明）。
