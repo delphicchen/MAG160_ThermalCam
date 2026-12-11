@@ -58,6 +58,26 @@ object S {
     val otherCamera = t("not a thermal camera — brightness shown as °C, to test the path only",
                         "不是熱像儀 — 亮度當溫度顯示，只用來測試", "不是热像仪 — 亮度当温度显示，仅用于测试")
     val disconnect = t("Disconnect", "中斷連線", "断开连接")
+    val ffc = t("FFC (shutter)", "FFC 校正", "FFC 校正")
+    val mag160Detail = t("vendor SDK, run in an emulator", "原廠 SDK（模擬器執行）", "原厂 SDK（模拟器运行）")
+    val sdkMissing = t("first time: choose libcoresdk.so, or the LibreTherm APK that carries it",
+                       "第一次使用：選 libcoresdk.so，或直接選 LibreTherm 的 APK", "第一次使用：选 libcoresdk.so，或直接选 LibreTherm 的 APK")
+    val sdkPickTitle = t("The MAG160 SDK: libcoresdk.so (arm64-v8a) or the LibreTherm APK",
+                         "MAG160 SDK：libcoresdk.so（arm64-v8a）或 LibreTherm 的 APK", "MAG160 SDK：libcoresdk.so（arm64-v8a）或 LibreTherm 的 APK")
+    val sdkChange = t("Use another SDK file…", "更換 SDK 檔…", "更换 SDK 文件…")
+    val sdkArm32 = t("this is the 32-bit SDK (armeabi-v7a); the 64-bit one (arm64-v8a) is needed",
+                     "這是 32 位元的 SDK（armeabi-v7a），要用 64 位元版（arm64-v8a）", "这是 32 位的 SDK（armeabi-v7a），需要 64 位版（arm64-v8a）")
+    val sdkNotInApk = t("this APK has no lib/arm64-v8a/libcoresdk.so", "這個 APK 裡沒有 lib/arm64-v8a/libcoresdk.so",
+                        "这个 APK 里没有 lib/arm64-v8a/libcoresdk.so")
+    val sdkNotSdk = t("not the MAG160 SDK (libcoresdk.so, arm64-v8a)", "不是 MAG160 的 SDK（libcoresdk.so，arm64-v8a）",
+                      "不是 MAG160 的 SDK（libcoresdk.so，arm64-v8a）")
+    val mag160NotFound = t("no MAG160 on USB", "USB 上找不到 MAG160", "USB 上找不到 MAG160")
+    val mag160NoAccess = if (NativeFiles.windows)
+        t("no access to the MAG160: give it the WinUSB driver with Zadig first",
+          "無法存取 MAG160：要先用 Zadig 把驅動換成 WinUSB", "无法访问 MAG160：要先用 Zadig 把驱动换成 WinUSB")
+    else t("no USB permission for the MAG160: the .deb sets it up; otherwise add the udev rule (README)",
+           "沒有 MAG160 的 USB 權限：裝 .deb 版會自動設定，否則要加 udev 規則（見 README）",
+           "没有 MAG160 的 USB 权限：装 .deb 版会自动设置，否则要加 udev 规则（见 README）")
     val record = t("Record", "錄影", "录像")
     val stopRecord = t("Stop", "停止", "停止")
     val recordFolder = t("Folder…", "資料夾…", "文件夹…")

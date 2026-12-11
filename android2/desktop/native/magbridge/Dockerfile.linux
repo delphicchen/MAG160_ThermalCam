@@ -1,0 +1,7 @@
+# magbridge for Linux: built on Ubuntu 22.04 so the binary needs no newer glibc than 2.35
+# (a newer base pulls in symbols such as __isoc23_strtol@GLIBC_2.38).
+FROM ubuntu:22.04
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        g++-12 cmake ninja-build libboost-dev zlib1g-dev libusb-1.0-0-dev \
+    && rm -rf /var/lib/apt/lists/*
+ENV CC=gcc-12 CXX=g++-12

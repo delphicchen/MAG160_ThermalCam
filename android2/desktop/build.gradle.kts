@@ -79,7 +79,7 @@ compose.desktop {
  *  in Docker; both ride in the jar under /native/<os>-x64/, so either OS's build has both. */
 val nativeOut = layout.buildDirectory.dir("native-res/native")
 fun nativeTask(os: String, jdk: () -> String?) = tasks.register<Exec>("native${os.replaceFirstChar { it.uppercase() }}") {
-    inputs.files(fileTree("native"))
+    inputs.files(fileTree("native") { exclude("magbridge/third_party/**", "magbridge/build*/**") })
     outputs.dir(nativeOut.map { it.dir("$os-x64") })
     doFirst { require(jdk() != null) { "pass -PjdkLinux=… -PjdkWindows=… (their include/ has jni.h)" } }
     executable = "sh"
@@ -106,7 +106,8 @@ tasks.register<Tar>("linuxTarGz") {
  * - built here on Debian 13 it names the 64-bit-time libraries (libasound2t64, libpng16-16t64),
  *   which Debian 12 / Ubuntu 22.04 call libasound2 / libpng16-16; either now satisfies it;
  * - its scripts ran xdg-desktop-menu, which fails (and leaves the package half installed) where
- *   there is no menu folder yet: the menu entry is a plain file of the package instead.
+ *   there is no menu folder yet: the menu entry is a plain file of the package instead;
+ * - the MAG160 (magbridge): libusb, and a udev rule giving the logged-in user the camera.
  */
 tasks.register<Exec>("linuxDeb") {
     dependsOn("packageDeb")
@@ -119,6 +120,12 @@ tasks.register<Exec>("linuxDeb") {
         rm -rf "$1"; dpkg-deb -R "${'$'}deb" "$1"
         sed -i -E '/^Depends:/ s/(lib[a-z0-9.-]+)t64([,]|${'$'})/\1t64 | \1\2/g; /^Depends:/ s/, xdg-utils//' "$1/DEBIAN/control"
         sed -i '/xdg-desktop-menu/d' "$1/DEBIAN/postinst" "$1/DEBIAN/prerm"
+        sed -i -E '/^Depends:/ s/$/, libusb-1.0-0/' "$1/DEBIAN/control"
+        mkdir -p "$1/usr/lib/udev/rules.d"
+        printf '%s\n' '# LibreTherm: the logged-in user may open a Magnity MAG160 (USB 833c)' \
+            'SUBSYSTEM=="usb", ATTR{idVendor}=="833c", MODE="0660", TAG+="uaccess"' \
+            > "$1/usr/lib/udev/rules.d/70-libretherm-mag160.rules"
+        sed -i '1a command -v udevadm > /dev/null \&\& { udevadm control --reload-rules; udevadm trigger --subsystem-match=usb --attr-match=idVendor=833c; } || true' "$1/DEBIAN/postinst"
         mkdir -p "$1/usr/share/applications"
         sed 's/^Exec=.*/& %f/' "$1/opt/libretherm/lib/libretherm-LibreTherm.desktop" > "$1/usr/share/applications/libretherm.desktop"
         chmod -R go-w "$1/usr"

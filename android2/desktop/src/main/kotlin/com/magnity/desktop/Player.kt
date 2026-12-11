@@ -59,7 +59,7 @@ class Player(private val scope: CoroutineScope) {
     var recFile by mutableStateOf<File?>(null); private set
     var recFrames by mutableIntStateOf(0); private set
     /** Cameras found by the last [scanCameras], or why there are none. */
-    var cameras by mutableStateOf<List<Pair<UvcRaw.Device, UvcRaw.Format>>>(emptyList()); private set
+    var cameras by mutableStateOf<List<CameraChoice>>(emptyList()); private set
     var cameraNote by mutableStateOf<String?>(null); private set
 
     private class LiveFrame(val src: LiveSource, val t: FloatArray, val n: Int, val tMs: Long)
@@ -152,14 +152,29 @@ class Player(private val scope: CoroutineScope) {
         }
     }
 
-    /** The cameras on this computer, thermal ones first (UvcSource.candidates). */
+    /** The cameras on this computer: a MAG160 (Mag160), then UVC ones, thermal first. */
     fun scanCameras() {
         scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { UvcSource.candidates() } }
-            r.onSuccess { cameras = it; cameraNote = if (it.isEmpty()) S.noCamera else null }
-             .onFailure { cameras = emptyList(); cameraNote = S.cameraFailed(it.message ?: it.javaClass.simpleName) }
+            val (mag, uvc) = withContext(Dispatchers.IO) {
+                // no helper for this OS: no MAG160 entry, and nothing to say about it
+                val m = Mag160.helper.map { runCatching { Mag160.present() } }.getOrNull()
+                m to runCatching { UvcSource.choices() }
+            }
+            val list = mutableListOf<CameraChoice>()
+            val notes = mutableListOf<String>()
+            mag?.onSuccess { pr ->
+                if (pr.count > 0) list += CameraChoice("MAG160",
+                    if (pr.noAccess) S.mag160NoAccess else if (Mag160.sdkReady()) S.mag160Detail else S.sdkMissing,
+                    needsSdk = true) { Mag160Source() }
+            }?.onFailure { notes += S.cameraFailed("MAG160: ${it.message ?: it.javaClass.simpleName}") }
+            uvc.onSuccess { list += it }.onFailure { notes += S.cameraFailed(it.message ?: it.javaClass.simpleName) }
+            cameras = list
+            cameraNote = (notes + listOfNotNull(S.noCamera.takeIf { list.isEmpty() && notes.isEmpty() })).joinToString("\n").ifEmpty { null }
         }
     }
+
+    /** A shutter calibration on the camera shown, where it has one. */
+    fun ffc() { live?.takeIf { it.canFfc }?.ffc() }
 
     /** Show [open]'s camera, in place of a file or another camera. */
     fun startLive(label: String, open: () -> LiveSource) {

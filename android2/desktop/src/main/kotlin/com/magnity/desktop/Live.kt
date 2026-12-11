@@ -11,7 +11,14 @@ interface LiveSource : AutoCloseable {
     /** The next frame's temperatures, °C, row-major; null on a timeout. Throws when gone. */
     fun next(timeoutMs: Int): FloatArray?
     fun diag(): String = ""
+    /** Has a shutter calibration (FFC) to trigger by hand; [ffc] may come from any thread. */
+    val canFfc: Boolean get() = false
+    fun ffc() {}
 }
+
+/** An entry of the camera list; [open] runs off the UI thread. [needsSdk]: the MAG160,
+ *  whose vendor SDK the user points to once (Mag160). */
+class CameraChoice(val title: String, val detail: String, val needsSdk: Boolean = false, val open: () -> LiveSource)
 
 /**
  * Thermal modules that stream temperatures inside an ordinary UVC YUYV frame — the layouts
@@ -87,6 +94,12 @@ class UvcSource(private val dev: UvcRaw.Device, private val fmt: UvcRaw.Format) 
                 ?: d.formats.filter { it.fourcc == "YUYV" }.minByOrNull { it.w * it.h }
             f?.let { d to it }
         }.sortedBy { (_, f) -> if (CameraKind.of(f) == CameraKind.GENERIC) 1 else 0 }
+
+        fun choices(): List<CameraChoice> = candidates().map { (d, f) ->
+            val kind = CameraKind.of(f)
+            CameraChoice(kind.title.ifEmpty { d.name },
+                         if (kind == CameraKind.GENERIC) "$f — ${S.otherCamera}" else "${d.name} · $f") { UvcSource(d, f) }
+        }
     }
 }
 

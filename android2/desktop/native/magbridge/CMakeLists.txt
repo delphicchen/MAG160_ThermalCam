@@ -30,3 +30,9 @@ set_target_properties(magbridge_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_executable(magbridge_probe probe.cpp)
 target_link_libraries(magbridge_probe PRIVATE magbridge_core)
+
+# the desktop app's MAG160 helper (host.cpp): one file to ship, glibc and libusb from the system
+add_executable(magbridge host.cpp)
+target_link_libraries(magbridge PRIVATE magbridge_core)
+target_include_directories(magbridge PRIVATE ${LIBUSB_INCLUDE_DIR})
+target_link_options(magbridge PRIVATE -static-libstdc++ -static-libgcc)

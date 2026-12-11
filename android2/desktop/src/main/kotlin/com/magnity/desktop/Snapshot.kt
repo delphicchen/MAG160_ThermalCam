@@ -25,24 +25,29 @@ object Snapshot {
     }
 
     /**
-     * `--live-snapshot <camera # | file.mgt> out.png [frames] [rec.mgt]`: reads [frames] frames
-     * (default 50) from a camera (its number in the list printed) or a recording replayed as
-     * one, the way the window does — optionally recording them — and draws the last.
+     * `--live-snapshot <camera # | mag160 | file.mgt> out.png [frames] [rec.mgt | -] [MAG160 SDK]`:
+     * reads [frames] frames (default 50) from a camera (its number in the list printed, or the
+     * MAG160 — its SDK file taken first when given) or a recording replayed as one, the way the
+     * window does — optionally recording them — and draws the last.
      */
     fun live(args: List<String>) {
         System.setProperty("java.awt.headless", "true")
         if (args.size < 2) {
-            System.err.println("usage: --live-snapshot <camera # | file.mgt> out.png [frames] [rec.mgt]")
+            System.err.println("usage: --live-snapshot <camera # | mag160 | file.mgt> out.png [frames] [rec.mgt | -] [MAG160 SDK]")
             exitProcess(2)
         }
-        val src: LiveSource = if (args[0].endsWith(".${MgtFile.EXT}")) ReplaySource(File(args[0])) else {
+        val src: LiveSource = if (args[0].endsWith(".${MgtFile.EXT}")) ReplaySource(File(args[0]))
+        else if (args[0] == "mag160") {
+            args.getOrNull(4)?.let { sdk -> Mag160.importSdk(File(sdk))?.let { System.err.println(it); exitProcess(1) } }
+            Mag160Source()
+        } else {
             val cams = UvcSource.candidates()
             cams.forEachIndexed { i, (d, f) -> println("camera $i: ${d.name} [${d.id}] $f → ${CameraKind.of(f)}; all: ${d.formats}") }
             val (d, f) = cams.getOrNull(args[0].toInt()) ?: run { System.err.println("no camera ${args[0]}"); exitProcess(1) }
             UvcSource(d, f)
         }
         val want = args.getOrNull(2)?.toIntOrNull() ?: 50
-        val rec = args.getOrNull(3)?.let { MgtWriter(File(it), src.width, src.height) }
+        val rec = args.getOrNull(3)?.takeIf { it != "-" }?.let { MgtWriter(File(it), src.width, src.height) }
         val renderer = Renderer()
         val look = Settings.loadLook()
         var r: Rendered? = null

@@ -313,20 +313,26 @@ private fun CameraSection(p: Player) {
         Info(S.size, "${src.width} × ${src.height}")
         Info(S.rate, "%.1f fps".format(p.liveFps))
         if (p.liveInfo.isNotEmpty()) Text(p.liveInfo, fontSize = 11.sp, color = Color.Gray)
-        TextButton(onClick = { p.stopLive() }) { Text(S.disconnect) }
+        Row {
+            if (src.canFfc) TextButton(onClick = { p.ffc() }) { Text(S.ffc) }
+            TextButton(onClick = { p.stopLive() }) { Text(S.disconnect) }
+        }
         HorizontalDivider()
     }
     OutlinedButtonRow(S.findCameras) { p.scanCameras() }
-    for ((dev, fmt) in p.cameras) {
-        val kind = CameraKind.of(fmt)
+    for (c in p.cameras) {
         Column(
-            Modifier.fillMaxWidth().clickable { p.startLive(dev.name) { UvcSource(dev, fmt) } }
-                .border(1.dp, Color.DarkGray, RoundedCornerShape(4.dp)).padding(6.dp)
+            Modifier.fillMaxWidth().clickable {
+                // the MAG160's SDK: asked for once, kept (Mag160.importSdk)
+                if (c.needsSdk && !Mag160.sdkReady() && !pickSdk(p)) return@clickable
+                p.startLive(c.title, c.open)
+            }.border(1.dp, Color.DarkGray, RoundedCornerShape(4.dp)).padding(6.dp)
         ) {
-            Text(kind.title.ifEmpty { dev.name }, fontSize = 13.sp)
-            Text(if (kind == CameraKind.GENERIC) "$fmt — ${S.otherCamera}" else "${dev.name} · $fmt",
-                 fontSize = 11.sp, color = Color.Gray)
+            Text(c.title, fontSize = 13.sp)
+            Text(c.detail, fontSize = 11.sp, color = Color.Gray)
         }
+        if (c.needsSdk && Mag160.sdkReady())
+            TextButton(onClick = { if (pickSdk(p)) p.scanCameras() }) { Text(S.sdkChange, fontSize = 12.sp) }
     }
     p.cameraNote?.let { Text(it, fontSize = 12.sp, color = Color.Gray) }
 }
@@ -372,4 +378,15 @@ private fun NumberField(label: String, value: Float, set: (Float) -> Unit) {
     LaunchedEffect(value) { if (text.replace(',', '.').toFloatOrNull() != value) text = "%.1f".format(value) }
     OutlinedTextField(text, { s -> text = s; s.replace(',', '.').toFloatOrNull()?.let(set) },
                       label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+}
+
+/** Asks for the MAG160 SDK (libcoresdk.so, or the APK carrying it); true once it is in place. */
+private fun pickSdk(p: Player): Boolean {
+    val d = java.awt.FileDialog(null as java.awt.Frame?, S.sdkPickTitle, java.awt.FileDialog.LOAD)
+    d.setFilenameFilter { _, n -> n.endsWith(".so", true) || n.endsWith(".apk", true) || n.endsWith(".zip", true) }
+    d.isVisible = true
+    val name = d.file ?: return false
+    val why = Mag160.importSdk(java.io.File(d.directory, name))
+    if (why != null) p.error = S.cameraFailed(why)
+    return why == null
 }

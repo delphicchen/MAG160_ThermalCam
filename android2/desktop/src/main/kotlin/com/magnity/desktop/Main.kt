@@ -45,6 +45,7 @@ fun main(args: Array<String>) {
                 // number) or a recording replayed as one
                 "--camera" -> args.getOrNull(1)?.let { c ->
                     if (c.endsWith(".${MgtFile.EXT}")) player.startLive(c) { ReplaySource(File(c)) }
+                    else if (c == "mag160") player.startLive("MAG160") { Mag160Source() }
                     else player.startLive("camera $c") {
                         val (d, f) = UvcSource.candidates()[c.toInt()]
                         UvcSource(d, f)

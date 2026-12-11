@@ -1,8 +1,5 @@
 package com.magnity.desktop
 
-import java.io.File
-import java.security.MessageDigest
-
 /**
  * Raw UVC frames through the OS's camera stack (native/uvcraw*.cpp): V4L2 on Linux, Media
  * Foundation on Windows — no driver to install. The library rides in the jar
@@ -19,25 +16,7 @@ object UvcRaw {
     val loaded: Result<Unit> by lazy { runCatching { load() } }
 
     private fun load() {
-        val os = System.getProperty("os.name").lowercase()
-        val (dir, name) = when {
-            "win" in os -> "windows-x64" to "uvcraw.dll"
-            "linux" in os -> "linux-x64" to "libuvcraw.so"
-            else -> error("no camera support on ${System.getProperty("os.name")}")
-        }
-        val bytes = UvcRaw::class.java.getResourceAsStream("/native/$dir/$name")?.use { it.readBytes() }
-            ?: error("this build has no $dir camera library")
-        val hash = MessageDigest.getInstance("SHA-256").digest(bytes).take(6).joinToString("") { "%02x".format(it) }
-        val home = System.getenv("LOCALAPPDATA")?.let(::File)
-            ?: File(System.getProperty("user.home"), ".cache")
-        val f = File(home, "LibreTherm/native/$hash/$name")
-        if (!f.isFile || f.length() != bytes.size.toLong()) {
-            f.parentFile.mkdirs()
-            val tmp = File(f.parentFile, "$name.tmp")
-            tmp.writeBytes(bytes)
-            tmp.renameTo(f)
-        }
-        System.load(f.absolutePath)
+        System.load(NativeFiles.extract(if (NativeFiles.windows) "uvcraw.dll" else "libuvcraw.so").absolutePath)
     }
 
     fun list(): List<Device> {
