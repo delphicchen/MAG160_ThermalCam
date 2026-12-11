@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <thread>
 
 using namespace mb;
@@ -67,8 +68,8 @@ int main(int argc, char** argv) {
     std::printf("initializers done (%.0f ms)\n", ms());
 
     const char* dir = argc > 2 ? argv[2] : "/tmp/magbridge";
-    std::string mk = std::string("mkdir -p '") + dir + "'";
-    if (std::system(mk.c_str())) {}
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
     call(fn("MAG_SetStorageDir"), {gstrdup(dir)});
 
     u32 ch = 0;

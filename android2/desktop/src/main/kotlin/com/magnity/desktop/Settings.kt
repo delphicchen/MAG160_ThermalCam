@@ -18,6 +18,8 @@ object Settings {
             denoise = p.getBoolean("denoise", d.denoise),
             dde = p.getBoolean("dde", d.dde),
             smooth = p.getBoolean("smooth", d.smooth),
+            sr = p.getBoolean("sr", d.sr),
+            srGpu = p.getInt("sr_gpu", d.srGpu),
         )
     }
 
@@ -25,7 +27,13 @@ object Settings {
         p.put("palette", l.palette); p.putFloat("gamma", l.gamma); p.putBoolean("auto", l.auto)
         p.putFloat("lo", l.lo); p.putFloat("hi", l.hi); p.putBoolean("denoise", l.denoise)
         p.putBoolean("dde", l.dde); p.putBoolean("smooth", l.smooth)
+        p.putBoolean("sr", l.sr); p.putInt("sr_gpu", l.srGpu)
     }
+
+    /** Thermal SR's AUTO pick: "<the GPUs' names>\t<device>" (ThermalSr.autoChoice). */
+    var srAutoPick: String?
+        get() = p.get("sr_auto_pick", null)
+        set(v) { if (v == null) p.remove("sr_auto_pick") else p.put("sr_auto_pick", v) }
 
     var lastDir: String?
         get() = p.get("last_dir", null)

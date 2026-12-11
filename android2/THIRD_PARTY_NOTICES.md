@@ -72,6 +72,29 @@
   `app/qnn/` (git-ignored). The SDK's licence (`LICENSE.pdf`) and notices
   (`QNN_NOTICE.txt`) go into the app's `assets/licenses/`.
 
+## Desktop app (LibreTherm desktop) — bundled libraries
+The licence texts are in the packages' `legal/` folder (`desktop/packaging/legal/`).
+- ncnn 20260526 (https://github.com/Tencent/ncnn) — BSD 3-Clause, Copyright (c) THL A29
+  Limited, a Tencent company. Built from source with Vulkan (`desktop/native/sr/`) and linked
+  statically into `libltsr.so` / `ltsr.dll`, the desktop Thermal SR; it loads the system's
+  Vulkan loader at run time.
+- Dynarmic (https://github.com/azahar-emu/dynarmic) — 0BSD; with its bundled fmt (MIT), mcl
+  (MIT), robin-map (MIT), xbyak (BSD 3-Clause), Zydis and Zycore (MIT), and Boost headers
+  (Boost Software License 1.0). Linked into `magbridge` / `magbridge.exe`, the MAG160 helper
+  (`desktop/native/magbridge/`), which runs the user's own copy of the Magnity SDK; the SDK
+  itself is not shipped.
+- libusb 1.0 (https://libusb.info) — LGPL 2.1 or later. Linux: the system's shared
+  library (the .deb depends on `libusb-1.0-0`). Windows: libusb 1.0.30's own MinGW-w64 build,
+  linked statically into `magbridge.exe`; to relink it with another libusb, build
+  `desktop/native/magbridge/` from this repository (`desktop/native/build.sh windows`).
+- zlib 1.3.1 (https://zlib.net) — zlib licence; compiled into `magbridge.exe`.
+- miniz 3.1.2 (https://github.com/richgel999/miniz) — MIT; in the Windows launcher.
+- MinGW-w64 runtime and GCC's libgomp / libstdc++ — linked statically into the Windows
+  libraries under the GCC Runtime Library Exception.
+- Compose Multiplatform, Skiko, Kotlin — Apache License 2.0 (in the app's jars).
+- Eclipse Temurin OpenJDK 21 runtime — GPL 2.0 with the Classpath Exception (its own
+  `legal/` folder is inside `runtime/`).
+
 ## Thermal super-resolution model — weights and training data
 - Initialised from Real-ESRGAN's `realesr-general-x4v3` generator and
   `RealESRGAN_x4plus_netD` discriminator (https://github.com/xinntao/Real-ESRGAN,

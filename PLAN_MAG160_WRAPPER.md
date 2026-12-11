@@ -67,6 +67,13 @@ Magnity 已不再維護 MAG160 的 coresdk，也拿不到 Windows / Linux 版 SD
 - MinGW 交叉編譯 magbridge + Dynarmic；USB 用 libusb + WinUSB（Zadig 換驅動，寫進說明）。
 - 拔插重連、長時間串流、關閉時的執行緒收尾；打包進 exe / zip / deb。
 
+進度（2026-12-11）：
+- `magbridge.exe` 用 MinGW-w64（Docker，`magbridge/mingw64.cmake`）編好：Dynarmic 關掉 xbyak 的快取拓撲（MinGW 12 標頭太舊，用不到），zlib 從原始碼編，libusb 用官方 1.0.30 的 MinGW64 靜態庫（`fetch_win_deps.sh`），全部靜態連結，只依賴 KERNEL32 和 msvcrt。
+- 替身函式的 Windows 版：檔案（`_open`/`_stat64`/二進位模式）、管線（`_pipe` + PeekNamedPipe 模擬 poll）、時間（std::chrono）、mmap 讀檔改成 seek + read。
+- Wine 裡：`magbridge.exe --list` = 0，原廠 SDK 載入（2242 個匯出）、初始化、列舉 0 台、沒相機時連線失敗、關閉通道都正常。
+- 已打包進 exe / zip（`native/windows-x64/magbridge.exe`）。
+- 還沒做：Windows 實機 + WinUSB 驅動、拔插重連、長時間串流。
+
 ## 風險
 
 - SDK 內部的時序和重連執行緒是黑盒子：靠模擬器記錄每個替身呼叫來除錯。

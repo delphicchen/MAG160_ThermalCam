@@ -34,6 +34,18 @@ object S {
     val ddeHint = t("display only — colours no longer scale with °C", "只影響畫面 — 顏色不再與溫度成正比",
                     "仅影响画面 — 颜色不再与温度成正比")
     val smooth = t("Smooth ×4 (bicubic)", "平滑 ×4（雙三次）", "平滑 ×4（双三次）")
+    val sr = t("Thermal SR ×4 (AI)", "AI 超分 ×4（Thermal SR）", "AI 超分 ×4（Thermal SR）")
+    val srAuto = t("Automatic (discrete GPU first)", "自動（獨顯優先）", "自动（独显优先）")
+    val srCpu = t("CPU (slower)", "CPU（較慢）", "CPU（较慢）")
+    val srSmoothHint = t("used when Thermal SR is off or cannot run", "AI 超分關閉或無法執行時使用",
+                         "AI 超分关闭或无法运行时使用")
+    fun srKind(k: String) = when (k) {
+        "discrete" -> t("discrete", "獨顯", "独显")
+        "integrated" -> t("integrated", "內顯", "集显")
+        else -> k
+    }
+    fun srCannot(why: String) = t("Thermal SR cannot run: $why — bicubic instead", "AI 超分無法執行：$why，改用雙三次",
+                                  "AI 超分无法运行：$why，改用双三次")
     val readouts = t("Readouts", "讀數", "读数")
     val max = t("Max", "最高", "最高")
     val min = t("Min", "最低", "最低")

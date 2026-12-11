@@ -6,8 +6,12 @@
 #include <ctime>
 #include <thread>
 
-#include <sys/time.h>
+#ifdef _WIN32
+#include <io.h>
+#else
 #include <unistd.h>
+#endif
+
 
 namespace mb {
 
@@ -16,6 +20,15 @@ namespace {
 char* hp(u64 g) { return reinterpret_cast<char*>(H(g)); }
 
 // ---- time ----
+std::tm local_tm(std::time_t t) {
+    std::tm o{};
+#ifdef _WIN32
+    localtime_s(&o, &t);
+#else
+    localtime_r(&t, &o);
+#endif
+    return o;
+}
 void put_tm(u64 g, const std::tm& t) {   // bionic struct tm: 9 ints, long gmtoff, char* zone
     i32 v[9] = {t.tm_sec, t.tm_min, t.tm_hour, t.tm_mday, t.tm_mon, t.tm_year, t.tm_wday, t.tm_yday, t.tm_isdst};
     std::memcpy(H(g), v, sizeof v);
@@ -32,27 +45,25 @@ std::tm get_tm(u64 g) {
 }
 S(time) { i64 t = i64(std::time(nullptr)); if (c.x(0)) wr<i64>(c.x(0), t); c.ret(u64(t)); }
 S(gettimeofday) {
-    timeval tv; ::gettimeofday(&tv, nullptr);
-    if (c.x(0)) { wr<i64>(c.x(0), i64(tv.tv_sec)); wr<i64>(c.x(0) + 8, i64(tv.tv_usec)); }
+    i64 us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    if (c.x(0)) { wr<i64>(c.x(0), us / 1000000); wr<i64>(c.x(0) + 8, us % 1000000); }
     c.ret(0);
 }
-S(clock_gettime) {
-    timespec ts; ::clock_gettime(clockid_t(c.x(0)) == CLOCK_REALTIME ? CLOCK_REALTIME : CLOCK_MONOTONIC, &ts);
-    wr<i64>(c.x(1), i64(ts.tv_sec)); wr<i64>(c.x(1) + 8, i64(ts.tv_nsec));
+S(clock_gettime) {   // arm64 CLOCK_REALTIME is 0; every other clock as monotonic
+    i64 ns = c.x(0) == 0
+        ? std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count()
+        : std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    wr<i64>(c.x(1), ns / 1000000000); wr<i64>(c.x(1) + 8, ns % 1000000000);
     c.ret(0);
 }
 S(localtime_r) {
-    std::time_t t = std::time_t(rd<i64>(c.x(0)));
-    std::tm out; ::localtime_r(&t, &out);
-    put_tm(c.x(1), out);
+    put_tm(c.x(1), local_tm(std::time_t(rd<i64>(c.x(0)))));
     c.ret(c.x(1));
 }
 S(localtime) {
     thread_local u64 buf = 0;
     if (!buf) buf = gcalloc(1, 64);
-    std::time_t t = std::time_t(rd<i64>(c.x(0)));
-    std::tm out; ::localtime_r(&t, &out);
-    put_tm(buf, out);
+    put_tm(buf, local_tm(std::time_t(rd<i64>(c.x(0)))));
     c.ret(buf);
 }
 S(strftime) {
@@ -216,7 +227,16 @@ S(mmap) {
     u64 p = gmmap(len);
     if (fd >= 0) {
         i64 off = i64(c.x(5));
+#ifdef _WIN32   // a copy of the file's bytes, read at [off] without moving the fd
+        i64 r = -1;
+        i64 was = ::_lseeki64(fd, 0, SEEK_CUR);
+        if (was >= 0 && ::_lseeki64(fd, off, SEEK_SET) >= 0) {
+            r = ::_read(fd, H(p), unsigned(len));
+            ::_lseeki64(fd, was, SEEK_SET);
+        }
+#else
         i64 r = ::pread(fd, H(p), len, off);
+#endif
         if (r < 0) { gmunmap(p, len); set_errno(errno); c.ret(u64(i64(-1))); return; }
     }
     c.ret(p);

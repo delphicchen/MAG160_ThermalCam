@@ -61,6 +61,9 @@ class Player(private val scope: CoroutineScope) {
     /** Cameras found by the last [scanCameras], or why there are none. */
     var cameras by mutableStateOf<List<CameraChoice>>(emptyList()); private set
     var cameraNote by mutableStateOf<String?>(null); private set
+    /** Thermal SR's Vulkan devices, probed once in the background; null until then. */
+    var srGpus by mutableStateOf<List<ThermalSr.Gpu>?>(null); private set
+    init { scope.launch { srGpus = withContext(Dispatchers.IO) { ThermalSr.gpus } } }
 
     private class LiveFrame(val src: LiveSource, val t: FloatArray, val n: Int, val tMs: Long)
     private val liveFrames = MutableStateFlow<LiveFrame?>(null)

@@ -21,8 +21,13 @@
 #include <string>
 #include <thread>
 
-#include <libusb-1.0/libusb.h>
+#include <libusb.h>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#else
 #include <unistd.h>
+#endif
 
 using namespace mb;
 
@@ -66,7 +71,9 @@ int count_cameras(std::string* access_note) {
         if (access_note) {
             libusb_device_handle* h = nullptr;
             int v = libusb_open(list[i], &h);
-            if (v == LIBUSB_ERROR_ACCESS) *access_note = "access";
+            // Windows: no WinUSB (or libusbK) driver on it yet -> Zadig, the same advice
+            if (v == LIBUSB_ERROR_ACCESS || v == LIBUSB_ERROR_NOT_SUPPORTED || v == LIBUSB_ERROR_NOT_FOUND)
+                *access_note = "access";
             else if (v) *access_note = libusb_error_name(v);
             if (h) libusb_close(h);
         }
@@ -109,9 +116,16 @@ bool g_quit = false;
 int main(int argc, char** argv) {
     // the messages own stdout; anything else printed to it (the vendor library's printf)
     // goes to stderr
+#ifdef _WIN32
+    int out_fd = _dup(1);
+    _dup2(2, 1);
+    _setmode(out_fd, _O_BINARY);           // the frames are binary: no \n -> \r\n
+    g_out = _fdopen(out_fd, "wb");
+#else
     int out_fd = dup(1);
     dup2(2, 1);
     g_out = fdopen(out_fd, "wb");
+#endif
 
     if (argc == 2 && std::string(argv[1]) == "--list") {
         std::string note;

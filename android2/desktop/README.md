@@ -4,7 +4,10 @@ The desktop viewer ([PLAN_DESKTOP.md](../../PLAN_DESKTOP.md)): it plays the phon
 temperature recordings (`.mgt`, saved next to a snapshot or recording in Download/LibreTherm)
 with the phone's own pipeline code — palettes, display γ, auto range, temporal denoise, DDE —
 reads temperatures anywhere in the picture, and shows and records the UVC thermal cameras
-(InfiRay Tiny1C / Tiny1B / Tiny2C) through the system's own camera driver.
+(InfiRay Tiny1C / Tiny1B / Tiny2C) through the system's own camera driver and the MAG160
+through its factory SDK run in an ARM64 emulator (`native/magbridge/`,
+[PLAN_MAG160_WRAPPER.md](../../PLAN_MAG160_WRAPPER.md)). Thermal SR (×4) runs on the GPU
+(Vulkan: Intel, AMD, NVIDIA) or the CPU.
 
 ## Use
 
@@ -20,10 +23,20 @@ reads temperatures anywhere in the picture, and shows and records the UVC therma
   **Stop** closes it. Nothing to install: V4L2 on Linux, Media Foundation on Windows.
   A camera that is not a thermal one is listed too, its brightness shown as °C — a test of the
   path only.
+- **MAG160**: the first time, LibreTherm asks for the Magnity SDK — `libcoresdk.so` (arm64) or
+  the phone app's APK, which it is taken from; it is not shipped. Linux: the .deb's udev rule
+  gives the logged-in user the camera. Windows: the camera needs the WinUSB driver (Zadig:
+  pick the MAG160, WinUSB, Replace Driver) — the factory MAG-Mx software then no longer sees
+  it until its driver is put back. **FFC** runs a shutter calibration.
+- **Thermal SR**: the phone's v6 model (ncnn, `native/sr/`). **Auto** takes a discrete GPU;
+  with only an integrated one it times it against the CPU once and keeps the faster (an old
+  UHD 620: GPU 220 ms, CPU 93 ms a frame). Without SR, or if it fails, the picture is
+  smoothed ×4 instead and the panel says why.
 - `LibreTherm --snapshot in.mgt out.png [frame]` renders one frame without a window and prints
-  its readouts; `--live-snapshot <camera # | file.mgt> out.png [frames] [rec.mgt]` does the
-  same from a camera (listing them) or a recording replayed as one; `--camera <# | file.mgt>`
-  starts the window on one.
+  its readouts; `--live-snapshot <camera # | mag160 | file.mgt> out.png [frames] [rec.mgt | -] [SDK]`
+  does the same from a camera (listing them) or a recording replayed as one; `--camera <# |
+  mag160 | file.mgt>` starts the window on one. `LIBRETHERM_SR=off | cpu | <GPU #>` overrides
+  the SR setting for a run.
 
 ## Run the builds
 
@@ -52,9 +65,21 @@ JAVA_HOME=/opt/android-studio/jbr ./gradlew linuxTarGz windowsExe windowsDist \
     -PjdkLinux=/path/to/jdk-21-linux -PjdkWindows=/path/to/jdk-21-windows       # → build/dist/
 ```
 
-The camera library (`native/`: `uvcraw_v4l2.cpp`, `uvcraw_mf.cpp`, `uvcraw_jni.cpp`) is built
-by `native/build.sh` — Linux with the host's g++, Windows with MinGW-w64 in Docker — and both
-ride in the jar (`/native/<os>-x64/`), unpacked at run time to a per-user cache folder.
+The native parts are built by `native/build.sh` and all ride in the jar (`/native/<os>-x64/`),
+unpacked at run time to a per-user cache folder:
+
+| | Linux | Windows (MinGW-w64, Docker) |
+|---|---|---|
+| camera library (`uvcraw_*.cpp`) | host g++ | `uvcraw.dll` |
+| Thermal SR (`native/sr/`, ncnn from source) | `libltsr.so`, Docker (Ubuntu 22.04) | `ltsr.dll` |
+| MAG160 helper (`native/magbridge/`, Dynarmic) | `magbridge`, Docker (Ubuntu 22.04) | `magbridge.exe`, libusb static |
+
+Docker is needed. The sources they need are fetched on first use into `*/third_party/`
+(git-ignored): `sr/fetch_ncnn.sh`, `magbridge/fetch_dynarmic.sh`,
+`magbridge/fetch_win_deps.sh` (libusb's Windows build, zlib); `MAGBRIDGE_NCNN`,
+`MAGBRIDGE_DYNARMIC` and `MAGBRIDGE_WINDEPS` point at copies elsewhere. The Linux parts are
+built on Ubuntu 22.04 so that they run on glibc 2.35 and later. The first build of ncnn takes
+some minutes per OS.
 
 `LibreTherm.exe` is a small C launcher (`packaging/windows/launcher/`, MinGW-w64 in Docker, no
 console window): it starts `runtime\bin\javaw.exe` on `lib\*` and passes its arguments on. Next to
@@ -69,7 +94,9 @@ versions must match); the jars are the same, with Skiko's Windows natives. Check
 
 ## Third-party
 
-Compose Multiplatform, Skiko, Kotlin and kotlinx.coroutines (Apache 2.0); miniz (MIT) in the
-Windows launcher, its licence in `legal/miniz-LICENSE.txt`; the bundled Java
+Compose Multiplatform, Skiko, Kotlin and kotlinx.coroutines (Apache 2.0); ncnn, Dynarmic and
+its parts, libusb, zlib and miniz — listed in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md),
+their licences in `packaging/legal/`, shipped as `legal/` (Windows) / `lib/app/resources/legal`
+(Linux); the bundled Java
 runtime (Eclipse Temurin, GPLv2 with the Classpath Exception) carries its notices in
 `runtime/legal` (Windows) / `lib/runtime/legal` (Linux).

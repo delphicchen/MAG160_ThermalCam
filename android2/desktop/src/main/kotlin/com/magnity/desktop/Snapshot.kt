@@ -15,12 +15,12 @@ object Snapshot {
             exitProcess(2)
         }
         MgtFile(File(args[0])).use { f ->
-            val r = Renderer().render(f, args.getOrNull(2)?.toIntOrNull() ?: 0, Settings.loadLook().copy(denoise = false))
+            val r = Renderer().render(f, args.getOrNull(2)?.toIntOrNull() ?: 0, testLook(Settings.loadLook()).copy(denoise = false))
             val img = BufferedImage(r.pw, r.ph, BufferedImage.TYPE_INT_RGB)
             img.setRGB(0, 0, r.pw, r.ph, r.argb, 0, r.pw)
             ImageIO.write(img, "png", File(args[1]))
-            println("%s: %d×%d, %d frames, frame %d at %d ms: min %.2f max %.2f centre %.2f °C, range %.2f…%.2f"
-                .format(f.file.name, f.width, f.height, f.frameCount, r.index, r.tMs, r.min, r.max, r.center(), r.lo, r.hi))
+            println("%s: %d×%d, %d frames, frame %d at %d ms: min %.2f max %.2f centre %.2f °C, range %.2f…%.2f; %s"
+                .format(f.file.name, f.width, f.height, f.frameCount, r.index, r.tMs, r.min, r.max, r.center(), r.lo, r.hi, r.srNote))
         }
     }
 
@@ -30,6 +30,14 @@ object Snapshot {
      * MAG160 — its SDK file taken first when given) or a recording replayed as one, the way the
      * window does — optionally recording them — and draws the last.
      */
+    /** LIBRETHERM_SR=off | cpu | <GPU index>: the Thermal SR setting for a test run. */
+    private fun testLook(l: Look): Look = when (val e = System.getenv("LIBRETHERM_SR")) {
+        null -> l
+        "off" -> l.copy(sr = false)
+        "cpu" -> l.copy(sr = true, srGpu = ThermalSr.CPU)
+        else -> e.toIntOrNull()?.let { l.copy(sr = true, srGpu = it) } ?: l
+    }
+
     fun live(args: List<String>) {
         System.setProperty("java.awt.headless", "true")
         if (args.size < 2) {
@@ -49,7 +57,7 @@ object Snapshot {
         val want = args.getOrNull(2)?.toIntOrNull() ?: 50
         val rec = args.getOrNull(3)?.takeIf { it != "-" }?.let { MgtWriter(File(it), src.width, src.height) }
         val renderer = Renderer()
-        val look = Settings.loadLook()
+        val look = testLook(Settings.loadLook())
         var r: Rendered? = null
         val t0 = System.nanoTime()
         src.use {
@@ -68,6 +76,6 @@ object Snapshot {
         val img = BufferedImage(d.pw, d.ph, BufferedImage.TYPE_INT_RGB)
         img.setRGB(0, 0, d.pw, d.ph, d.argb, 0, d.pw)
         ImageIO.write(img, "png", File(args[1]))
-        println("last frame: min %.2f max %.2f centre %.2f, range %.2f…%.2f".format(d.min, d.max, d.center(), d.lo, d.hi))
+        println("last frame: min %.2f max %.2f centre %.2f, range %.2f…%.2f; %d×%d %s".format(d.min, d.max, d.center(), d.lo, d.hi, d.pw, d.ph, d.srNote))
     }
 }

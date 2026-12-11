@@ -71,6 +71,7 @@ compose.desktop {
             vendor = "LibreTherm"
             modules(*runtimeModules.toTypedArray())
             linux { shortcut = true; menuGroup = "Graphics"; iconFile.set(project.file("src/main/resources/icon.png")) }
+            appResourcesRootDir.set(layout.buildDirectory.dir("app-res"))   // legal/ (appLegal)
         }
     }
 }
@@ -79,7 +80,8 @@ compose.desktop {
  *  in Docker; both ride in the jar under /native/<os>-x64/, so either OS's build has both. */
 val nativeOut = layout.buildDirectory.dir("native-res/native")
 fun nativeTask(os: String, jdk: () -> String?) = tasks.register<Exec>("native${os.replaceFirstChar { it.uppercase() }}") {
-    inputs.files(fileTree("native") { exclude("magbridge/third_party/**", "magbridge/build*/**") })
+    inputs.files(fileTree("native") { exclude("*/third_party/**", "*/build*/**") })
+    inputs.file("../app/src/main/cpp/sr_core.h")
     outputs.dir(nativeOut.map { it.dir("$os-x64") })
     doFirst { require(jdk() != null) { "pass -PjdkLinux=… -PjdkWindows=… (their include/ has jni.h)" } }
     executable = "sh"
@@ -90,7 +92,21 @@ fun nativeTask(os: String, jdk: () -> String?) = tasks.register<Exec>("native${o
 val nativeLinux = nativeTask("linux") { jdkLinux }
 val nativeWindows = nativeTask("windows") { jdkWindows }
 sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("native-res"))
-tasks.processResources { dependsOn(nativeLinux, nativeWindows) }
+/** Thermal SR: the phone APK's own model, into the jar under /sr/ (ThermalSr). */
+val srModels = tasks.register<Copy>("srModels") {
+    from("../app/src/main/assets/model") { include("thermal_160x120_fp16.param", "thermal_160x120_fp16.bin") }
+    into(layout.buildDirectory.dir("sr-res/sr"))
+}
+sourceSets["main"].resources.srcDir(layout.buildDirectory.dir("sr-res"))
+tasks.processResources { dependsOn(nativeLinux, nativeWindows, srModels) }
+
+/** The bundled libraries' licences and THIRD_PARTY_NOTICES.md: legal/ in every package. */
+val appLegal = tasks.register<Sync>("appLegal") {
+    from("packaging/legal")
+    from("../THIRD_PARTY_NOTICES.md")
+    into(layout.buildDirectory.dir("app-res/common/legal"))
+}
+tasks.matching { it.name == "prepareAppResources" }.configureEach { dependsOn(appLegal) }
 
 /** Linux: the app image (createDistributable) as a tar.gz. */
 tasks.register<Tar>("linuxTarGz") {
@@ -113,6 +129,7 @@ tasks.register<Exec>("linuxDeb") {
     dependsOn("packageDeb")
     val tmp = layout.buildDirectory.dir("deb-fix").get().asFile
     val out = layout.buildDirectory.file("dist/LibreTherm-desktop-${project.version}-linux-amd64.deb").get().asFile
+    inputs.dir(layout.buildDirectory.dir("compose/binaries/main/deb"))   // else a stale .deb counts as done
     outputs.file(out)
     commandLine("sh", "-c", """
         set -e
@@ -158,7 +175,7 @@ val windowsLauncher = tasks.register<Exec>("windowsLauncher") {
 /** The app folder's contents: the runtime and the jars (the launcher is added per layout). */
 fun CopySpec.windowsApp() {
     into("runtime") { from(layout.buildDirectory.dir("windows/runtime")) }
-    into("legal") { from("packaging/windows/launcher/third_party/miniz/LICENSE") { rename { "miniz-LICENSE.txt" } } }
+    into("legal") { from(appLegal) }
     into("lib") {
         from(tasks.jar)
         from(windowsRuntime)

@@ -7,7 +7,7 @@
 #include <map>
 #include <mutex>
 
-#include <libusb-1.0/libusb.h>
+#include <libusb.h>
 
 namespace mb {
 
@@ -143,10 +143,17 @@ S(libusb_release_interface) { c.ret(u64(r(libusb_release_interface(hnd(c.x(0)), 
 S(libusb_set_interface_alt_setting) { c.ret(u64(r(libusb_set_interface_alt_setting(hnd(c.x(0)), int(c.x(1)), int(c.x(2)))))); }
 S(libusb_clear_halt) { c.ret(u64(r(libusb_clear_halt(hnd(c.x(0)), u8(c.x(1)))))); }
 S(libusb_reset_device) { c.ret(u64(r(libusb_reset_device(hnd(c.x(0)))))); }
+#ifdef _WIN32   // no kernel drivers to detach there: answer as Linux does for a free interface
+S(libusb_kernel_driver_active) { c.ret(0); }
+S(libusb_detach_kernel_driver) { c.ret(0); }
+S(libusb_attach_kernel_driver) { c.ret(0); }
+S(libusb_set_auto_detach_kernel_driver) { c.ret(0); }
+#else
 S(libusb_kernel_driver_active) { c.ret(u64(r(libusb_kernel_driver_active(hnd(c.x(0)), int(c.x(1)))))); }
 S(libusb_detach_kernel_driver) { c.ret(u64(r(libusb_detach_kernel_driver(hnd(c.x(0)), int(c.x(1)))))); }
 S(libusb_attach_kernel_driver) { c.ret(u64(r(libusb_attach_kernel_driver(hnd(c.x(0)), int(c.x(1)))))); }
 S(libusb_set_auto_detach_kernel_driver) { c.ret(u64(r(libusb_set_auto_detach_kernel_driver(hnd(c.x(0)), int(c.x(1)))))); }
+#endif
 
 S(libusb_control_transfer) {
     // (handle, bmRequestType, bRequest, wValue, wIndex, data, wLength, timeout)

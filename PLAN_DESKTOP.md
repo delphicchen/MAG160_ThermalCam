@@ -116,6 +116,7 @@ android2/
 | D5 | 可見光融合：USB 鏡頭擷取、校正精靈、AI 對齊、AI 上色、影像測距 | |
 
 - D0 先做「回放」是刻意的：不卡 SDK，就能把框架、共用 pipeline、兩個系統的打包全部跑通。
+- D2 進度（2026-12-11）：超分完成第一版。手機的 v6 模型、ncnn 從原始碼編（Vulkan，執行時才載入 Vulkan loader），Linux `libltsr.so` / Windows `ltsr.dll`；range guard 和手機共用 `sr_core.h`。「自動」：有獨顯用獨顯，只有內顯就和 CPU 各量一次取快的（UHD 620：GPU 220 ms、CPU 93 ms）；llvmpipe 這類軟體 Vulkan 不列。Windows（Wine，CPU）輸出和 Linux 逐點相同。補幀、v7、AI 降噪還沒做。
 
 ## 風險
 - MAG160 電腦版 SDK 拿不到 → 走自有管線，溫度精度不如手機版。

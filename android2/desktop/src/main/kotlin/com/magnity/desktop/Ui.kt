@@ -300,7 +300,28 @@ private fun SidePanel(p: Player, onOpen: () -> Unit) {
         SwitchRow(S.denoise, look.denoise) { p.look = look.copy(denoise = it) }
         SwitchRow(S.dde, look.dde) { p.look = look.copy(dde = it) }
         if (look.dde) Text(S.ddeHint, fontSize = 11.sp, color = Color.Gray)
+        SwitchRow(S.sr, look.sr) { p.look = look.copy(sr = it) }
+        if (look.sr) {
+            // the devices: probed off the UI thread (Player.srGpus), the first time it is shown
+            val gpus = p.srGpus
+            RadioRow(S.srAuto, look.srGpu == ThermalSr.AUTO) { p.look = look.copy(srGpu = ThermalSr.AUTO) }
+            for (g in gpus.orEmpty())
+                RadioRow("${g.name} (${S.srKind(g.kind)})", look.srGpu == g.index) { p.look = look.copy(srGpu = g.index) }
+            RadioRow(S.srCpu, look.srGpu == ThermalSr.CPU) { p.look = look.copy(srGpu = ThermalSr.CPU) }
+            d?.srNote?.takeIf { it.isNotEmpty() }?.let { note ->
+                Text(if (note.startsWith("SR · ")) note else S.srCannot(note), fontSize = 11.sp, color = Color.Gray)
+            }
+        }
         SwitchRow(S.smooth, look.smooth) { p.look = look.copy(smooth = it) }
+        if (look.sr) Text(S.srSmoothHint, fontSize = 11.sp, color = Color.Gray)
+    }
+}
+
+@Composable
+private fun RadioRow(label: String, on: Boolean, pick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = pick), verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.RadioButton(selected = on, onClick = pick)
+        Text(label, fontSize = 12.sp)
     }
 }
 

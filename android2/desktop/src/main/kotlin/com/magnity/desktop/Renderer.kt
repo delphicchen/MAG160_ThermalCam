@@ -17,6 +17,10 @@ data class Look(
     val dde: Boolean = false,
     /** Bicubic ×[Renderer.SCALE] before the palette; off = the sensor's pixels. */
     val smooth: Boolean = true,
+    /** Thermal SR ×4 (ThermalSr) in place of [smooth], where it can run. */
+    val sr: Boolean = true,
+    /** The device for [sr]: ThermalSr.AUTO, ThermalSr.CPU or a Vulkan GPU's index. */
+    val srGpu: Int = ThermalSr.AUTO,
 )
 
 /** One frame as drawn: the raw field for the readouts, the picture, the range it used. */
@@ -26,6 +30,8 @@ class Rendered(
     val argb: IntArray, val pw: Int, val ph: Int,
     val lo: Float, val hi: Float,
     val min: Float, val max: Float, val minPos: Int, val maxPos: Int,
+    /** How it was upscaled: "SR · <device> · ms", or why Thermal SR could not run; "" when off. */
+    val srNote: String = "",
 ) {
     /** °C at sensor pixel (x, y), or null off the grid. */
     fun at(x: Int, y: Int): Float? = if (x in 0 until w && y in 0 until h) raw[y * w + x] else null
@@ -50,6 +56,17 @@ class Renderer {
     private var filteredUpTo = -2
     private var filteredFrom: Any? = null
 
+    /** Thermal SR: the session (made on first use, again when the device changes), why it
+     *  can't run, and the fields before this one for a multi-frame model, newest first —
+     *  dropped on a seek, a new source or a scene cut, as the phone does. */
+    private var sr: ThermalSr.Session? = null
+    private var srFor = Int.MIN_VALUE          // the Look.srGpu [sr] was made for
+    private var srFailed: String? = null
+    private var srFailedFor = Int.MIN_VALUE
+    private val srHistory = ArrayDeque<FloatArray>()
+    private var srLast = -2
+    private var srFrom: Any? = null
+
     fun render(f: MgtFile, index: Int, look: Look): Rendered {
         val idx = index.coerceIn(0, f.frameCount - 1)
         val fr = f.frame(idx)
@@ -59,7 +76,7 @@ class Renderer {
         }
         filteredUpTo = if (look.denoise) idx else -2
         filteredFrom = f
-        return draw(fr.temps, f.width, f.height, look, idx, fr.tMs)
+        return draw(fr.temps, f.width, f.height, look, idx, fr.tMs, f)
     }
 
     /** Frame [n] of a live [source]: the denoiser runs on from the frame before. */
@@ -67,10 +84,23 @@ class Renderer {
         if (source !== filteredFrom || !look.denoise || filteredUpTo < 0) { denoise.reset(); dde.reset() }
         filteredUpTo = if (look.denoise) n else -2
         filteredFrom = source
-        return draw(t, w, h, look, n, tMs)
+        return draw(t, w, h, look, n, tMs, source)
     }
 
-    private fun draw(t: FloatArray, w: Int, h: Int, look: Look, idx: Int, tMs: Long): Rendered {
+    /** The SR session for [look]'s device, or null with the reason left in [srFailed]. */
+    private fun srSession(look: Look): ThermalSr.Session? {
+        sr?.let { s -> if (srFor == look.srGpu) return s; s.close(); sr = null }
+        if (srFailed != null && srFailedFor == look.srGpu) return null
+        return runCatching {
+            ThermalSr.loaded.getOrThrow()
+            val model = ThermalSr.model.getOrThrow()
+            ThermalSr.Session(model, if (look.srGpu == ThermalSr.AUTO) ThermalSr.autoChoice(model) else look.srGpu)
+        }.onSuccess { sr = it; srFor = look.srGpu; srFailed = null }
+         .onFailure { srFailed = it.message ?: it.javaClass.simpleName; srFailedFor = look.srGpu }
+         .getOrNull()
+    }
+
+    private fun draw(t: FloatArray, w: Int, h: Int, look: Look, idx: Int, tMs: Long, from: Any): Rendered {
         var mn = Float.MAX_VALUE; var mx = -Float.MAX_VALUE; var mnI = 0; var mxI = 0
         for (p in t.indices) {
             val v = t[p]
@@ -81,19 +111,36 @@ class Renderer {
         val (lo, hi) = if (look.auto) ImageOps.autoRange(shown, MIN_SPAN)
                        else look.lo to maxOf(look.hi, look.lo + 0.1f)
         val disp = if (look.dde) dde.apply(shown, w, h, lo, hi) else shown
+        val lut0 = Palettes.lut(look.palette, look.gamma)
+        var srNote = ""
+        if (look.sr) {
+            if (from !== srFrom || idx != srLast + 1 || (look.denoise && denoise.lastSceneCut)) srHistory.clear()
+            srFrom = from; srLast = idx
+            val session = srSession(look)
+            if (session != null) {
+                val out = runCatching { session.run(disp, srHistory, w, h, lo, hi, lut0) }
+                out.onSuccess { argb ->
+                    srHistory.addFirst(disp.copyOf())
+                    while (srHistory.size > 2) srHistory.removeLast()
+                    return Rendered(idx, tMs, t, w, h, argb.copyOf(), w * 4, h * 4, lo, hi, mn, mx, mnI, mxI,
+                                    "SR · ${session.device} · %.1f ms".format(session.netMs()))
+                }.onFailure { e -> session.close(); sr = null; srFailed = e.message ?: e.javaClass.simpleName; srFailedFor = look.srGpu }
+            }
+            srNote = srFailed ?: ""
+        }
         val s = if (look.smooth) SCALE else 1
         val up = if (s > 1) ImageOps.resizeBicubic(disp, w, h, w * s, h * s) else disp
-        val lut = Palettes.lut(look.palette, look.gamma)
+        val lut = lut0
         val k = 255f / (hi - lo)
         val argb = IntArray(up.size) { i ->
             val v = ((up[i] - lo) * k + 0.5f).toInt()
             lut[if (v < 0) 0 else if (v > 255) 255 else v]
         }
-        return Rendered(idx, tMs, t, w, h, argb, w * s, h * s, lo, hi, mn, mx, mnI, mxI)
+        return Rendered(idx, tMs, t, w, h, argb, w * s, h * s, lo, hi, mn, mx, mnI, mxI, srNote)
     }
 
     companion object {
-        /** Display upscale when [Look.smooth] (D2 brings Thermal SR in its place). */
+        /** Display upscale when [Look.smooth] and Thermal SR is off or cannot run. */
         const val SCALE = 4
         /** The phone's default narrowest auto range, °C (ViewerViewModel.DEFAULT_MIN_SPAN). */
         const val MIN_SPAN = 1.0f
