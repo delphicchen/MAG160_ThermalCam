@@ -37,7 +37,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.text.KeyboardActions
@@ -405,8 +408,14 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
                     Text("%.1f fps".format(vm.fps), color = ACCENT, fontSize = fs,
                          lineHeight = lh, maxLines = 1, softWrap = false)
                 }
-                Text("ε %.2f".format(vm.emissivity), color = DIM, fontSize = fs,
-                     lineHeight = lh, maxLines = 1, softWrap = false)
+                // under the fps: which processor ran Thermal SR on this frame
+                Text(buildAnnotatedString {
+                         vm.srBadge?.let { b ->
+                             withStyle(SpanStyle(color = ACCENT)) { append("SR $b") }
+                             append(" · ")
+                         }
+                         append("ε %.2f".format(vm.emissivity))
+                     }, color = DIM, fontSize = fs, lineHeight = lh, maxLines = 1, softWrap = false)
             }
         }
 
