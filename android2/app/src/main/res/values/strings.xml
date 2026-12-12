@@ -119,6 +119,7 @@
     <string name="module_tnr">Module temporal filter (TNR)</string>
     <string name="module_tnr_hint">The camera\'s own noise filter: lower it if moving things trail (seen on a Tiny1C in low gain). Not saved in the camera, a replug without the app brings its default back.</string>
     <string name="n_module_tnr_failed">Module TNR not applied</string>
+    <string name="n_back_again">Press back again to exit</string>
     <string name="cam_default">Default</string>
     <string name="cam_off">Off</string>
     <string name="ffc_interval">Auto FFC (module)</string>

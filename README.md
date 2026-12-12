@@ -220,6 +220,9 @@ Full notes and the APK for each version are in
 - **Tiny1C / Tiny1B: auto FFC interval.** The menu sets how often the module recalibrates on its
   shutter: Default, every 30 s / 60 s / 2 min / 5 min, or Off (only when you tap FFC). It sets
   the module's own schedule, so the app never shutters on top of it; not saved in the module.
+- **Back no longer leaves the app by accident.** Back (or the edge swipe) closes the menu or the
+  palette grid first, as testers expected; on the picture it asks for a second back within 2 s
+  before leaving.
 
 ### 2.17.5 — 2026-12-12
 - **Hikvision TB-4117: smoother, found faster.** The stream search on first connect tries the

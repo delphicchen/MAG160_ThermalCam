@@ -120,6 +120,7 @@
     <string name="module_tnr">模组时域降噪（TNR）</string>
     <string name="module_tnr_hint">相机模组内置的降噪；移动物体拖影时调低（例如 Tiny1C 低增益）。不写入模组，拔插后恢复原厂值。</string>
     <string name="n_module_tnr_failed">模组降噪设置未生效</string>
+    <string name="n_back_again">再按一次返回键退出</string>
     <string name="cam_default">原厂</string>
     <string name="cam_off">关</string>
     <string name="ffc_interval">自动 FFC（模组）</string>

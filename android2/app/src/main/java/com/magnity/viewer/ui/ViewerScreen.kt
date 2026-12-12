@@ -3,6 +3,7 @@ package com.magnity.viewer.ui
 import android.Manifest
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -117,6 +118,15 @@ fun ViewerScreen(vm: ViewerViewModel = viewModel()) {
         PlaybackPane(vm, pb)
         return
     }
+    // back: the menu closes first (the sheet does not take back itself, so it used to leave
+    // the app); on the picture a first back only warns — an edge swipe while panning the
+    // picture is easy — and a second within 2 s leaves
+    val drawerOut = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open
+    var exitArmed by remember { mutableStateOf(false) }
+    val exitHint = stringResource(R.string.n_back_again)
+    BackHandler(enabled = !drawerOut && !exitArmed) { exitArmed = true; vm.notice = exitHint }
+    LaunchedEffect(exitArmed) { if (exitArmed) { delay(2000); exitArmed = false } }
+    BackHandler(enabled = drawerOut) { scope.launch { drawerState.close() } }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -360,6 +370,7 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
     val fr = vm.lastFrame
     // palette button → 3×3 grid over the picture, each cell the live frame in one palette
     var pickPalette by remember { mutableStateOf(false) }
+    BackHandler(enabled = pickPalette) { pickPalette = false }   // back closes the grid first
     val zoomScope = rememberCoroutineScope()
     val glide = remember(vm) { ZoomGlide(zoomScope, vm) }
     // only the crossing recomposes the pane, not every pinch step
