@@ -172,6 +172,15 @@ Full notes and the APK for each version are in
 - First **LibreTherm Desktop** for Windows and Linux: plays `.mgt` recordings and shows / records
   Tiny1C / Tiny1B / Tiny2C live — see [Desktop app](#️-desktop-app-windows--linux--preview).
 
+### 2.17.3 — 2026-12-12
+- **Thermal SR on the NPU for the InfiRay Tiny cameras** — the 256×192 Tiny1C / Tiny1B / Tiny2C
+  now get Thermal SR on the phone's NPU too (MediaTek Dimensity, Snapdragon 8 Gen 2 and later;
+  Android 12+), as the MAG160 already did. It runs v6, the model the GPU runs: v7 does about
+  2.5× the work, and at 2.56× the MAG160's pixels it would not keep up with the Tiny's 25 fps.
+  On a tester's phone the GPU managed about 10 fps at this size. The Debug overlay shows
+  `SR NPU v6` (Tiny) or `SR NPU v7` (MAG160). Untested on hardware so far.
+- The APK is about 36 MB larger (the Tiny models for each NPU).
+
 ### 2.17.2 — 2026-12-12
 - **Thermal SR shows where it runs**: under the fps readout, `SR NPU`, `SR GPU` or `SR CPU` says
   which processor upscaled the frame; it is hidden while SR is off.

@@ -161,6 +161,14 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 - 第一个 Windows / Linux **电脑版**：播放 `.mgt` 温度文件，Tiny1C / Tiny1B / Tiny2C 实时画面与录像——
   见[电脑版](#️-电脑版windows--linux-预览)。
 
+### 2.17.3 — 2026-12-12
+- **InfiRay Tiny 也能用 NPU 跑超分**——256×192 的 Tiny1C / Tiny1B / Tiny2C 现在也和 MAG160 一样，可以在
+  手机 NPU 上跑 Thermal SR（联发科天玑、骁龙 8 Gen 2 以后，Android 12 以上）。用的是 v6，和 GPU 跑的是
+  同一个模型：v7 的运算量约 2.5 倍，Tiny 的像素又是 MAG160 的 2.56 倍，会跟不上每秒 25 张。测试者的手机
+  用 GPU 跑这个尺寸只有约 10 fps。Debug 画面会显示 `SR NPU v6`（Tiny）或 `SR NPU v7`（MAG160）。尚未在
+  实机上测试。
+- APK 约大 36 MB（各家 NPU 的 Tiny 模型）。
+
 ### 2.17.2 — 2026-12-12
 - **超分显示运行在哪里**：fps 下方会显示 `SR NPU`、`SR GPU` 或 `SR CPU`，表示这一帧由哪个处理器放大；
   超分关闭时不显示。
