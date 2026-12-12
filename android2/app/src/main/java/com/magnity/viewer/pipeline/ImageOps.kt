@@ -240,9 +240,10 @@ object ImageOps {
 
     // ---- box filter (O(N) moving average, border-aware) ---------------------------
 
-    fun boxFilter(src: FloatArray, w: Int, h: Int, radius: Int): FloatArray {
-        val tmp = FloatArray(src.size)
-        val dst = FloatArray(src.size)
+    /** [dst] / [tmp]: buffers of the caller's to fill / work in instead of new ones (DDE
+     *  reuses them every frame); [dst] is returned. */
+    fun boxFilter(src: FloatArray, w: Int, h: Int, radius: Int,
+                  dst: FloatArray = FloatArray(src.size), tmp: FloatArray = FloatArray(src.size)): FloatArray {
         // horizontal pass
         for (y in 0 until h) {
             val row = y * w
@@ -332,13 +333,15 @@ object ImageOps {
         src: FloatArray, w: Int, h: Int,
         tilesX: Int = 8, tilesY: Int = 6, clipLimit: Float = 3f, bins: Int = 256,
         rangeLo: Float? = null, rangeHi: Float? = null,
+        /** Filled and returned: a buffer of the caller's instead of a new one. */
+        out: FloatArray = FloatArray(src.size),
     ): FloatArray {
         var lo = Float.MAX_VALUE; var hi = -Float.MAX_VALUE
         for (v in src) { if (v < lo) lo = v; if (v > hi) hi = v }
         if (rangeLo != null && rangeHi != null) { lo = rangeLo; hi = rangeHi }
         val last = bins - 1
         val range = hi - lo
-        if (range < 1e-9f) return FloatArray(src.size) { 0.5f }
+        if (range < 1e-9f) { out.fill(0.5f, 0, src.size); return out }
         val binScale = (bins - 1) / range
 
         val tw = (w + tilesX - 1) / tilesX
@@ -384,7 +387,6 @@ object ImageOps {
         }
 
         // bilinear interpolation between the 4 neighbouring tile mappings
-        val out = FloatArray(src.size)
         for (y in 0 until h) {
             val fy = (y - th * 0.5f) / th
             var ty0 = kotlin.math.floor(fy).toInt()

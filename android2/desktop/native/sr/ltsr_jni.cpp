@@ -14,6 +14,7 @@
 
 #include "gpu.h"
 #include "net.h"
+#include "row_pool.h"
 #include "sr_core.h"
 
 using namespace srcore;
@@ -34,6 +35,24 @@ struct Session {
     std::vector<int> tx0, tx1;
     std::vector<float> tfx;
 };
+
+/** The range guard + palette over [POST_BANDS] row bands at once: on the GPU path it is
+ *  the biggest CPU step of a frame (8 ms of a 50 ms frame on a UHD 620, ~1.5 ms split). One
+ *  pool for every session, so one run at a time ([g_post_mu]). */
+constexpr int POST_BANDS = 4;
+std::mutex g_post_mu;
+
+template <class Px>
+void postBands(Session* s, const float* o0, const float* o1, const float* o2, int w, int h,
+               const Px* lut, Px* argb) {
+    static RowPool* pool = new RowPool(POST_BANDS - 1);   // lives for the process, as frame_interp's
+    guardTaps(s, w);
+    const int oh = h * 4;
+    std::lock_guard lk(g_post_mu);
+    pool->run(POST_BANDS, [&](int i) {
+        guardPaletteRows(s, o0, o1, o2, w, h, lut, argb, oh * i / POST_BANDS, oh * (i + 1) / POST_BANDS);
+    });
+}
 
 std::string jstr(JNIEnv* env, jstring s) {
     const char* c = env->GetStringUTFChars(s, nullptr);
@@ -161,7 +180,7 @@ JNIEXPORT jboolean JNICALL Java_com_magnity_desktop_ThermalSr_nativeRun(
     const float* o0 = out.channel(0);
     const float* o1 = out.c >= 3 ? static_cast<const float*>(out.channel(1)) : nullptr;
     const float* o2 = out.c >= 3 ? static_cast<const float*>(out.channel(2)) : nullptr;
-    guardPalette(s, o0, o1, o2, w, hh, reinterpret_cast<const int32_t*>(lut), s->argb.data());
+    postBands(s, o0, o1, o2, w, hh, reinterpret_cast<const int32_t*>(lut), s->argb.data());
     env->ReleaseIntArrayElements(jlut, lut, JNI_ABORT);
     env->SetIntArrayRegion(jout, 0, ow * oh, reinterpret_cast<const jint*>(s->argb.data()));
     const auto t3 = clock::now();

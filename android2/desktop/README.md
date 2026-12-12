@@ -79,7 +79,9 @@ through its factory SDK run in an ARM64 emulator (`native/magbridge/`,
   mag160 | file.mgt>` starts the window on one. `LIBRETHERM_SR=off | cpu | <GPU #>`,
   `LIBRETHERM_SR_MODEL=auto | v7 | v6 | v6m | v6l`, `LIBRETHERM_SR_THREADS=<n>` and
   `LIBRETHERM_EMIS=<ε>` override those settings for a run; `--sr-bench [runs]` times every
-  model on the CPU and each GPU; `LIBRETHERM_PROFILE=1` prints the render / interpolation
+  model on the CPU and each GPU; `--pipeline-bench in.mgt [frames]` times each step of a frame
+  (denoise, auto range, DDE, palette, interpolation, SR fill / net / palette) at the recording's
+  size and at 256 × 192; `LIBRETHERM_PROFILE=1` prints the render / interpolation
   times each second; `LIBRETHERM_LANG=en | zh-TW | zh-CN` and `LIBRETHERM_TAB=<0…3>` are for
   screenshots.
   `--export-test in.mgt dir` runs a box, a line, a snapshot, both CSVs and one interpolated

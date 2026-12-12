@@ -28,6 +28,8 @@
 #include <thread>
 #include <vector>
 
+#include "row_pool.h"
+
 namespace {
 
 constexpr int PATCH = 8;
@@ -36,7 +38,14 @@ constexpr float REG = 2e-3f;          // Hessian regulariser (normalised units²
 constexpr float CONS_LO = 0.04f;      // half-way samples this close agree (share of range)
 constexpr float CONS_HI = 0.12f;      // this far apart: occlusion, use the newer frame
 constexpr float MIN_LEVEL_SIDE = 24.f;
-constexpr int WARP_THREADS = 4;
+// The pool's bands (patch fits, flow smoothing, the warp). The phone keeps to 4, its big
+// cores; a desktop CPU gains from up to 8 (the warp's long dependency chains leave room for
+// a second hyper-thread per core: 640×480 in 2.2 ms with 8 bands, 3.6 ms with 4).
+#ifdef __ANDROID__
+const int WARP_THREADS = 4;
+#else
+const int WARP_THREADS = std::min(std::max((int)std::thread::hardware_concurrency(), 4), 8);
+#endif
 constexpr float MAX_OCCLUDED = 0.2f;   // share of field pixels
 constexpr float MAX_MEAN_FLOW = 12.f;  // field px per frame
 
@@ -57,59 +66,20 @@ struct Workspace {
     std::vector<float> fx, fy, nx, ny;             // flow, and its upsampled next level
     std::vector<float> gx, gy, accX, accY, accW, sx, sy;   // refine()
     std::vector<int> xs, ys;                       // patch starts
+    std::vector<float> pux, puy, pwt;              // refine(): each patch's flow and pixel weights
+    std::vector<char> pok;                         // (char, not bool: written from several threads)
     std::vector<float> wCur;                       // newer frame's blend weight
     std::vector<int> cx0, cx1;                     // warp: field column of each output column
     std::vector<float> cfx;
+    std::vector<int32_t> prevPx, curPx, outPx;     // the desktop's copies of the pixels (JNI below)
 };
 
-/**
- * Fixed worker threads for the warp's row bands: starting and joining three std::threads
- * per frame cost more than some of the bands they ran. [run] hands part 0 to the caller
- * and parts 1.. to the workers, and returns when all are done.
- */
-class RowPool {
-public:
-    explicit RowPool(int workers) {
-        for (int i = 0; i < workers; i++) std::thread([this] { loop(); }).detach();
-    }
-
-    void run(int parts, const std::function<void(int)>& fn) {
-        if (parts <= 1) { fn(0); return; }
-        {
-            std::lock_guard<std::mutex> lk(m_);
-            job_ = &fn; parts_ = parts; next_ = 1; pending_ = parts - 1; ++gen_;
-        }
-        wake_.notify_all();
-        fn(0);
-        std::unique_lock<std::mutex> lk(m_);
-        done_.wait(lk, [this] { return pending_ == 0; });
-        job_ = nullptr;
-    }
-
-private:
-    void loop() {
-        unsigned seen = 0;
-        std::unique_lock<std::mutex> lk(m_);
-        for (;;) {
-            wake_.wait(lk, [&] { return gen_ != seen; });
-            seen = gen_;
-            while (next_ < parts_) {
-                const int part = next_++;
-                const std::function<void(int)>* fn = job_;
-                lk.unlock();
-                (*fn)(part);
-                lk.lock();
-                if (--pending_ == 0) done_.notify_one();
-            }
-        }
-    }
-
-    std::mutex m_;
-    std::condition_variable wake_, done_;
-    const std::function<void(int)>* job_ = nullptr;
-    int parts_ = 0, next_ = 0, pending_ = 0;
-    unsigned gen_ = 0;
-};
+/** The worker threads of the patch fits and the warp. Lives for the process (never destroyed:
+ *  no join at exit while a band could run); only the present thread uses it. */
+RowPool& pool() {
+    static RowPool* p = new RowPool(WARP_THREADS - 1);
+    return *p;
+}
 
 inline float bilinear(const float* p, int w, int h, float x, float y) {
     x = std::min(std::max(x, 0.f), (float)(w - 1));
@@ -193,73 +163,127 @@ void refine(const Plane& i0, const Plane& i1, std::vector<float>& fx, std::vecto
     accX.assign(n, 0.f); accY.assign(n, 0.f); accW.assign(n, 0.f);
     const float maxStep = 2.f * PATCH;
 
-    for (int py : ys) {
-        for (int px : xs) {
-            const int cx = px + PATCH / 2, cy = py + PATCH / 2;
-            float ux = fx[(size_t)cy * w + cx], uy = fy[(size_t)cy * w + cx];
-            const float ux0 = ux, uy0 = uy;
-            // template mean, Hessian
-            float meanT = 0.f, hxx = REG, hxy = 0.f, hyy = REG;
-            for (int y = py; y < py + PATCH; y++)
-                for (int x = px; x < px + PATCH; x++) {
-                    const size_t k = (size_t)y * w + x;
-                    meanT += i0.d[k];
-                    hxx += gx[k] * gx[k]; hxy += gx[k] * gy[k]; hyy += gy[k] * gy[k];
+    // Each patch's fit is independent of the others: row bands of patches run on the pool,
+    // each patch into its own slot (its flow, and the weight it gives each of its pixels).
+    // The densify below then adds them up in the original order, so the result is exactly
+    // the one-thread one (the fits were about half the flow's time).
+    const int nX = (int)xs.size(), nY = (int)ys.size();
+    const size_t nP = (size_t)nX * nY;
+    ws.pux.resize(nP); ws.puy.resize(nP); ws.pok.resize(nP);
+    ws.pwt.resize(nP * PATCH * PATCH);
+    auto fit = [&](int rowBegin, int rowEnd) {
+        float warped[PATCH * PATCH];
+        for (int r = rowBegin; r < rowEnd; r++) {
+            const int py = ys[r];
+            for (int c = 0; c < nX; c++) {
+                const int px = xs[c];
+                const size_t p = (size_t)r * nX + c;
+                ws.pok[p] = 0;
+                const int cx = px + PATCH / 2, cy = py + PATCH / 2;
+                float ux = fx[(size_t)cy * w + cx], uy = fy[(size_t)cy * w + cx];
+                const float ux0 = ux, uy0 = uy;
+                // template mean, Hessian
+                float meanT = 0.f, hxx = REG, hxy = 0.f, hyy = REG;
+                for (int y = py; y < py + PATCH; y++)
+                    for (int x = px; x < px + PATCH; x++) {
+                        const size_t k = (size_t)y * w + x;
+                        meanT += i0.d[k];
+                        hxx += gx[k] * gx[k]; hxy += gx[k] * gy[k]; hyy += gy[k] * gy[k];
+                    }
+                meanT *= 1.f / (PATCH * PATCH);
+                const float det = hxx * hyy - hxy * hxy;
+                if (det <= 1e-12f) continue;
+                for (int it = 0; it < iters; it++) {
+                    samplePatch(i1, px, py, ux, uy, warped);
+                    float meanW = 0.f;
+                    for (float v : warped) meanW += v;
+                    meanW *= 1.f / (PATCH * PATCH);
+                    float bx = 0.f, by = 0.f;
+                    for (int y = 0; y < PATCH; y++)
+                        for (int x = 0; x < PATCH; x++) {
+                            const size_t k = (size_t)(py + y) * w + (px + x);
+                            const float r = (warped[y * PATCH + x] - meanW) - (i0.d[k] - meanT);
+                            bx += gx[k] * r; by += gy[k] * r;
+                        }
+                    // inverse compositional: Δu = H⁻¹ b, u ← u − Δu
+                    const float dx = (hyy * bx - hxy * by) / det;
+                    const float dy = (hxx * by - hxy * bx) / det;
+                    ux -= dx; uy -= dy;
+                    if (std::fabs(ux - ux0) > maxStep || std::fabs(uy - uy0) > maxStep) {
+                        ux = ux0; uy = uy0;              // diverged: keep the coarser estimate
+                        break;
+                    }
+                    if (dx * dx + dy * dy < 1e-4f) break;
                 }
-            meanT *= 1.f / (PATCH * PATCH);
-            const float det = hxx * hyy - hxy * hxy;
-            if (det <= 1e-12f) continue;
-            float warped[PATCH * PATCH];
-            for (int it = 0; it < iters; it++) {
+                // each of its pixels by its error there
                 samplePatch(i1, px, py, ux, uy, warped);
-                float meanW = 0.f;
-                for (float v : warped) meanW += v;
-                meanW *= 1.f / (PATCH * PATCH);
-                float bx = 0.f, by = 0.f;
+                float* wt = ws.pwt.data() + p * PATCH * PATCH;
                 for (int y = 0; y < PATCH; y++)
                     for (int x = 0; x < PATCH; x++) {
                         const size_t k = (size_t)(py + y) * w + (px + x);
-                        const float r = (warped[y * PATCH + x] - meanW) - (i0.d[k] - meanT);
-                        bx += gx[k] * r; by += gy[k] * r;
+                        wt[y * PATCH + x] = 1.f / std::max(std::fabs(warped[y * PATCH + x] - i0.d[k]), 0.01f);
                     }
-                // inverse compositional: Δu = H⁻¹ b, u ← u − Δu
-                const float dx = (hyy * bx - hxy * by) / det;
-                const float dy = (hxx * by - hxy * bx) / det;
-                ux -= dx; uy -= dy;
-                if (std::fabs(ux - ux0) > maxStep || std::fabs(uy - uy0) > maxStep) {
-                    ux = ux0; uy = uy0;              // diverged: keep the coarser estimate
-                    break;
-                }
-                if (dx * dx + dy * dy < 1e-4f) break;
+                ws.pux[p] = ux; ws.puy[p] = uy; ws.pok[p] = 1;
             }
-            // densify: each pixel takes the patches covering it, by their error there
-            samplePatch(i1, px, py, ux, uy, warped);
+        }
+    };
+    const int parts = std::max(1, std::min(WARP_THREADS, nY));
+    pool().run(parts, [&](int i) { fit(nY * i / parts, nY * (i + 1) / parts); });
+
+    // densify: each pixel takes the patches covering it, by their error there
+    for (int r = 0; r < nY; r++) {
+        const int py = ys[r];
+        for (int c = 0; c < nX; c++) {
+            const size_t p = (size_t)r * nX + c;
+            if (!ws.pok[p]) continue;
+            const int px = xs[c];
+            const float ux = ws.pux[p], uy = ws.puy[p];
+            const float* wt = ws.pwt.data() + p * PATCH * PATCH;
             for (int y = 0; y < PATCH; y++)
                 for (int x = 0; x < PATCH; x++) {
                     const size_t k = (size_t)(py + y) * w + (px + x);
-                    const float e = std::fabs(warped[y * PATCH + x] - i0.d[k]);
-                    const float wt = 1.f / std::max(e, 0.01f);
-                    accX[k] += wt * ux; accY[k] += wt * uy; accW[k] += wt;
+                    const float t = wt[y * PATCH + x];
+                    accX[k] += t * ux; accY[k] += t * uy; accW[k] += t;
                 }
         }
     }
-    for (size_t k = 0; k < n; k++) {
-        if (accW[k] > 0.f) { fx[k] = accX[k] / accW[k]; fy[k] = accY[k] / accW[k]; }
-    }
-    // one 3×3 mean: patch seams and lone outliers
+    // the patches' flow per pixel (a pixel no patch fitted keeps the coarser estimate)
     std::vector<float>& sx = ws.sx;
     std::vector<float>& sy = ws.sy;
-    sx.assign(fx.begin(), fx.begin() + n); sy.assign(fy.begin(), fy.begin() + n);
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            float ax = 0.f, ay = 0.f;
-            int cnt = 0;
-            for (int yy = std::max(y - 1, 0); yy <= std::min(y + 1, h - 1); yy++)
-                for (int xx = std::max(x - 1, 0); xx <= std::min(x + 1, w - 1); xx++) {
-                    ax += sx[(size_t)yy * w + xx]; ay += sy[(size_t)yy * w + xx]; cnt++;
+    sx.resize(n); sy.resize(n);
+    for (size_t k = 0; k < n; k++) {
+        if (accW[k] > 0.f) { sx[k] = accX[k] / accW[k]; sy[k] = accY[k] / accW[k]; }
+        else { sx[k] = fx[k]; sy[k] = fy[k]; }
+    }
+    // one 3×3 mean: patch seams and lone outliers. Row bands on the pool; inside the border
+    // the window needs no clipping (same sums in the same order as the clipped path)
+    auto mean3 = [&](int yBegin, int yEnd) {
+        for (int y = yBegin; y < yEnd; y++) {
+            const bool inner = y > 0 && y < h - 1;
+            for (int x = 0; x < w; x++) {
+                const size_t k = (size_t)y * w + x;
+                float ax = 0.f, ay = 0.f;
+                if (inner && x > 0 && x < w - 1) {
+                    for (int dy = -1; dy <= 1; dy++) {
+                        const size_t r = k + (ptrdiff_t)dy * w;
+                        ax += sx[r - 1]; ay += sy[r - 1];
+                        ax += sx[r]; ay += sy[r];
+                        ax += sx[r + 1]; ay += sy[r + 1];
+                    }
+                    fx[k] = ax / 9; fy[k] = ay / 9;
+                    continue;
                 }
-            fx[(size_t)y * w + x] = ax / cnt; fy[(size_t)y * w + x] = ay / cnt;
+                int cnt = 0;
+                for (int yy = std::max(y - 1, 0); yy <= std::min(y + 1, h - 1); yy++)
+                    for (int xx = std::max(x - 1, 0); xx <= std::min(x + 1, w - 1); xx++) {
+                        ax += sx[(size_t)yy * w + xx]; ay += sy[(size_t)yy * w + xx]; cnt++;
+                    }
+                fx[k] = ax / cnt; fy[k] = ay / cnt;
+            }
         }
+    };
+    const int bands = std::max(1, std::min(WARP_THREADS, h / 8));
+    pool().run(bands, [&](int i) { mean3(h * i / bands, h * (i + 1) / bands); });
 }
 
 /** Dense flow prev → cur between ws.a[0] and ws.b[0]; ws.fx / ws.fy get w·h entries. */
@@ -340,19 +364,30 @@ bool interpolate(Workspace& ws, const int32_t* prevPx, const int32_t* curPx,
     // half-way agreement: weight of the newer frame per field pixel
     std::vector<float>& wCur = ws.wCur;
     wCur.resize(n);
+    // row bands on the pool, each with its own counts
+    constexpr int MAX_BANDS = 16;
+    size_t occl[MAX_BANDS] = {};
+    double mags[MAX_BANDS] = {};
+    const int bands = std::max(1, std::min({WARP_THREADS, h / 8, MAX_BANDS}));
+    pool().run(bands, [&](int i) {
+        size_t oc = 0;
+        double mg = 0.0;
+        for (int y = h * i / bands; y < h * (i + 1) / bands; y++)
+            for (int x = 0; x < w; x++) {
+                const size_t k = (size_t)y * w + x;
+                const float hx = 0.5f * fx[k], hy = 0.5f * fy[k];
+                const float e = std::fabs(bilinear(p0.d.data(), w, h, x - hx, y - hy) -
+                                          bilinear(p1.d.data(), w, h, x + hx, y + hy));
+                const float s = std::min(std::max((e - CONS_LO) / (CONS_HI - CONS_LO), 0.f), 1.f);
+                wCur[k] = 0.5f + 0.5f * s * s * (3.f - 2.f * s);
+                if (e > CONS_HI) oc++;
+                mg += std::sqrt(fx[k] * fx[k] + fy[k] * fy[k]);
+            }
+        occl[i] = oc; mags[i] = mg;
+    });
     size_t occluded = 0;
     double mag = 0.0;
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            const size_t k = (size_t)y * w + x;
-            const float hx = 0.5f * fx[k], hy = 0.5f * fy[k];
-            const float e = std::fabs(bilinear(p0.d.data(), w, h, x - hx, y - hy) -
-                                      bilinear(p1.d.data(), w, h, x + hx, y + hy));
-            const float s = std::min(std::max((e - CONS_LO) / (CONS_HI - CONS_LO), 0.f), 1.f);
-            wCur[k] = 0.5f + 0.5f * s * s * (3.f - 2.f * s);
-            if (e > CONS_HI) occluded++;
-            mag += std::sqrt(fx[k] * fx[k] + fy[k] * fy[k]);
-        }
+    for (int i = 0; i < bands; i++) { occluded += occl[i]; mag += mags[i]; }
     const auto t1 = clock::now();
     st[0] = std::chrono::duration<float, std::milli>(t1 - t0).count();
     st[1] = 0.f;
@@ -403,11 +438,9 @@ bool interpolate(Workspace& ws, const int32_t* prevPx, const int32_t* curPx,
             }
         }
     };
-    // the CPU is mostly idle while the GPU runs the upscaler: split the rows. The pool
-    // lives for the process (never destroyed: no join at exit while a band could run).
-    static RowPool* pool = new RowPool(WARP_THREADS - 1);
+    // the CPU is mostly idle while the GPU runs the upscaler: split the rows
     const int nThreads = std::max(1, std::min(WARP_THREADS, H / 64));
-    pool->run(nThreads, [&](int i) { rows(H * i / nThreads, H * (i + 1) / nThreads); });
+    pool().run(nThreads, [&](int i) { rows(H * i / nThreads, H * (i + 1) / nThreads); });
     st[1] = std::chrono::duration<float, std::milli>(clock::now() - t1).count();
     return true;
 }
@@ -453,14 +486,26 @@ Java_com_magnity_viewer_pipeline_FrameInterp_nativeInterpolate(
         env->ReleaseFloatArrayElements(jcurF, b, JNI_ABORT);
     }
 
+    float st[4];
+#ifdef __ANDROID__
+    // ART hands an array this big over in place (it is in the non-moving large-object space)
     jint* prevPx = env->GetIntArrayElements(jprevPx, nullptr);
     jint* curPx = env->GetIntArrayElements(jcurPx, nullptr);
     jint* out = env->GetIntArrayElements(jout, nullptr);
-    float st[4];
     const bool ok = interpolate(ws, prevPx, curPx, W, H, out, st);
     env->ReleaseIntArrayElements(jprevPx, prevPx, JNI_ABORT);
     env->ReleaseIntArrayElements(jcurPx, curPx, JNI_ABORT);
     env->ReleaseIntArrayElements(jout, out, ok ? 0 : JNI_ABORT);
+#else
+    // a desktop JVM copies each array into freshly allocated memory for GetIntArrayElements
+    // (the output too, only to be overwritten): copy into buffers kept between frames instead,
+    // and the result out once
+    ws.prevPx.resize(N); ws.curPx.resize(N); ws.outPx.resize(N);
+    env->GetIntArrayRegion(jprevPx, 0, (jsize)N, ws.prevPx.data());
+    env->GetIntArrayRegion(jcurPx, 0, (jsize)N, ws.curPx.data());
+    const bool ok = interpolate(ws, ws.prevPx.data(), ws.curPx.data(), W, H, ws.outPx.data(), st);
+    if (ok) env->SetIntArrayRegion(jout, 0, (jsize)N, ws.outPx.data());
+#endif
     env->SetFloatArrayRegion(jstats, 0, 4, st);
     return ok ? JNI_TRUE : JNI_FALSE;
 }
