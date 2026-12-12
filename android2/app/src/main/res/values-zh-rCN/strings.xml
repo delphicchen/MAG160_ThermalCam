@@ -134,7 +134,9 @@
     <string name="flat_field_clear">清除</string>
     <string name="n_flat_hold">平场校正：对着均匀物体保持不动…</string>
     <string name="n_flat_done">平场校正完成：最大修正 %1$s °C</string>
-    <string name="n_flat_failed">平场校正未保存：画面不够均匀</string>
+    <string name="n_flat_failed">平场校正未保存：画面温差 %1$s °C，里面有热或冷的东西</string>
+    <string name="n_flat_small">平场校正已保存：最大只差 %1$s °C，这个镜头没有明显锅盖</string>
+    <string name="n_flat_moved">平场校正未保存：校正时画面变化了 %1$s °C（移动或刚好 FFC），请再试一次</string>
     <string name="spatial_off_sr">开启热成像超分时停用 —— 模型本身会降噪</string>
     <string name="sdk_test_title">原厂 SDK 测试（libcoresdk.so arm64）</string>
     <string name="sdk_test_interrupts">会中断实时画面</string>

@@ -133,7 +133,9 @@
     <string name="flat_field_clear">Clear</string>
     <string name="n_flat_hold">Flat field: hold still on the uniform view…</string>
     <string name="n_flat_done">Flat field saved: corrects up to %1$s °C</string>
-    <string name="n_flat_failed">Flat field not saved: the view was not uniform</string>
+    <string name="n_flat_failed">Flat field not saved: the view spans %1$s °C — something warm or cold is in it</string>
+    <string name="n_flat_small">Flat field saved: only %1$s °C — this lens shows no ring to speak of</string>
+    <string name="n_flat_moved">Flat field not saved: the view changed by %1$s °C while calibrating (moved, or an FFC) — try again</string>
     <string name="spatial_off_sr">off while Thermal SR is on — the model denoises itself</string>
     <string name="sdk_test_title">Factory SDK test (libcoresdk.so arm64)</string>
     <string name="sdk_test_interrupts">Interrupts the live stream</string>

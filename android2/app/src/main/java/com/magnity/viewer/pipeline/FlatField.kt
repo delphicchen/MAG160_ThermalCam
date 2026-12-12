@@ -46,12 +46,15 @@ class FlatField private constructor(
         const val FRAMES = 32
         /** A "ring" deeper than this was no uniform view (a hand, a lamp in the frame). */
         const val MAX_SPAN_C = 25f
-        /** A lens ring is near point-symmetric about the centre; scene content rarely is. Share
-         *  of the pattern that is not (0 = symmetric, 1 = a step or a tilt across the view):
-         *  simulated rings with the lens up to ~20 % of the half-width off-centre stay under
-         *  0.6; half a frame warm, a wall's gradient, a hand over part of it, an object in a
-         *  corner come out at 0.73–1. */
-        const val MAX_ASYMMETRY = 0.65f
+        /** The two halves of the capture may differ by this much in any cell (after their
+         *  common shift — drift, an FFC — is taken off): more and the view moved. Cells
+         *  average 4×4 px × 16 frames, so noise stays well under 0.1 °C. */
+        const val MAX_MOVE_C = 0.5f
+        /** Under this the lens shows no ring to speak of: saved, but said so. (2.17.6 also
+         *  refused a pattern that was not point-symmetric: a stock lens's residual pattern
+         *  — fixed-pattern noise, a tilt from a warm side — is not, so it was always
+         *  refused; the user judges the view now.) */
+        const val SMALL_C = 0.3f
 
         fun decode(s: String?): FlatField? = runCatching {
             val (head, body) = s!!.split(';', limit = 2)
@@ -87,10 +90,18 @@ class FlatField private constructor(
         }
     }
 
+    /** What a [Capture] came to: [field] null when refused — the view changed by [movedC]
+     *  (> [MAX_MOVE_C]) or spans [spanC] (> [MAX_SPAN_C]). */
+    class Result(val field: FlatField?, val spanC: Float, val movedC: Float) {
+        val moved: Boolean get() = movedC > MAX_MOVE_C
+        val small: Boolean get() = this.field != null && spanC < SMALL_C
+    }
+
     /** Averages [FRAMES] frames of a uniform view (°C, sensor orientation, before any
      *  flat field) into a [FlatField]. One thread. */
     class Capture(val w: Int, val h: Int) {
         private val sum = DoubleArray(w * h)
+        private val first = DoubleArray(w * h)       // the first half alone: did the view move?
         var frames = 0; private set
         val done: Boolean get() = frames >= FRAMES
 
@@ -98,39 +109,36 @@ class FlatField private constructor(
             if (t.size < w * h || done) return
             for (i in 0 until w * h) sum[i] += t[i]
             frames++
+            if (frames == FRAMES / 2) sum.copyInto(first)
         }
 
-        /** The flat field, or null when the view was no uniform one: deeper than
-         *  [MAX_SPAN_C] or less symmetric than [MAX_ASYMMETRY] allows. */
-        fun result(): FlatField? {
-            if (frames == 0) return null
-            val gw = (w + CELL - 1) / CELL; val gh = (h + CELL - 1) / CELL
-            if (gw < 2 || gh < 2) return null
-            val g = FloatArray(gw * gh)
+        private fun cells(a: DoubleArray, n: Int, gw: Int, gh: Int) = FloatArray(gw * gh).also { g ->
             for (j in 0 until gh) for (i in 0 until gw) {
-                var s = 0.0; var n = 0
+                var s = 0.0; var c = 0
                 for (y in j * CELL until minOf(h, (j + 1) * CELL))
-                    for (x in i * CELL until minOf(w, (i + 1) * CELL)) { s += sum[y * w + x]; n++ }
-                g[j * gw + i] = (s / n / frames).toFloat()
+                    for (x in i * CELL until minOf(w, (i + 1) * CELL)) { s += a[y * w + x]; c++ }
+                g[j * gw + i] = (s / c / n).toFloat()
             }
-            var mean = 0.0
-            for (v in g) mean += v
-            mean /= g.size
-            var e2 = 0.0; var a2 = 0.0
-            for (j in 0 until gh) for (i in 0 until gw) {
-                val m = g[j * gw + i] - mean
-                val r = g[(gh - 1 - j) * gw + (gw - 1 - i)] - mean
-                e2 += m * m; a2 += (m - r) * (m - r)
-            }
-            val asym = kotlin.math.sqrt(a2 / g.size) / 2 / maxOf(kotlin.math.sqrt(e2 / g.size), 0.05)
-            if (asym > MAX_ASYMMETRY) return null
+        }
+
+        fun result(): Result {
+            val gw = (w + CELL - 1) / CELL; val gh = (h + CELL - 1) / CELL
+            if (frames < FRAMES || gw < 2 || gh < 2) return Result(null, 0f, 0f)
+            val g = cells(sum, frames, gw, gh)
+            // moved: the halves' cell difference, their common shift (drift, FFC) taken off
+            val half = FRAMES / 2
+            val a = cells(first, half, gw, gh)
+            val d = FloatArray(g.size) { 2 * g[it] - a[it] - a[it] }   // second half − first
+            val shift = d.average().toFloat()
+            val moved = d.maxOf { abs(it - shift) }
             // relative to the centre (the mean of its four middle pixels on the map)
             val m = upsample(g, w, h, gw, gh)
             val x0 = (w - 1) / 2; val x1 = w / 2; val y0 = (h - 1) / 2; val y1 = h / 2
             val ref = (m[y0 * w + x0] + m[y0 * w + x1] + m[y1 * w + x0] + m[y1 * w + x1]) / 4f
             val cells = IntArray(g.size) { ((g[it] - ref) * 1000f).roundToInt() }
-            if (cells.maxOf { abs(it) } > MAX_SPAN_C * 1000f) return null
-            return FlatField(w, h, gw, gh, cells)
+            val span = cells.maxOf { abs(it) } / 1000f
+            val ok = moved <= MAX_MOVE_C && span <= MAX_SPAN_C
+            return Result(if (ok) FlatField(w, h, gw, gh, cells) else null, span, moved)
         }
     }
 }

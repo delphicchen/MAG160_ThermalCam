@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "io.github.delphicchen.openthermal"
-version = "0.3.4"
+version = "0.3.5"
 
 /** The phone app's sources: only the platform-free pipeline files below are compiled here. */
 val phoneSrc = "../app/src/main/java"

@@ -92,6 +92,10 @@ data class FrameResult(
     /** Where the thermal grid sits inside [bitmap], normalized; null = it fills it
      *  (everything except the wide-search fusion mode). Markers and taps map through it. */
     val inset: android.graphics.RectF? = null,
+    /** Wide search: the registration (zoom, dx, dy) and the window (left, top, side) this
+     *  frame was composed with ([Fusion.wideWindow]) — the screen scales it to a pinched
+     *  [ViewerViewModel.wideView] until the next frame catches up. */
+    val wide: FloatArray? = null,
     /** The visible camera's AF window in normalized [bitmap] coordinates — the patch the
      *  AUTO object distance is measured on. Null = fusion off or the crosshair is off. */
     val afBox: android.graphics.RectF? = null,
@@ -406,15 +410,21 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         c.add(degC)
         if (!c.done) return
         flatCapture = null
-        val f = c.result()
+        val res = c.result()
         val key = flatKey()
         viewModelScope.launch {
             flatCapturing = false
-            if (f == null) { notice = str(R.string.n_flat_failed); return@launch }
+            val f = res.field
+            if (f == null) {
+                notice = if (res.moved) str(R.string.n_flat_moved, "%.1f".format(res.movedC))
+                         else str(R.string.n_flat_failed, "%.0f".format(res.spanC))
+                return@launch
+            }
             prefs.edit().putString(key, f.encode()).apply()
             flatField = f
             flatFieldOn = true
-            notice = str(R.string.n_flat_done, "%.1f".format(f.spanC))
+            notice = if (res.small) str(R.string.n_flat_small, "%.2f".format(f.spanC))
+                     else str(R.string.n_flat_done, "%.1f".format(f.spanC))
         }
     }
 
@@ -462,8 +472,12 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     var wideView by mutableFloatStateOf(1f); private set
     /** The registration zoom of the last wide-search frame: [wideView]'s upper limit. */
     var wideViewMax by mutableFloatStateOf(1f); private set
+    /** Processing thread: the last wide-search compose's registration + window. */
+    private var fusedWide: FloatArray? = null
     fun wideZoomIn() { wideView = (wideView * WIDE_VIEW_STEP).coerceAtMost(wideViewMax) }
     fun wideZoomOut() { wideView = (wideView / WIDE_VIEW_STEP).coerceAtLeast(1f) }
+    /** Pinch in wide search: [wideView] by [factor]; the screen bridges to the next frame. */
+    fun wideZoomBy(factor: Float) { wideView = (wideView * factor).coerceIn(1f, wideViewMax.coerceAtLeast(1f)) }
 
     /** On-screen zoom of the picture outside wide search (pinch; the 1× button glides
      *  back): display only — readings, the colour range, snapshots and recordings keep the
@@ -1759,6 +1773,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         val wide = fusionMode == Fusion.Mode.SEARCH
         val view = wideView
         val win = if (wide) Fusion.wideWindow(reg.zoom, reg.dx, reg.dy, view) else null
+        fusedWide = win?.let { floatArrayOf(reg.zoom, reg.dx, reg.dy, it[0], it[1], it[2]) }
         afBoxOut = afBox(reg, win)
         afHalBoxesOut = afHalBoxes(reg, win)
         fusionDistanceLabel = (if (invZ <= 1e-4f) "∞" else "≈" + distanceText(invZ)) +
@@ -2311,6 +2326,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             emissivity = p.emissivity,
             temps = p.raw,
             inset = inset,
+            wide = if (inset != null) fusedWide else null,
             afBox = afWindow,
             afHalBoxes = afHal,
         )

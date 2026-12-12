@@ -73,7 +73,13 @@ object S {
     val flatClear get() = t("Clear", "清除", "清除")
     val flatHold get() = t("Hold still on the uniform view…", "對著均勻物體保持不動…", "对着均匀物体保持不动…")
     fun flatDone(c: String) = t("Flat field saved: corrects up to $c °C", "平場校正完成：最大修正 $c °C", "平场校正完成：最大修正 $c °C")
-    val flatFailed get() = t("Flat field not saved: the view was not uniform", "平場校正未儲存：畫面不夠均勻", "平场校正未保存：画面不够均匀")
+    fun flatFailed(c: String) = t("Flat field not saved: the view spans $c °C — something warm or cold is in it",
+                                  "平場校正未儲存：畫面溫差 $c °C，裡面有熱或冷的東西", "平场校正未保存：画面温差 $c °C，里面有热或冷的东西")
+    fun flatMoved(c: String) = t("Flat field not saved: the view changed by $c °C while calibrating (moved, or an FFC) — try again",
+                                 "平場校正未儲存：校正時畫面變化了 $c °C（移動或剛好 FFC），請再試一次",
+                                 "平场校正未保存：校正时画面变化了 $c °C（移动或刚好 FFC），请再试一次")
+    fun flatSmall(c: String) = t("Flat field saved: only $c °C — this lens shows no ring to speak of",
+                                 "平場校正已儲存：最大只差 $c °C，這個鏡頭沒有明顯鍋蓋", "平场校正已保存：最大只差 $c °C，这个镜头没有明显锅盖")
     val sr get() = t("Thermal SR ×4 (AI)", "AI 超分 ×4（Thermal SR）", "AI 超分 ×4（Thermal SR）")
     val srAuto get() = t("Automatic (discrete GPU first)", "自動（獨顯優先）", "自动（独显优先）")
     val srCpu get() = t("CPU (slower)", "CPU（較慢）", "CPU（较慢）")
