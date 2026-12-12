@@ -18,6 +18,11 @@ import kotlin.math.abs
 class DetailEnhance {
     private var sigma = 0f
     private var sample = FloatArray(0)
+    /** The working fields, kept between frames: on the phone each one a frame would be a
+     *  large-object allocation (77 KB at 160×120, 197 KB at 256×192 — 18 of them per frame). */
+    private var bufs = Array(9) { FloatArray(0) }
+    private fun buf(i: Int, n: Int): FloatArray =
+        bufs[i].takeIf { it.size == n } ?: FloatArray(n).also { bufs[i] = it }
 
     private companion object {
         const val EPS_REL = 0.1f      // guided-filter ε, as a fraction of the display range
@@ -38,18 +43,24 @@ class DetailEnhance {
         val eps = (EPS_REL * range) * (EPS_REL * range)
 
         // self-guided filter: base = mean(a)·I + mean(b)
-        val meanI = ImageOps.boxFilter(src, w, h, r)
-        val corrI = ImageOps.boxFilter(FloatArray(n) { src[it] * src[it] }, w, h, r)
+        val tmp = buf(0, n)
+        val meanI = ImageOps.boxFilter(src, w, h, r, buf(1, n), tmp)
+        val sq = buf(2, n)
+        for (i in 0 until n) sq[i] = src[i] * src[i]
+        val corrI = ImageOps.boxFilter(sq, w, h, r, buf(3, n), tmp)
+        // [a] becomes the result: a new array each frame (the caller keeps it, e.g. as the
+        // SR history); everything else is reused
         val a = FloatArray(n)
-        val b = FloatArray(n)
+        val b = buf(4, n)
         for (i in 0 until n) {
             val v = (corrI[i] - meanI[i] * meanI[i]).coerceAtLeast(0f)
             a[i] = v / (v + eps)
             b[i] = meanI[i] * (1f - a[i])
         }
-        val meanA = ImageOps.boxFilter(a, w, h, r)
-        val meanB = ImageOps.boxFilter(b, w, h, r)
-        val base = FloatArray(n) { meanA[it] * src[it] + meanB[it] }
+        val meanA = ImageOps.boxFilter(a, w, h, r, buf(5, n), tmp)
+        val meanB = ImageOps.boxFilter(b, w, h, r, buf(6, n), tmp)
+        val base = buf(7, n)
+        for (i in 0 until n) base[i] = meanA[i] * src[i] + meanB[i]
 
         // noise σ of the detail layer (mostly noise in flat areas), robust and sparse
         val m = (n + STRIDE - 1) / STRIDE
@@ -61,7 +72,7 @@ class DetailEnhance {
 
         val landscape = w >= h
         val eq = ImageOps.clahe(base, w, h, if (landscape) 4 else 3, if (landscape) 3 else 4,
-                                CLIP, rangeLo = lo, rangeHi = hi)
+                                CLIP, rangeLo = lo, rangeHi = hi, out = buf(8, n))
         val core = CORE * sigma
         val g = (1f + GAIN) / range
         val out = a                                   // done with a: reuse it

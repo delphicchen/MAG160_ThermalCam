@@ -103,13 +103,13 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 | 🌐 **界面** | 上方工具栏放常用功能，侧栏分「显示／测量／画质／设置」四页、可以收起；画面随窗口缩放（可选保持比例或填满）；界面语言可选繁中、简中、English 或跟随系统。 |
 | 🔄 **旋转、镜像、AUTO γ** | 画面转 90° / 180° / 270°、左右镜像，录像文件和每台热像仪各自记住，录像照画面方向保存（和手机一样）；AUTO γ 让 γ 跟着场景。 |
 
-**下载**：[desktop-v0.3.1](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.1)，免安装、已内置 Java：
+**下载**：[desktop-v0.3.2](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.2)，免安装、已内置 Java：
 
-- **Windows 10 / 11（x64）**：`LibreTherm-desktop-0.3.1-windows-x64.exe`——单个文件，双击即可打开。
+- **Windows 10 / 11（x64）**：`LibreTherm-desktop-0.3.2-windows-x64.exe`——单个文件，双击即可打开。
   首次启动会解压到 `%LOCALAPPDATA%\LibreTherm`（约 85 MB，几秒钟），之后启动很快。
   目前没有代码签名，SmartScreen 可能会拦：点 **更多信息 → 仍要运行**。另有免安装 `.zip`
   （文件夹里的 `LibreTherm.exe`）。
-- **Linux（x64）**：`LibreTherm-desktop-0.3.1-linux-amd64.deb`（Debian 12 及以上 / Ubuntu 22.04 及以上：`sudo apt install ./LibreTherm-desktop-0.3.1-linux-amd64.deb`，装好后在「图形」菜单里），或解开 `LibreTherm-desktop-0.3.1-linux-x64.tar.gz`，运行 `LibreTherm/bin/LibreTherm`。
+- **Linux（x64）**：`LibreTherm-desktop-0.3.2-linux-amd64.deb`（Debian 12 及以上 / Ubuntu 22.04 及以上：`sudo apt install ./LibreTherm-desktop-0.3.2-linux-amd64.deb`，装好后在「图形」菜单里），或解开 `LibreTherm-desktop-0.3.2-linux-x64.tar.gz`，运行 `LibreTherm/bin/LibreTherm`。
 
 **接下来**：实机测试（Tiny、HIK、Windows）、可见光融合；高德 MobIR 不在电脑版规划内。细节与编译方式见 [`android2/desktop/`](android2/desktop/README.md)。
 
@@ -131,6 +131,11 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 
 完整说明与各版本 APK 都在
 [Releases](https://github.com/delphicchen/LibreTherm/releases)。
+
+### 电脑版 0.3.2 — 2026-12-12（预览）
+- **更快**：Thermal SR 的范围保护和上色改用四个线程（GPU 路径 160×120 每帧 8 → 2.5 ms）；
+  补帧少花约四成时间（160×120：7.2 → 4.1 ms；256×192：18 → 10 ms）；画面交给窗口只复制一次。
+  画面和之前完全相同。
 
 ### 电脑版 0.3.1 — 2026-12-12（预览）
 - **海康 TB-4117**：同 Android 2.17.1、2.17.2 的串流修复——USB 读取单次失败不再停顿；串流停超过 1 秒时
@@ -160,6 +165,10 @@ Magnity **MAG-Mx / MAG-Cx** USB 热像仪（VID `0x833C`）硬件很好，但原
 ### 电脑版 0.1.0 — 2026-12-11（预览）
 - 第一个 Windows / Linux **电脑版**：播放 `.mgt` 温度文件，Tiny1C / Tiny1B / Tiny2C 实时画面与录像——
   见[电脑版](#️-电脑版windows--linux-预览)。
+
+### 2.17.4 — 2026-12-12
+- **更快**：Thermal SR 的范围保护和上色时间约减半；补帧的运动估计改用四个线程（少花约四成时间）；
+  DDE 每帧不再分配 18 个大数组（垃圾回收变少）。画面和之前完全相同。
 
 ### 2.17.3 — 2026-12-12
 - **InfiRay Tiny 也能用 NPU 跑超分**——256×192 的 Tiny1C / Tiny1B / Tiny2C 现在也和 MAG160 一样，可以在

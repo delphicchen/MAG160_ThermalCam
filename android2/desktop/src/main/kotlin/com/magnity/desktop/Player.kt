@@ -466,11 +466,10 @@ class Player(private val scope: CoroutineScope) {
     companion object {
         /** ARGB pixels → a Compose image (Skia BGRA). */
         fun toImage(px: IntArray, w: Int, h: Int): ImageBitmap {
-            val b = ByteArray(px.size * 4)
-            for (i in px.indices) {
-                val c = px[i]; val o = i * 4
-                b[o] = c.toByte(); b[o + 1] = (c shr 8).toByte(); b[o + 2] = (c shr 16).toByte(); b[o + 3] = 0xFF.toByte()
-            }
+            // an ARGB int stored little-endian is B, G, R, A in memory — Skia's BGRA_8888 — so
+            // one bulk copy instead of a per-pixel loop (the alpha byte is ignored: OPAQUE)
+            val b = ByteArray(w * h * 4)
+            java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(px, 0, w * h)
             val bmp = Bitmap()
             bmp.allocPixels(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))
             bmp.installPixels(b)

@@ -187,6 +187,9 @@ object ThermalSr {
         /** The last run's network time, ms. */
         fun netMs(): Float { nativeTimings(h, t); return t[1] }
 
+        /** The last run's input fill, network and palette + copy-out, ms. */
+        fun timings(): FloatArray { nativeTimings(h, t); return t.copyOf() }
+
         override fun close() { if (h != 0L) { nativeRelease(h); h = 0L } }
     }
 

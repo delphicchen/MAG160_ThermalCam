@@ -106,13 +106,13 @@ the phone's temperature recordings and shows thermal cameras live.
 | 🌐 **Layout** | The common controls in a toolbar; the side panel's four pages (Display / Measure / Quality / Settings) fold away; the picture follows the window (kept in proportion or stretched); English, 繁體中文, 简体中文 or the system's language. |
 | 🔄 **Rotate, mirror, AUTO γ** | Turn the picture 90° / 180° / 270° or mirror it, remembered for recordings and per camera; recordings are saved turned as shown (as the phone does). AUTO γ makes γ follow the scene. |
 
-**Download** from [desktop-v0.3.1](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.1) — nothing to install, Java included:
+**Download** from [desktop-v0.3.2](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.2) — nothing to install, Java included:
 
-- **Windows 10 / 11 (x64)**: `LibreTherm-desktop-0.3.1-windows-x64.exe` — one file, double-click
+- **Windows 10 / 11 (x64)**: `LibreTherm-desktop-0.3.2-windows-x64.exe` — one file, double-click
   it. The first start unpacks it (about 85 MB, a few seconds) to `%LOCALAPPDATA%\LibreTherm`;
   later starts are quick. It is not code-signed yet, so SmartScreen may ask: **More info → Run
   anyway**. A portable `.zip` (a folder with `LibreTherm.exe`) is there too.
-- **Linux (x64)**: `LibreTherm-desktop-0.3.1-linux-amd64.deb` (Debian 12+ / Ubuntu 22.04+: `sudo apt install ./LibreTherm-desktop-0.3.1-linux-amd64.deb`, then LibreTherm is in the Graphics menu), or untar `LibreTherm-desktop-0.3.1-linux-x64.tar.gz` and run `LibreTherm/bin/LibreTherm`.
+- **Linux (x64)**: `LibreTherm-desktop-0.3.2-linux-amd64.deb` (Debian 12+ / Ubuntu 22.04+: `sudo apt install ./LibreTherm-desktop-0.3.2-linux-amd64.deb`, then LibreTherm is in the Graphics menu), or untar `LibreTherm-desktop-0.3.2-linux-x64.tar.gz` and run `LibreTherm/bin/LibreTherm`.
 
 **Next**: tests on real units (Tiny, HIK, Windows), visible-light fusion; Guide MobIR is not
 planned on the PC. Details and building:
@@ -138,6 +138,12 @@ planned on the PC. Details and building:
 
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/LibreTherm/releases).
+
+### Desktop 0.3.2 — 2026-12-12 (preview)
+- **Faster**: Thermal SR's range guard and colouring run on four threads (GPU path: 8 → 2.5 ms a
+  frame at 160×120); frame interpolation takes about 40 % less (7.2 → 4.1 ms at 160×120,
+  18 → 10 ms at 256×192); the picture is handed to the window in one copy. The pictures are the
+  same as before.
 
 ### Desktop 0.3.1 — 2026-12-12 (preview)
 - **Hikvision TB-4117**: the stream fixes of Android 2.17.1 and 2.17.2 — a single USB read failure
@@ -171,6 +177,11 @@ Full notes and the APK for each version are in
 ### Desktop 0.1.0 — 2026-12-11 (preview)
 - First **LibreTherm Desktop** for Windows and Linux: plays `.mgt` recordings and shows / records
   Tiny1C / Tiny1B / Tiny2C live — see [Desktop app](#️-desktop-app-windows--linux--preview).
+
+### 2.17.4 — 2026-12-12
+- **Faster**: Thermal SR's range guard and colouring take about half the time; frame
+  interpolation's motion estimate runs on four threads (about 40 % less time); DDE no longer
+  allocates 18 large arrays a frame (fewer garbage collections). The pictures are the same as before.
 
 ### 2.17.3 — 2026-12-12
 - **Thermal SR on the NPU for the InfiRay Tiny cameras** — the 256×192 Tiny1C / Tiny1B / Tiny2C

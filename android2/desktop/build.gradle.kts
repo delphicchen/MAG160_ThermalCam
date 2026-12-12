@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "io.github.delphicchen.openthermal"
-version = "0.3.1"
+version = "0.3.2"
 
 /** The phone app's sources: only the platform-free pipeline files below are compiled here. */
 val phoneSrc = "../app/src/main/java"
@@ -87,7 +87,7 @@ compose.desktop {
 val nativeOut = layout.buildDirectory.dir("native-res/native")
 fun nativeTask(os: String, jdk: () -> String?) = tasks.register<Exec>("native${os.replaceFirstChar { it.uppercase() }}") {
     inputs.files(fileTree("native") { exclude("*/third_party/**", "*/build*/**") })
-    inputs.files("../app/src/main/cpp/sr_core.h", "../app/src/main/cpp/frame_interp.cpp")
+    inputs.files("../app/src/main/cpp/sr_core.h", "../app/src/main/cpp/row_pool.h", "../app/src/main/cpp/frame_interp.cpp")
     outputs.dir(nativeOut.map { it.dir("$os-x64") })
     doFirst { require(jdk() != null) { "pass -PjdkLinux=… -PjdkWindows=… (their include/ has jni.h)" } }
     executable = "sh"
