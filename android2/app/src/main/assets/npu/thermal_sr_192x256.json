@@ -1,0 +1,27 @@
+{
+ "fp32": {
+  "in": {
+   "dtype": "float32",
+   "scale": 0.0,
+   "zero_point": 0,
+   "shape": [
+    1,
+    256,
+    192,
+    3
+   ]
+  },
+  "out": {
+   "dtype": "float32",
+   "scale": 0.0,
+   "zero_point": 0,
+   "shape": [
+    1,
+    1024,
+    768,
+    1
+   ]
+  }
+ },
+ "model": "v6"
+}
