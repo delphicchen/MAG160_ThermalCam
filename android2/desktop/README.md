@@ -41,6 +41,11 @@ through its factory SDK run in an ARM64 emulator (`native/magbridge/`,
   **Stop** closes it. Nothing to install: V4L2 on Linux, Media Foundation on Windows.
   A camera that is not a thermal one is listed too, its brightness shown as °C — a test of the
   path only.
+- **Flat field** (processing panel, with a camera shown): a bigger or add-on lens's ring — the
+  edge colder than the centre — learnt from a few seconds of something uniform and taken off
+  every frame before the display and the recording (`FlatField.kt`, shared with the phone).
+  Kept per camera in `%APPDATA%\LibreTherm\flat` or `~/.config/LibreTherm/flat`; nothing is
+  written to the camera.
 - **MAG160**: the first time, LibreTherm asks for the Magnity SDK — `libcoresdk.so` (arm64) or
   the phone app's APK, which it is taken from; it is not shipped. Linux: the .deb's udev rule
   gives the logged-in user the camera. Windows: the camera needs the WinUSB driver (Zadig:
