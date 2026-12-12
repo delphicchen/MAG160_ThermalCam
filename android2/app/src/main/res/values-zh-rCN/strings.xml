@@ -123,7 +123,7 @@
     <string name="running">运行中…</string>
     <string name="run_sdk_test">运行 SDK 测试</string>
     <string name="hik_test_title">海康 4117 诊断（测试版）</string>
-    <string name="hik_test_hint">逐一试相机的热成像串流模式和 USB 格式（约 1 分钟），记录相机送出什么；期间温度画面会暂停。完成后点“复制报告”发回来。</string>
+    <string name="hik_test_hint">试相机的热成像串流模式和 USB 格式（通常几秒，最多约 1 分钟），记录相机送出什么；期间温度画面会暂停。完成后点“复制报告”发回来。</string>
     <string name="run_hik_test">运行串流测试</string>
     <string name="copy_report">复制报告</string>
     <string name="n_report_copied">已复制报告</string>

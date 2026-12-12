@@ -96,13 +96,23 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         private const val MAX_DOUBLE_GET = 2 shl 20
         private const val DEFAULT_INTERVAL = 333_333   // 30 fps in 100 ns units
 
-        /** Stream test: byVideoCodingType values tried, and the time each format gets.
-         *  HCUsbSDK.h: 1 raw · 2 full-screen temperature · 3 real-time raw · 4 heat map ·
+        /** Stream test: byVideoCodingType values in the order tried, and the time each format
+         *  gets. HCUsbSDK.h: 1 raw · 2 full-screen temperature · 3 real-time raw · 4 heat map ·
          *  5 thermal live · 6 YUV · 7 PS MJPEG · 8 temperature + YUV · 9 YUV + raw ·
-         *  10 YUV without header · 11 header + YUV + raw. */
-        private val CODING_TYPES = 1..11
+         *  10 YUV without header · 11 header + YUV + raw. Only 2 and 4 have carried
+         *  temperatures on the "2.0" units reported (12-12: coding 2 + H264 at 26 frames/s):
+         *  they go first, the rest only when neither gives any. */
+        private val PREFERRED_CODINGS = listOf(2, 4)
+        private val OTHER_CODINGS = (1..11).filter { it !in PREFERRED_CODINGS }
         private const val SETTLE_MS = 400L
         private const val MEASURE_MS = 1500L
+        /** After a coding change the camera may send nothing for a while (2–4 s, once ~30 s
+         *  in the 12-12 reports): its first format waits up to this long for frames before
+         *  it is measured — the next ones up to [PICK_FRAMES_MS]. */
+        private const val CODING_FRAMES_MS = 8_000L
+        private const val PICK_FRAMES_MS = 2_500L
+        /** Temperature frames per second that end the test at once (the camera runs at 25). */
+        private const val GOOD_TPS = 20f
 
         /** The stream header's magic, "FRMI": HCUsbSDK.h writes it 0x70827773 (the letters'
          *  decimal ASCII), so both readings in both byte orders are looked for. */
@@ -138,6 +148,8 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         private const val KEY_RESTORE_2038 = "restore_2038"
         /** "coding,fmt,frame,interval" of the stream that gave temperatures (coding 0: unchanged). */
         private const val KEY_LIVE = "live_stream"
+        /** Its temperature frames per second when the test measured it (×10; absent before 2.17.5). */
+        private const val KEY_LIVE_TPS = "live_tps10"
         /** 2038 as it was before that stream's coding was set: what [stop] puts back. */
         private const val KEY_LIVE_ORIG = "live_orig_2038"
         /** Right after the stream starts, 2.0 firmware answers GET_LEN 0 to every command for
@@ -408,7 +420,7 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
             (if (legacy2046Fixed) " ✓" else "") + " · resync $resyncs")
         append("\nbulk pl=$payloads bad=$badHeaders full=$fullReads err=$bulkErrors " +
                "(fast $fastErrors, timeout $timeoutErrors) · ε(dev) $devEmissivity")
-        if (testing) append("\nstream test running… (about 1 min)")
+        if (testing) append("\nstream test running… (seconds; up to about 1 min)")
     }
 
     override fun sensorTemp(): Int? = null
@@ -450,10 +462,13 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
     // ---- the experiment ---------------------------------------------------------------
 
     /**
-     * For each byVideoCodingType in [CODING_TYPES] of the thermal stream parameter
-     * (2038/2039), commit each advertised format and record what the bulk stream turns
-     * into: rate, frame size, JPEG or raw, the 16-bit and float value ranges of a raw
-     * frame. Restores the parameter and the default format afterwards. Blocking, ~1 min;
+     * For each byVideoCodingType of the thermal stream parameter (2038/2039) — coding 2 and 4
+     * first ([PREFERRED_CODINGS]) — commit each advertised format (H.264 first) and record
+     * what the bulk stream turns into: rate, frame size, JPEG or raw, the 16-bit and float
+     * value ranges of a raw frame. A stream of [GOOD_TPS] temperature frames/s ends it at once;
+     * the other codings run only when coding 2 and 4 gave no temperatures. The best stream is
+     * kept as soon as it is found (an interrupted test keeps it), and never one slower than the
+     * stream kept before. Blocking: seconds usually, about a minute when the camera has none;
      * the temperature snapshots pause meanwhile.
      */
     fun runStreamTest() {
@@ -462,11 +477,24 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         val def = defaultPick()
         var orig: ByteArray? = null
         var best: Live? = null
-        fun note(coding: Int?, pk: Pick, s: Sample) {
-            if (s.tps >= LIVE_MIN_FPS && s.tps > (best?.tps ?: 0f)) best = Live(coding, pk, s.tps)
-        }
+        var origForKeep: ByteArray? = null
         val prev = if (streamLive) liveNow else null   // the fallback when nothing qualifies
         val prevOrig = liveOrig
+        // the stream to beat: the one running now, or the one a test kept (never downgrade)
+        val prevTps = if (streamLive) streamFps else 0f
+        val beatTps = maxOf(prevTps, keptTps())
+        // what the camera runs now: the winner needs no second switch (each one stalls it)
+        var setCoding: Int? = null
+        var setPick: Pick? = null
+        fun note(coding: Int?, pk: Pick, s: Sample) {
+            if (s.tps >= LIVE_MIN_FPS && s.tps > (best?.tps ?: 0f)) {
+                val b = Live(coding, pk, s.tps)
+                best = b
+                // kept right away: a test cut short (unplugged, app closed) used to keep nothing,
+                // and the next connect ran it all again
+                if (b.tps > beatTps && (coding == null || origForKeep != null)) keep(b, origForKeep)
+            }
+        }
         if (streamLive) {                         // test from the default stream again
             streamLive = false
             liveOrig?.let { restore2038(it, "before the test") }
@@ -482,7 +510,9 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
                     val pk = pickOf(f) ?: continue
                     if (!running.get()) break
                     val pr = commit(pk)
+                    setPick = pk
                     Thread.sleep(SETTLE_MS)
+                    awaitFrames(PICK_FRAMES_MS)
                     val s = measure(MEASURE_MS)
                     say("  ${pk.label}: ${probeText(pr)} → $s")
                     note(null, pk, s)
@@ -491,13 +521,21 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
             }
             val o = read2038(COMMANDS_WAIT_MS) ?: error("2038 does not read")
             orig = o
+            origForKeep = o
             say("2038 stream param: ${hex(o)}")
             check(o.size >= 2) { "2038 payload too short" }
             prefs?.edit()?.putString(KEY_RESTORE_2038, hex(o, o.size, ""))?.apply()
-            val picks = listOf(def) + formats.filter { it.index != def.fmt }.mapNotNull { pickOf(it) }
+            // H.264 first: with coding 2 it carried the full 25 temperature frames/s (12-12)
+            val picks = (listOf(def) + formats.filter { it.index != def.fmt }.mapNotNull { pickOf(it) })
+                .sortedBy { if (it.label.startsWith("H264")) 0 else 1 }
             var failures = 0                      // a value the firmware chokes on: try the next
-            for (v in CODING_TYPES) {
+            for (v in PREFERRED_CODINGS + OTHER_CODINGS) {
                 if (!running.get() || failures >= 3) break
+                if ((best?.tps ?: 0f) >= GOOD_TPS) break
+                if (v == OTHER_CODINGS.first()) {
+                    if (best != null) break       // coding 2 or 4 gave temperatures: enough
+                    say("coding 2 and 4 gave no temperatures — trying the others")
+                }
                 val p = o.copyOf().also { it[0] = 1; it[1] = v.toByte() }
                 val err = try {
                     simpleSet(3, 5, p)
@@ -507,15 +545,25 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
                     continue
                 }
                 failures = 0
+                setCoding = v
                 val now = runCatching { hex(simpleGet(3, 5)) }.getOrElse { "read failed" }
                 say("coding=$v: set err=$err, now $now")
-                for (pk in picks) {
+                for ((i, pk) in picks.withIndex()) {
                     if (!running.get()) break
                     val pr = commit(pk)
+                    setPick = pk
                     Thread.sleep(SETTLE_MS)
+                    // the camera may go quiet for seconds after the change: measure once it sends
+                    val waitMs = if (i == 0) CODING_FRAMES_MS else PICK_FRAMES_MS
+                    val t0 = System.currentTimeMillis()
+                    val sends = awaitFrames(waitMs)
+                    val waited = System.currentTimeMillis() - t0
                     val s = measure(MEASURE_MS)
-                    say("  ${pk.label}: ${probeText(pr)} → $s")
+                    say("  ${pk.label}: ${probeText(pr)} → $s" +
+                        if (!sends) " (nothing in %.1f s)".format(waitMs / 1000f)
+                        else if (waited >= 1000) " (after %.1f s quiet)".format(waited / 1000f) else "")
                     note(v, pk, s)
+                    if (s.tps >= GOOD_TPS) break
                 }
             }
         } catch (t: Throwable) {
@@ -523,12 +571,16 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
         } finally {
             val b = best
             val o = orig ?: prevOrig
-            if (b != null && running.get() && (b.coding == null || orig != null)) {
-                goLive(b, orig)
+            // a slower stream than the one running before the test does not replace it
+            val prevBetter = b != null && prev != null && prevTps > b.tps
+            if (b != null && !prevBetter && running.get() && (b.coding == null || orig != null)) {
+                goLive(b, orig, switch = b.coding != setCoding || b.pick !== setPick)
             } else if (prev != null && running.get() && (prev.coding == null || o != null)) {
                 // the camera may stall for a while after a coding change: the stream it ran
                 // before the test is known to work, 2046 snapshots only if it stays silent
-                say("no stream gave temperatures (≥ $LIVE_MIN_FPS/s) — back to the stream before the test")
+                say(if (prevBetter) "the stream before the test was faster (%.1f/s against %.1f/s) — back to it"
+                        .format(prevTps, b!!.tps)
+                    else "no stream gave temperatures (≥ $LIVE_MIN_FPS/s) — back to the stream before the test")
                 val t0 = streamTemps
                 goLive(prev, o)
                 streamLive = false                // until it proves itself
@@ -552,33 +604,52 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
 
     /** Switch to [l] (2039 coding, then its format), remember it for the next connect.
      *  [orig] is 2038 before any change; prefs keep it until [stop] puts it back. */
-    private fun goLive(l: Live, orig: ByteArray?) {
-        if (l.coding != null && orig != null) {
+    private fun goLive(l: Live, orig: ByteArray?, switch: Boolean = true) {
+        if (!switch) say("live: coding=${l.coding ?: "–"} ${l.pick.label} runs already")
+        else if (l.coding != null && orig != null) {
             val err = runCatching { simpleSet(3, 5, orig.copyOf().also { it[0] = 1; it[1] = l.coding.toByte() }) }
                 .getOrDefault(-1)
             say("live: coding=${l.coding} set err=$err")
         }
-        commit(l.pick)
+        if (switch) commit(l.pick)
         liveOrig = if (l.coding != null) orig else null
         liveLabel = "coding=${l.coding ?: "–"} ${l.pick.label}"
         liveNow = l
         lastStreamNs = System.nanoTime()
         streamLive = true
+        keep(l, orig)
+        say("LIVE stream: $liveLabel" + (if (l.tps > 0f) " → %.1f temperature frames/s".format(l.tps) else "") +
+            " (kept for the next connect)")
+    }
+
+    /** Remember [l] for the next connect, with its rate; [orig] is 2038 before its coding. */
+    private fun keep(l: Live, orig: ByteArray?) {
         prefs?.edit()?.let { e ->
             e.putString(KEY_LIVE, "${l.coding ?: 0},${l.pick.fmt},${l.pick.frame},${l.pick.interval}")
+            e.putInt(KEY_LIVE_TPS, (l.tps * 10).roundToInt())
             if (l.coding != null && orig != null) e.putString(KEY_LIVE_ORIG, hex(orig, orig.size, ""))
             else e.remove(KEY_LIVE_ORIG)
             e.apply()
         }
-        say("LIVE stream: $liveLabel" + (if (l.tps > 0f) " → %.1f temperature frames/s".format(l.tps) else "") +
-            " (kept for the next connect)")
+    }
+
+    /** Temperature frames/s of the stream kept for the next connect; 0 if none or unknown. */
+    private fun keptTps(): Float =
+        if (prefs?.getString(KEY_LIVE, null) != null) (prefs?.getInt(KEY_LIVE_TPS, 0) ?: 0) / 10f else 0f
+
+    /** Up to [maxMs] for the stream to send again after a change: true once 2 frames came. */
+    private fun awaitFrames(maxMs: Long): Boolean {
+        val f0 = videoFrames
+        val until = System.currentTimeMillis() + maxMs
+        while (videoFrames - f0 < 2 && running.get() && System.currentTimeMillis() < until) Thread.sleep(50)
+        return videoFrames - f0 >= 2
     }
 
     /** The stream a previous test kept: start in it; if no temperatures come in 3 s, forget
      *  it, go back to 2046 and let the test run again. */
     private fun resumeLive() {
         val p = prefs?.getString(KEY_LIVE, null)?.split(',')?.mapNotNull { it.toIntOrNull() } ?: return
-        val forget = { prefs?.edit()?.remove(KEY_LIVE)?.remove(KEY_LIVE_ORIG)?.apply() }
+        val forget = { prefs?.edit()?.remove(KEY_LIVE)?.remove(KEY_LIVE_ORIG)?.remove(KEY_LIVE_TPS)?.apply() }
         if (p.size < 4) { forget(); return }
         val coding = p[0].takeIf { it > 0 }
         if (coding != null && legacy) { forget(); return }
@@ -593,7 +664,7 @@ class Hik4117Source(val device: UsbDevice) : ThermalSource {
             if (coding != null && orig == null) { say("  2038 read failed — test instead"); forget(); return }
             if (orig != null) prefs?.edit()?.putString(KEY_RESTORE_2038, hex(orig, orig.size, ""))?.apply()
             val t0 = streamTemps
-            goLive(Live(coding, pick, 0f), orig)
+            goLive(Live(coding, pick, keptTps()), orig)
             streamLive = false                    // until it proves itself
             if (awaitTemps(t0)) {
                 streamLive = true

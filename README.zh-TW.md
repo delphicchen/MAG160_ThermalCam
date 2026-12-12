@@ -103,13 +103,13 @@ Magnity **MAG-Mx / MAG-Cx** USB 熱像儀（VID `0x833C`）硬體很好，但原
 | 🌐 **介面** | 上方工具列放常用功能，側欄分「顯示／量測／畫質／設定」四頁、可以收起；畫面隨視窗縮放（可選保持比例或填滿）；介面語言可選繁中、簡中、English 或跟隨系統。 |
 | 🔄 **旋轉、鏡像、AUTO γ** | 畫面轉 90° / 180° / 270°、左右鏡像，錄影檔和每台熱像儀各自記住，錄影照畫面方向存（和手機一樣）；AUTO γ 讓 γ 跟著場景。 |
 
-**下載**：[desktop-v0.3.2](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.2)，免安裝、已內附 Java：
+**下載**：[desktop-v0.3.3](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.3)，免安裝、已內附 Java：
 
-- **Windows 10 / 11（x64）**：`LibreTherm-desktop-0.3.2-windows-x64.exe`——單一檔案，雙擊就能開。
+- **Windows 10 / 11（x64）**：`LibreTherm-desktop-0.3.3-windows-x64.exe`——單一檔案，雙擊就能開。
   第一次啟動會解壓到 `%LOCALAPPDATA%\LibreTherm`（約 85 MB，幾秒鐘），之後啟動很快。
   目前沒有程式碼簽章，SmartScreen 可能會擋：按 **其他資訊 → 仍要執行**。另有免安裝 `.zip`
   （資料夾裡的 `LibreTherm.exe`）。
-- **Linux（x64）**：`LibreTherm-desktop-0.3.2-linux-amd64.deb`（Debian 12 以上 / Ubuntu 22.04 以上：`sudo apt install ./LibreTherm-desktop-0.3.2-linux-amd64.deb`，裝好後在「圖形」選單裡），或解開 `LibreTherm-desktop-0.3.2-linux-x64.tar.gz`，執行 `LibreTherm/bin/LibreTherm`。
+- **Linux（x64）**：`LibreTherm-desktop-0.3.3-linux-amd64.deb`（Debian 12 以上 / Ubuntu 22.04 以上：`sudo apt install ./LibreTherm-desktop-0.3.3-linux-amd64.deb`，裝好後在「圖形」選單裡），或解開 `LibreTherm-desktop-0.3.3-linux-x64.tar.gz`，執行 `LibreTherm/bin/LibreTherm`。
 
 **接下來**：實機測試（Tiny、HIK、Windows）、可見光融合；高德 MobIR 不在電腦版規劃內。細節與編譯方式見 [`android2/desktop/`](android2/desktop/README.md)。
 
@@ -131,6 +131,10 @@ Magnity **MAG-Mx / MAG-Cx** USB 熱像儀（VID `0x833C`）硬體很好，但原
 
 完整說明與各版本 APK 都在
 [Releases](https://github.com/delphicchen/LibreTherm/releases)。
+
+### 電腦版 0.3.3 — 2026-12-12（預覽）
+- **海康 TB-4117**：同 Android 2.17.5 的串流修正——第一次連線找溫度串流從約 1 分鐘縮短到幾秒；
+  中途中斷也會記住已找到的串流；不會再把快的串流換成慢的。
 
 ### 電腦版 0.3.2 — 2026-12-12（預覽）
 - **更快**：Thermal SR 的範圍保護和上色改用四個執行緒（GPU 路徑 160×120 每幀 8 → 2.5 ms）；
@@ -165,6 +169,12 @@ Magnity **MAG-Mx / MAG-Cx** USB 熱像儀（VID `0x833C`）硬體很好，但原
 ### 電腦版 0.1.0 — 2026-12-11（預覽）
 - 第一個 Windows / Linux **電腦版**：播放 `.mgt` 溫度檔，Tiny1C / Tiny1B / Tiny2C 即時影像與錄影——
   見[電腦版](#️-電腦版windows--linux-預覽)。
+
+### 2.17.5 — 2026-12-12
+- **海康 TB-4117 更順、更快找到串流**：第一次連線的串流測試先試模組的溫度串流（coding 2 與 4，
+  H.264 格式優先——測試者的模組可達每秒 25 張溫度幀），找到全速的就停：只要幾秒，不再有約 1 分鐘
+  的 2 fps 快照。每次切換後先等相機恢復送畫面（可能停好幾秒），不會再漏掉可用的串流、選到慢的。
+  找到最好的串流就立刻記住，測試中途拔線或關 app 不會讓下次連線從頭再測；重測也不會把快的換成慢的。
 
 ### 2.17.4 — 2026-12-12
 - **更快**：Thermal SR 的範圍保護和上色時間約減半；補幀的動態估計改用四個執行緒（少花約四成時間）；
@@ -306,7 +316,7 @@ Magnity **MAG-Mx / MAG-Cx** USB 熱像儀（VID `0x833C`）硬體很好，但原
 
 ### 2.9 — 2026-11-14
 - **InfiRay Tiny1C 與 Tiny1B**（256×192，USB），透過 InfiRay 的 IRUVC Android SDK 1.4.2：溫度、FFC、發射率。
-- **海康 TB-4117-3/S 正式支援**：新版韌體第一次連線時自動找出模組的溫度串流（約 1 分鐘），即時約 23 fps，
+- **海康 TB-4117-3/S 正式支援**：新版韌體第一次連線時自動找出模組的溫度串流（約數秒），即時最高 25 fps，
   之後連線直接使用；FFC、發射率會送到模組。舊版韌體（V5.x）的舊協定已解出讀取部分，溫度約 3 fps（FFC、發射率尚未支援）。讀到溫度前先顯示模組自己的畫面。
 - **ROI：在畫面上拖曳框選**讀取區域平均溫度（點一下 = SPOT，數值直接標在畫面上）；即時畫面、拍照錄影與 `.mgt` 回放都可用。
 - **色條上的對比（γ）把手**：拖曳調整，雙擊回到 1.00（☰ 裡的滑桿移除）。鏡像依相機分別記住。
