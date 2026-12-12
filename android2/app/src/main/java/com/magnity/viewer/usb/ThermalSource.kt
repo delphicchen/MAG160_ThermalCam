@@ -86,6 +86,22 @@ interface ThermalSource {
     /** Open or close the module's shutter by hand (MobIR, a debug test); a USB command,
      *  call off the main thread. True when the camera took it. */
     fun shutter(open: Boolean): Boolean = false
+
+    /** The module has its own temporal noise filter the app can set ([setModuleTnr]). */
+    val hasModuleTnr: Boolean get() = false
+
+    /** Set the module's temporal filter: 0 = off … 3, −1 = the level it had at connect (a
+     *  USB command: call off the main thread). Not stored in the module, so a replug brings
+     *  its default back. True when the camera took it. */
+    fun setModuleTnr(level: Int): Boolean = false
+
+    /** The module runs its own auto-FFC schedule the app can set ([setFfcInterval]). */
+    val hasFfcSchedule: Boolean get() = false
+
+    /** The module's auto FFC: a fixed [seconds] (5–655), 0 = off (only a manual FFC), −1 =
+     *  the schedule it had at connect (a USB command: call off the main thread). Not stored
+     *  in the module. True when the camera took it. */
+    fun setFfcInterval(seconds: Int): Boolean = false
 }
 
 /**

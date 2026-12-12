@@ -652,6 +652,21 @@ private fun QualityPage(p: Player) {
     if (look.dde) Text(S.ddeHint, fontSize = 11.sp, color = Color.Gray)
     SwitchRow(S.smooth, look.smooth) { p.look = look.copy(smooth = it) }
     if (look.sr) Text(S.srSmoothHint, fontSize = 11.sp, color = Color.Gray)
+    // flat field: a bigger / add-on lens's ring, per camera (learnt on the live picture)
+    if (p.live != null) {
+        SwitchRow(S.flatField, p.flatFieldOn && p.flatField != null) { p.setFlatOn(it) }
+        p.flatField?.let { Text(S.flatSaved("%.1f".format(it.spanC)), fontSize = 11.sp, color = Color(0xFF58A6FF)) }
+        Text(S.flatHint, fontSize = 11.sp, color = Color.Gray)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { p.startFlatCapture() }, enabled = !p.flatCapturing) {
+                Text(if (p.flatCapturing) S.flatBusy else S.flatCalibrate)
+            }
+            TextButton(onClick = { p.clearFlatField() }, enabled = p.flatField != null && !p.flatCapturing) {
+                Text(S.flatClear)
+            }
+        }
+        p.flatNote?.let { Text(it, fontSize = 11.sp, color = Color(0xFFFFC060)) }
+    }
 }
 
 @Composable
