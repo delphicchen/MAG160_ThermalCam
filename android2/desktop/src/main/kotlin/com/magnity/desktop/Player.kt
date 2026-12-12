@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.magnity.viewer.pipeline.FlatField
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -372,6 +373,53 @@ class Player(private val scope: CoroutineScope) {
     /** A shutter calibration on the camera shown, where it has one. */
     fun ffc() { live?.takeIf { it.canFfc }?.ffc() }
 
+    /** Flat field (FlatField: a bigger / add-on lens's ring) of the camera shown, taken off
+     *  each of its frames while [flatFieldOn], before the recording and the display see it. */
+    var flatField by mutableStateOf<FlatField?>(null); private set
+    var flatFieldOn by mutableStateOf(Settings.flatFieldOn); private set
+    var flatCapturing by mutableStateOf(false); private set
+    var flatNote by mutableStateOf<String?>(null); private set
+    @Volatile private var flatCapture: FlatField.Capture? = null
+    @Volatile private var flatNow: FlatField? = null        // the camera thread's copies
+    @Volatile private var flatApply = Settings.flatFieldOn
+    private var flatKey = ""
+
+    fun setFlatOn(on: Boolean) { flatFieldOn = on; flatApply = on; Settings.flatFieldOn = on }
+
+    fun startFlatCapture() {
+        val src = live ?: return
+        if (flatCapture != null) return
+        flatNote = S.flatHold
+        flatCapturing = true
+        flatCapture = FlatField.Capture(src.width, src.height)
+    }
+
+    fun clearFlatField() {
+        Settings.setFlatField(flatKey, null)
+        flatField = null; flatNow = null; flatNote = null
+    }
+
+    private fun loadFlat(key: String) {
+        flatKey = key
+        val f = FlatField.decode(Settings.flatField(key))
+        flatField = f; flatNow = f; flatNote = null
+    }
+
+    /** The camera thread: [c] has its frames. */
+    private fun finishFlat(c: FlatField.Capture) {
+        flatCapture = null
+        val f = c.result()
+        val key = flatKey
+        scope.launch {
+            flatCapturing = false
+            if (f == null) { flatNote = S.flatFailed; return@launch }
+            Settings.setFlatField(key, f.encode())
+            flatField = f; flatNow = f
+            setFlatOn(true)
+            flatNote = S.flatDone("%.1f".format(f.spanC))
+        }
+    }
+
     /** Show [open]'s camera, in place of a file or another camera. */
     fun startLive(label: String, open: () -> LiveSource) {
         val prev = liveThread
@@ -384,6 +432,7 @@ class Player(private val scope: CoroutineScope) {
                 file?.let { old -> scope.launch(renderThread) { old.close() } }
                 file = null; times = LongArray(0); clearMarks(); error = null; shown = null; image = null
                 useOrientation("cam:$label")
+                loadFlat("flat@cam:$label")
                 live = src
                 liveThread = Thread({ readLive(src) }, "camera").apply { isDaemon = true; start() }
             }.onFailure { error = S.cameraFailed("$label: ${it.message ?: it.javaClass.simpleName}") }
@@ -397,6 +446,10 @@ class Player(private val scope: CoroutineScope) {
             while (live === src && !Thread.currentThread().isInterrupted) {
                 val t = src.next(500)
                 if (t != null) {
+                    // the lens ring: learnt from the uncorrected frames, then taken off before
+                    // the recording and the display see them
+                    flatCapture?.let { c -> c.add(t); if (c.done) finishFlat(c) }
+                    if (flatApply) flatNow?.apply(t, src.width, src.height)
                     synchronized(recLock) {
                         writer?.let { w ->
                             w.add(Renderer.orient(t, src.width, src.height, recRotation, recMirror))
@@ -426,6 +479,7 @@ class Player(private val scope: CoroutineScope) {
         live = null                                  // the camera thread sees it and closes the camera
         liveThread = null
         liveFps = 0f; liveInfo = ""
+        flatCapture = null; flatCapturing = false; flatField = null; flatNow = null; flatNote = null
         if (file == null) { shown = null; image = null }
         liveFrames.value = null
         check(src !== live)

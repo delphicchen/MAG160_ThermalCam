@@ -36,6 +36,7 @@ import com.magnity.viewer.media.ThermalStream
 import com.magnity.viewer.media.VideoRecorder
 import com.magnity.viewer.pipeline.Anime4kGpu
 import com.magnity.viewer.pipeline.ArgbImage
+import com.magnity.viewer.pipeline.FlatField
 import com.magnity.viewer.pipeline.FrameInterp
 import com.magnity.viewer.pipeline.Fusion
 import com.magnity.viewer.pipeline.FusionCalibration
@@ -164,6 +165,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         private const val EDGE_ROI_MARGIN = 8
         /** Wide search's on-screen zoom changes by this factor per +/− tap. */
         private const val WIDE_VIEW_STEP = 1.25f
+        /** Upper limit of the picture's on-screen zoom ([viewZoom]). */
+        const val VIEW_ZOOM_MAX = 8f
         /** Per-frame processing stages timed for the status line, in order. */
         private val STAGES = arrayOf("in", "dn", "rng", "up", "fuse", "bmp", "rec")
         /** Real frames further apart than this are not interpolated (a stall, or so slow
@@ -355,6 +358,70 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     /** Display frame interpolation ×2 (see [presentNow]); display only. */
     var frameInterp by pref("frame_interp", false)
     var temporalStrength by pref("temporal_strength", 0.85f)
+    /** The Tiny1C / 1B module's own temporal filter: −1 = leave it as the module starts,
+     *  0 = off … 3. Not stored in the module: set again on every connect and gain switch. */
+    var moduleTnr by pref("module_tnr", -1); private set
+
+    fun pickModuleTnr(level: Int) {
+        moduleTnr = level
+        if (!connected || !sdk.hasModuleTnr) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!sdk.setModuleTnr(level)) notice = str(R.string.n_module_tnr_failed)
+        }
+    }
+
+    /** The Tiny1C / 1B module's auto FFC: −1 = as the module starts, 0 = off (only the FFC
+     *  button), else every that many s. The module's own schedule — an app timer would
+     *  shutter on top of it. Not stored in the module: set again on every connect. */
+    var ffcInterval by pref("ffc_interval", -1); private set
+
+    fun pickFfcInterval(seconds: Int) {
+        ffcInterval = seconds
+        if (!connected || !sdk.hasFfcSchedule) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!sdk.setFfcInterval(seconds)) notice = str(R.string.n_ffc_interval_failed)
+        }
+    }
+
+    /** Flat field ([FlatField]: a bigger / add-on lens's ring) of this camera at this gain,
+     *  subtracted from every frame while [flatFieldOn]; recordings get the corrected field. */
+    var flatFieldOn by pref("flat_field_on", true)
+    var flatField by mutableStateOf<FlatField?>(null); private set
+    var flatCapturing by mutableStateOf(false); private set
+    @Volatile private var flatCapture: FlatField.Capture? = null
+
+    private fun flatKey() = "flat@${sdk.kind}" + if (gainSpans.isEmpty()) "" else "@${gainNow.name}"
+    private fun loadFlatField() { flatField = FlatField.decode(prefs.getString(flatKey(), null)) }
+
+    fun startFlatCapture() {
+        if (!connected || flatCapture != null) return
+        flatCapture = FlatField.Capture(sdk.width, sdk.height)
+        flatCapturing = true
+        notice = str(R.string.n_flat_hold)
+    }
+
+    /** Processing thread: one frame (°C, sensor orientation, no flat field yet). */
+    private fun flatCaptureStep(degC: FloatArray) {
+        val c = flatCapture ?: return
+        c.add(degC)
+        if (!c.done) return
+        flatCapture = null
+        val f = c.result()
+        val key = flatKey()
+        viewModelScope.launch {
+            flatCapturing = false
+            if (f == null) { notice = str(R.string.n_flat_failed); return@launch }
+            prefs.edit().putString(key, f.encode()).apply()
+            flatField = f
+            flatFieldOn = true
+            notice = str(R.string.n_flat_done, "%.1f".format(f.spanC))
+        }
+    }
+
+    fun clearFlatField() {
+        prefs.edit().remove(flatKey()).apply()
+        flatField = null
+    }
     /** DDE on the display ([DetailEnhance]); palette no longer linear in °C while on. */
     var detailEnhance by pref("detail_enhance", false)
     var showMaxRoi by pref("show_max", true)
@@ -397,6 +464,36 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
     var wideViewMax by mutableFloatStateOf(1f); private set
     fun wideZoomIn() { wideView = (wideView * WIDE_VIEW_STEP).coerceAtMost(wideViewMax) }
     fun wideZoomOut() { wideView = (wideView / WIDE_VIEW_STEP).coerceAtLeast(1f) }
+
+    /** On-screen zoom of the picture outside wide search (pinch; the 1× button glides
+     *  back): display only — readings, the colour range, snapshots and recordings keep the
+     *  whole frame. [viewCx] / [viewCy]: the shown window's centre, 0..1 across the
+     *  picture. Session only, like [wideView]. */
+    var viewZoom by mutableFloatStateOf(1f); private set
+    var viewCx by mutableFloatStateOf(0.5f); private set
+    var viewCy by mutableFloatStateOf(0.5f); private set
+
+    /** Zoom to [z], keeping the picture point under ([fx], [fy]) — 0..1 across the
+     *  picture box — where it is on screen. */
+    fun zoomViewAt(z: Float, fx: Float = 0.5f, fy: Float = 0.5f) {
+        val z0 = viewZoom
+        val z1 = z.coerceIn(1f, VIEW_ZOOM_MAX)
+        val px = (fx - 0.5f) / z0 + viewCx
+        val py = (fy - 0.5f) / z0 + viewCy
+        viewZoom = z1
+        setViewCentre(px - (fx - 0.5f) / z1, py - (fy - 0.5f) / z1)
+    }
+
+    /** Moves the zoomed picture by ([dx], [dy]), fractions of the picture box. */
+    fun panView(dx: Float, dy: Float) = setViewCentre(viewCx - dx / viewZoom, viewCy - dy / viewZoom)
+
+    private fun setViewCentre(cx: Float, cy: Float) {
+        val h = 0.5f / viewZoom              // the window never leaves the picture
+        viewCx = cx.coerceIn(h, 1f - h)
+        viewCy = cy.coerceIn(h, 1f - h)
+    }
+
+    fun resetView() { viewZoom = 1f; viewCx = 0.5f; viewCy = 0.5f }
     /** Straight-line spacing between the phone's lens and the thermal lens, cm (ruler);
      *  0 = not entered. What the simple wizard turns an alignment into a distance with. */
     var fusionBaselineCm by pref("fusion_baseline_cm", 0f)
@@ -653,7 +750,14 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                 sdk.open(ctx) { p -> status = str(R.string.st_cali_download, p) }
                 sdk.start()
                 if (!sdk.setEmissivity(emissivity)) Log.w(TAG, "emissivity not applied on connect")
+                if (sdk.hasModuleTnr && moduleTnr >= 0 && !sdk.setModuleTnr(moduleTnr)) {
+                    Log.w(TAG, "module TNR not applied on connect")
+                }
+                if (sdk.hasFfcSchedule && ffcInterval >= 0 && !sdk.setFfcInterval(ffcInterval)) {
+                    Log.w(TAG, "auto FFC schedule not applied on connect")
+                }
                 initGain()
+                loadFlatField()
                 afAt = 0L
                 canFocus = sdk.canFocus
                 connected = true
@@ -698,6 +802,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         }
         connected = false
         connectedUsb = null
+        resetView()
+        flatCapture = null
+        flatCapturing = false
         gainSpans = emptyMap()
         canFocus = false
         lastFrame = null
@@ -928,6 +1035,9 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
                     temporalFilter.requestReset()
                     srHistoryReset = true
                     rangeGlide.snap()
+                    // the module may take its own TNR default with the gain
+                    if (sdk.hasModuleTnr && moduleTnr >= 0) sdk.setModuleTnr(moduleTnr)
+                    loadFlatField()               // the ring is calibrated per gain
                     notice = str(R.string.n_gain_set, str(gainLabel(g)), gainSpanText(g))
                 } else {
                     notice = str(R.string.n_gain_failed)
@@ -2046,6 +2156,10 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         var t = t0
         val w = sdk.width; val h = sdk.height
         val degC = FloatArray(tempMilliC.size) { MagDeviceWrapper.degC(tempMilliC[it]) }
+        // the lens ring: learnt from the uncorrected frames, then taken off before anything
+        // reads them (SPOT, the range, .mgt)
+        if (flatCapture != null) flatCaptureStep(degC)
+        if (flatFieldOn) flatField?.apply(degC, w, h)
 
         val raw = orient(degC, w, h)          // absolute °C, what SPOT and .mgt read
         var oriented = raw

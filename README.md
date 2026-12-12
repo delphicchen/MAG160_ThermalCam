@@ -61,6 +61,8 @@ SDK, and grew from there to other modules.
 | 🌡️ **Real absolute temperature** | Straight from the factory SDK — fully corrected, no manual calibration. |
 | 📷 **Several modules, one app** | Magnity MAG160 / MAG-Mx, InfiRay **Tiny2C**, **Tiny1C** / **Tiny1B**, Guide **MobIR 2S** (256×192) and Hikvision **TB-4117** — plug one in and LibreTherm recognises it. |
 | 🎯 **MIN / MAX / CTR / SPOT / ROI markers** | Find the hottest and coldest point instantly, read the centre crosshair, switch SPOT on and tap for a spot or drag a box for its mean, plus a live colour bar and a smoothly tracking auto range. |
+| 🤏 **Smooth zoom** | Pinch the thermal picture to zoom in on any spot, up to 8×, and drag to look around (one finger while SPOT is off); a see-through 1× button glides back — display only, readouts and recordings keep the whole frame. |
+| ⭕ **Flat field for bigger lenses** | A bigger or add-on lens leaves a colder ring at the edge: calibrate once on something uniform and it is taken off every frame — per camera (and gain), on the phone and the desktop, nothing written to the camera. |
 | 🔍 **Detail enhancement (DDE)** | Optional commercial-camera look: local contrast and edges brought out, flat areas quieter — display only, readouts untouched. |
 | 🎞️ **Frame interpolation ×2** | Optional: an in-between frame from optical flow on the thermal field doubles the picture rate — display only; readouts, snapshots and recordings use real frames. |
 | 🧠 **Multi-frame Thermal SR (v6)** | The built-in super-resolution reads the current frame and the two before it: about 0.2 dB closer to the ground truth than the single-frame v5 on held-out thermal frames and ~2 % sharper at edges on real MAG160 frames. A range guard keeps it from drawing any spot hotter or colder than what the sensor read around it. v5 is saved in `sr_train/models/v5/`. |
@@ -106,13 +108,13 @@ the phone's temperature recordings and shows thermal cameras live.
 | 🌐 **Layout** | The common controls in a toolbar; the side panel's four pages (Display / Measure / Quality / Settings) fold away; the picture follows the window (kept in proportion or stretched); English, 繁體中文, 简体中文 or the system's language. |
 | 🔄 **Rotate, mirror, AUTO γ** | Turn the picture 90° / 180° / 270° or mirror it, remembered for recordings and per camera; recordings are saved turned as shown (as the phone does). AUTO γ makes γ follow the scene. |
 
-**Download** from [desktop-v0.3.3](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.3) — nothing to install, Java included:
+**Download** from [desktop-v0.3.4](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.4) — nothing to install, Java included:
 
-- **Windows 10 / 11 (x64)**: `LibreTherm-desktop-0.3.3-windows-x64.exe` — one file, double-click
+- **Windows 10 / 11 (x64)**: `LibreTherm-desktop-0.3.4-windows-x64.exe` — one file, double-click
   it. The first start unpacks it (about 85 MB, a few seconds) to `%LOCALAPPDATA%\LibreTherm`;
   later starts are quick. It is not code-signed yet, so SmartScreen may ask: **More info → Run
   anyway**. A portable `.zip` (a folder with `LibreTherm.exe`) is there too.
-- **Linux (x64)**: `LibreTherm-desktop-0.3.3-linux-amd64.deb` (Debian 12+ / Ubuntu 22.04+: `sudo apt install ./LibreTherm-desktop-0.3.3-linux-amd64.deb`, then LibreTherm is in the Graphics menu), or untar `LibreTherm-desktop-0.3.3-linux-x64.tar.gz` and run `LibreTherm/bin/LibreTherm`.
+- **Linux (x64)**: `LibreTherm-desktop-0.3.4-linux-amd64.deb` (Debian 12+ / Ubuntu 22.04+: `sudo apt install ./LibreTherm-desktop-0.3.4-linux-amd64.deb`, then LibreTherm is in the Graphics menu), or untar `LibreTherm-desktop-0.3.4-linux-x64.tar.gz` and run `LibreTherm/bin/LibreTherm`.
 
 **Next**: tests on real units (Tiny, HIK, Windows), visible-light fusion; Guide MobIR is not
 planned on the PC. Details and building:
@@ -138,6 +140,13 @@ planned on the PC. Details and building:
 
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/LibreTherm/releases).
+
+### Desktop 0.3.4 — 2026-12-13 (preview)
+- **Less ghosting**: the temporal denoise fix of Android 2.17.6 — low-contrast detail no longer
+  smears while panning (what stays of the previous frame in a pan: 12–22 % → 3–7 %).
+- **Flat field (lens ring)**: as on Android 2.17.6 — with a camera shown, Calibrate on something
+  uniform and the ring of a bigger or add-on lens is taken off every frame and the recording.
+  Kept per camera; nothing is written to the camera.
 
 ### Desktop 0.3.3 — 2026-12-12 (preview)
 - **Hikvision TB-4117**: the stream fixes of Android 2.17.5 — the first-connect stream search
@@ -182,6 +191,38 @@ Full notes and the APK for each version are in
 ### Desktop 0.1.0 — 2026-12-11 (preview)
 - First **LibreTherm Desktop** for Windows and Linux: plays `.mgt` recordings and shows / records
   Tiny1C / Tiny1B / Tiny2C live — see [Desktop app](#️-desktop-app-windows--linux--preview).
+
+### 2.17.6 — 2026-12-13
+- **Less ghosting.** Testers saw trails in the plain thermal view, and switching Temporal denoise
+  off cured them: low-contrast detail that moves a little each frame was partly taken for noise
+  and smeared, worst while panning. The filter now counts smaller changes as motion and no
+  longer lets a pan inflate its noise estimate. On a real MAG160 indoor frame, what stays of the
+  previous frame during a pan drops from 12–22 % to 3–7 %, for slightly less noise reduction on
+  still scenes. Also in the recording player.
+- **Smooth zoom.** Pinch the thermal picture to zoom in on any spot, up to 8×, and drag to look
+  around (one finger while SPOT is off); a see-through 1× button glides back. It follows your
+  fingers at the screen's refresh rate, whatever the camera's frame rate. Display only:
+  readouts, the colour range, snapshots and recordings keep the whole frame. Works in the fusion
+  overlay modes too; wide search keeps its +/−.
+- **Tiny1C / Tiny1B: the module's temporal filter (TNR).** A tester's Tiny1C still left trails
+  in low gain with the app's filter off, which points at the module's own filter. The menu now
+  sets it: Default, Off, 1–3. It is not saved in the module, so a replug without the app brings
+  its default back; the diagnostics show the level the module started with and after each gain
+  switch.
+- **Flat field for a bigger lens.** A bigger or add-on lens can leave a ring: the edge reads
+  colder than the centre (about 3 °C on a tester's Tiny1C). Fill the view with something uniform
+  (a sheet of paper, the lens cap), tap Calibrate in the menu and hold still for a few seconds:
+  the ring is taken off every frame, readings and recordings included, relative to the centre.
+  Kept per camera and gain, it can be switched off or cleared, and nothing is written to the
+  camera (the module's own lid calibration lives in its flash, so it is left alone). Exact at the
+  temperature it was made at, approximate further away; a view that is not uniform (a step, a
+  tilt, a warm object) is refused.
+- **Tiny1C / Tiny1B: auto FFC interval.** The menu sets how often the module recalibrates on its
+  shutter: Default, every 30 s / 60 s / 2 min / 5 min, or Off (only when you tap FFC). It sets
+  the module's own schedule, so the app never shutters on top of it; not saved in the module.
+- **Back no longer leaves the app by accident.** Back (or the edge swipe) closes the menu or the
+  palette grid first, as testers expected; on the picture it asks for a second back within 2 s
+  before leaving.
 
 ### 2.17.5 — 2026-12-12
 - **Hikvision TB-4117: smoother, found faster.** The stream search on first connect tries the

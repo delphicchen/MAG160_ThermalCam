@@ -12,7 +12,14 @@ import kotlin.math.exp
  *  - the history buffer is reused, nothing is allocated per frame.
  *
  * Per pixel: w = strength · exp(-(d / (k·σ))²), out = w·history + (1-w)·frame. Static
- * pixels average over several frames, moving ones follow the new frame (no ghosting).
+ * pixels average over several frames, moving ones follow the new frame.
+ *
+ * Ghosting (2.17.6, reports of trails in plain thermal view): low-contrast detail moves by
+ * only a few σ per frame, so at k = 3 a pan or a slow object was partly taken for noise and
+ * smeared — on a real MAG160 indoor frame 12–22 % of the previous frame stayed visible in a
+ * pan. Now k = 2, and σ is not raised by motion: a jump in the |f − avg| sample is held as
+ * motion unless it lasts [SIGMA_HOLD] estimates (a pan inflated σ ~1.6×, which widened
+ * k·σ further). Together: 3–7 % left in a pan; static noise is cut to ~0.6 instead of ~0.5.
  *
  * Scene cuts (shutter / FFC, a fast pan): when most of the frame jumps at once the
  * history is dropped and σ is NOT updated from that frame. Otherwise the MAD sample taken
@@ -21,12 +28,13 @@ import kotlin.math.exp
  */
 class TemporalDenoise {
     var strength = 0.85f      // max history weight in fully static areas
-    var k = 3f                // motion sensitivity, in σ
+    var k = 2f                // motion sensitivity, in σ
 
     private var avg: FloatArray? = null
     private var key = 0
     private var sigma = 0f
     private var frame = 0
+    private var held = 0          // estimates in a row held back as motion
     private var sample = FloatArray(0)
     @Volatile private var resetPending = false
 
@@ -37,6 +45,10 @@ class TemporalDenoise {
     private companion object {
         const val Q_MAX = 6f          // exp(-6) ≈ 0.0025 → treat as full motion beyond
         const val LUT_N = 1024
+        /** A new σ estimate above this × σ is taken for motion, not for the noise rising… */
+        const val SIGMA_RISE_GATE = 1.25f
+        /** …unless it lasts this many estimates (8 frames each): a real rise still gets in. */
+        const val SIGMA_HOLD = 8
         const val CUT_SIGMA = 4f      // a sample pixel beyond this many σ counts as changed
         const val CUT_FRACTION = 0.5f // more than this share changed → scene cut
         val LUT = FloatArray(LUT_N) { exp(-(it.toFloat() / (LUT_N - 1)) * Q_MAX) }
@@ -57,7 +69,7 @@ class TemporalDenoise {
         if (resetPending) { resetPending = false; avg = null }
         val a = avg
         if (a == null || a.size != f.size || key != this.key) {
-            this.key = key; sigma = 0f; frame = 0
+            this.key = key; sigma = 0f; frame = 0; held = 0
             return f.copyOf().also { avg = it }
         }
 
@@ -85,7 +97,11 @@ class TemporalDenoise {
             }
             sample.sort()
             val s = 1.4826f * sample[n / 2] + 1e-4f
-            sigma = if (sigma <= 0f) s else 0.8f * sigma + 0.2f * s
+            when {
+                sigma <= 0f -> sigma = s
+                s > sigma * SIGMA_RISE_GATE && held + 1 < SIGMA_HOLD -> held++
+                else -> { held = 0; sigma = 0.8f * sigma + 0.2f * s }
+            }
         }
 
         val inv = 1f / (k * sigma)

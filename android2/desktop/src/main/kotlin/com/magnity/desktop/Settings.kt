@@ -52,6 +52,27 @@ object Settings {
     /** java.util.prefs keys: at most 80 characters, no '/'. */
     private fun prefKey(k: String) = k.replace('/', '_').let { if (it.length <= 72) it else it.take(56) + "#" + Integer.toHexString(it.hashCode()) }
 
+    /** Take each camera's flat field (FlatField) off its frames. */
+    var flatFieldOn: Boolean
+        get() = p.getBoolean("flat_field_on", true)
+        set(v) = p.putBoolean("flat_field_on", v)
+
+    /** Flat fields (FlatField.encode) per camera key, as files: a 256×192 one is longer than
+     *  a preference may be (8 KB). %APPDATA%\LibreTherm\flat, else ~/.config/LibreTherm/flat. */
+    private val flatDir: java.io.File
+        get() = (System.getenv("APPDATA")?.let { java.io.File(it, "LibreTherm") }
+                 ?: java.io.File(System.getenv("XDG_CONFIG_HOME")
+                                 ?: (System.getProperty("user.home") + "/.config"), "LibreTherm")).resolve("flat")
+    private fun flatFile(key: String) =
+        java.io.File(flatDir, prefKey(key).replace(Regex("[^A-Za-z0-9._@#-]"), "_") + ".txt")
+    fun flatField(key: String): String? = runCatching { flatFile(key).readText() }.getOrNull()
+    fun setFlatField(key: String, v: String?) {
+        runCatching {
+            val f = flatFile(key)
+            if (v == null) f.delete() else { f.parentFile.mkdirs(); f.writeText(v) }
+        }
+    }
+
     var lastDir: String?
         get() = p.get("last_dir", null)
         set(v) { if (v == null) p.remove("last_dir") else p.put("last_dir", v) }

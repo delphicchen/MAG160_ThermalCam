@@ -3,6 +3,7 @@ package com.magnity.viewer.ui
 import android.Manifest
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -10,6 +11,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -21,6 +30,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -47,6 +57,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -68,6 +79,8 @@ import com.magnity.viewer.pipeline.FusionCalibration
 import com.magnity.viewer.pipeline.Palettes
 import com.magnity.viewer.pipeline.SrTier
 import com.magnity.viewer.usb.Gain
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
@@ -105,6 +118,15 @@ fun ViewerScreen(vm: ViewerViewModel = viewModel()) {
         PlaybackPane(vm, pb)
         return
     }
+    // back: the menu closes first (the sheet does not take back itself, so it used to leave
+    // the app); on the picture a first back only warns — an edge swipe while panning the
+    // picture is easy — and a second within 2 s leaves
+    val drawerOut = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open
+    var exitArmed by remember { mutableStateOf(false) }
+    val exitHint = stringResource(R.string.n_back_again)
+    BackHandler(enabled = !drawerOut && !exitArmed) { exitArmed = true; vm.notice = exitHint }
+    LaunchedEffect(exitArmed) { if (exitArmed) { delay(2000); exitArmed = false } }
+    BackHandler(enabled = drawerOut) { scope.launch { drawerState.close() } }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -120,6 +142,54 @@ fun ViewerScreen(vm: ViewerViewModel = viewModel()) {
         },
     ) {
         MainPane(vm, onMenu = { scope.launch { drawerState.open() } })
+    }
+}
+
+/** Picture (0..1) and thermal grid → screen px in [ThermalImage]: [z] the on-screen zoom,
+ *  ([ox], [oy]) where the picture's top-left corner lands, [r] the wide-search inset. */
+private class ViewGeom(val z: Float, val ox: Float, val oy: Float, dispW: Int, dispH: Int,
+                       gw: Int, gh: Int, r: android.graphics.RectF?) {
+    private val sw = dispW * z
+    private val sh = dispH * z
+    fun x(n: Float) = ox + n * sw
+    fun y(n: Float) = oy + n * sh
+    val left = x(r?.left ?: 0f)
+    val top = y(r?.top ?: 0f)
+    val cellW = (r?.width() ?: 1f) * sw / gw
+    val cellH = (r?.height() ?: 1f) * sh / gh
+}
+
+/** Glides the picture's zoom to a chip's value on the frame clock; any touch stops it. */
+private class ZoomGlide(private val scope: CoroutineScope, private val vm: ViewerViewModel) {
+    private var job: Job? = null
+    fun to(target: Float) {
+        job?.cancel()
+        val from = vm.viewZoom
+        job = scope.launch {
+            animate(from, target, animationSpec = tween(280, easing = FastOutSlowInEasing)) { v, _ ->
+                vm.zoomViewAt(v)
+            }
+        }
+    }
+    fun stop() { job?.cancel(); job = null }
+}
+
+private fun zoomText(z: Float): String {
+    val t = (z * 10f).roundToInt()
+    return if (t % 10 == 0) "${t / 10}×" else "%.1f×".format(t / 10f)
+}
+
+/** While the picture is pinched in: a see-through 1× button; a tap glides back to the
+ *  whole picture. */
+@Composable
+private fun ZoomResetButton(glide: ZoomGlide, modifier: Modifier) {
+    Box(modifier.size(40.dp).clip(CircleShape)
+            .background(Color(0x55000000))
+            .border(1.dp, Color(0x99FFFFFF), CircleShape)
+            .clickable { glide.to(1f) },
+        contentAlignment = Alignment.Center) {
+        Text(zoomText(1f), color = Color(0xDDFFFFFF), fontSize = 14.sp,
+             fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
     }
 }
 
@@ -300,6 +370,11 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
     val fr = vm.lastFrame
     // palette button → 3×3 grid over the picture, each cell the live frame in one palette
     var pickPalette by remember { mutableStateOf(false) }
+    BackHandler(enabled = pickPalette) { pickPalette = false }   // back closes the grid first
+    val zoomScope = rememberCoroutineScope()
+    val glide = remember(vm) { ZoomGlide(zoomScope, vm) }
+    // only the crossing recomposes the pane, not every pinch step
+    val zoomedIn by remember(vm) { derivedStateOf { vm.viewZoom > 1.01f } }
     val canPreview = fr != null && !fr.videoOnly && fr.temps.size >= fr.w * fr.h
     if (!canPreview) pickPalette = false
     Column(
@@ -330,9 +405,15 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
                 val dispHdp = with(density) { dispH.toDp() }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(dispWdp, dispHdp)) {
-                        ThermalImage(vm, fr, dispW, dispH, Modifier.fillMaxSize())
+                        ThermalImage(vm, fr, dispW, dispH, glide, Modifier.fillMaxSize())
                         if (fr.inset != null && !pickPalette) {
                             WideZoomButtons(vm, Modifier.align(Alignment.BottomEnd).padding(8.dp))
+                        }
+                        // pinched in (outside wide search): the 1× button where wide search
+                        // keeps its +/−
+                        val zoomBtn = fr.inset == null && !pickPalette && zoomedIn
+                        if (zoomBtn) {
+                            ZoomResetButton(glide, Modifier.align(Alignment.BottomEnd).padding(8.dp))
                         }
                         if (pickPalette) {
                             PaletteGrid(fr, vm.paletteName, vm.shownGamma, Modifier.fillMaxSize()) { n ->
@@ -341,12 +422,12 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
                             }
                         }
                         // notices over the picture's foot (the bottom row holds the SR
-                        // button), clear of the wide-search zoom buttons
+                        // button), clear of the wide-search zoom buttons and the 1× button
                         vm.notice?.let { n ->
                             Text(n, color = Color(0xFFD6A93D), fontSize = 13.sp, maxLines = 2,
                                  overflow = TextOverflow.Ellipsis,
                                  modifier = Modifier.align(Alignment.BottomCenter)
-                                     .padding(horizontal = if (fr.inset != null) 56.dp else 8.dp,
+                                     .padding(horizontal = if (fr.inset != null || zoomBtn) 56.dp else 8.dp,
                                               vertical = 8.dp)
                                      .background(Color(0xB3000000), RoundedCornerShape(6.dp))
                                      .padding(horizontal = 8.dp, vertical = 4.dp))
@@ -623,12 +704,18 @@ private fun rememberUprightDegrees(): Int {
 @Composable
 private fun ThermalImage(
     vm: ViewerViewModel, fr: FrameResult, dispW: Int, dispH: Int,
-    modifier: Modifier,
+    glide: ZoomGlide, modifier: Modifier,
 ) {
-    // thermal grid ↔ screen, through the inset rect in wide-search fusion
+    // thermal grid ↔ screen: through the inset rect in wide-search fusion (its own zoom),
+    // otherwise through the on-screen zoom window. Read where it is used — in the draw
+    // pass and at each touch — so pinching only redraws, at the display's rate.
     val r = fr.inset
-    val left = (r?.left ?: 0f) * dispW; val top = (r?.top ?: 0f) * dispH
-    val cellW = (r?.width() ?: 1f) * dispW / fr.w; val cellH = (r?.height() ?: 1f) * dispH / fr.h
+    val zoomable = r == null
+    fun geom() = if (!zoomable) ViewGeom(1f, 0f, 0f, dispW, dispH, fr.w, fr.h, r)
+                 else vm.viewZoom.let { z ->
+                     ViewGeom(z, dispW * (0.5f - vm.viewCx * z), dispH * (0.5f - vm.viewCy * z),
+                              dispW, dispH, fr.w, fr.h, null)
+                 }
     val image = remember(fr) { fr.bitmap.asImageBitmap() }
     val labelPaint = remember {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -636,12 +723,38 @@ private fun ThermalImage(
             setShadowLayer(4f, 0f, 0f, android.graphics.Color.BLACK)
         }
     }
-    fun grid(off: Offset) = ((off.x - left) / cellW).toInt() to ((off.y - top) / cellH).toInt()
+    fun grid(off: Offset): Pair<Int, Int> {
+        val g = geom()
+        return ((off.x - g.left) / g.cellW).toInt() to ((off.y - g.top) / g.cellH).toInt()
+    }
     // the numbers and the MAX / MIN markers at the readout refresh rate
     val rd = vm.readingsOf(fr) ?: fr
     val textDeg = rememberUprightDegrees()
     // touches place SPOT / ROI only once SPOT is switched on from its readout
-    Canvas(modifier.then(if (!vm.spotOn) Modifier else Modifier.pointerInput(fr.w, fr.h, dispW, dispH, r) {
+    Canvas(modifier.clipToBounds().then(if (!zoomable) Modifier else Modifier.pointerInput(dispW, dispH) {
+        // two fingers: zoom about them and move with them; one finger moves the zoomed
+        // picture while SPOT is off (with SPOT on it places the spot / drags an ROI). On
+        // the Initial pass, so a second finger takes the touch from SPOT / ROI.
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            glide.stop()
+            var pinch = false
+            do {
+                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                val down = ev.changes.count { it.pressed }
+                if (down >= 2) pinch = true
+                if (pinch || (down == 1 && !vm.spotOn && vm.viewZoom > 1.001f)) {
+                    if (down >= 2) {
+                        val c = ev.calculateCentroid(useCurrent = true)
+                        vm.zoomViewAt(vm.viewZoom * ev.calculateZoom(), c.x / dispW, c.y / dispH)
+                    }
+                    val pan = ev.calculatePan()
+                    vm.panView(pan.x / dispW, pan.y / dispH)
+                    ev.changes.forEach { it.consume() }
+                }
+            } while (ev.changes.any { it.pressed })
+        }
+    }).then(if (!vm.spotOn) Modifier else Modifier.pointerInput(fr.w, fr.h, dispW, dispH, r) {
         detectTapGestures(
             onTap = { off ->
                 val (gx, gy) = grid(off)
@@ -666,7 +779,15 @@ private fun ThermalImage(
                                             maxOf(x0, x1) + 1, maxOf(y0, y1) + 1))
         }
     })) {
-        drawImage(image, dstSize = IntSize(dispW, dispH), filterQuality = FilterQuality.Low)
+        val g = geom()
+        val left = g.left; val top = g.top; val cellW = g.cellW; val cellH = g.cellH
+        // whole screen pixels: sub-pixel steps would come from the bitmap's grid otherwise
+        drawImage(image, dstOffset = IntOffset(g.ox.roundToInt(), g.oy.roundToInt()),
+                  dstSize = IntSize((dispW * g.z).roundToInt(), (dispH * g.z).roundToInt()),
+                  filterQuality = FilterQuality.Low)
+        // zoomed in, markers outside the window are not drawn (their labels would be
+        // pushed onto the picture's edge)
+        fun onScreen(c: Offset) = c.x >= 0f && c.y >= 0f && c.x <= size.width && c.y <= size.height
         fun label(c: Offset, color: Color, v: Float) {
             val label = "%.1f°C".format(v)
             labelPaint.color = color.toArgb()
@@ -688,6 +809,7 @@ private fun ThermalImage(
         }
         fun marker(pos: Int, color: Color, v: Float) {
             val c = Offset(left + (pos % fr.w + 0.5f) * cellW, top + (pos / fr.w + 0.5f) * cellH)
+            if (!onScreen(c)) return
             drawCircle(color, 18f, c, style = Stroke(4f, cap = StrokeCap.Round))
             label(c, color, v)
         }
@@ -696,17 +818,19 @@ private fun ThermalImage(
         if (vm.showCenter) vm.centerCelsius(rd)?.let { v ->
             // gapped crosshair on the grid's geometric centre — the measured pixels stay visible
             val c = Offset(left + fr.w * cellW / 2f, top + fr.h * cellH / 2f)
-            drawLine(ACCENT, c - Offset(24f, 0f), c - Offset(8f, 0f), 4f)
-            drawLine(ACCENT, c + Offset(8f, 0f), c + Offset(24f, 0f), 4f)
-            drawLine(ACCENT, c - Offset(0f, 24f), c - Offset(0f, 8f), 4f)
-            drawLine(ACCENT, c + Offset(0f, 8f), c + Offset(0f, 24f), 4f)
-            label(c, ACCENT, v)
+            if (onScreen(c)) {
+                drawLine(ACCENT, c - Offset(24f, 0f), c - Offset(8f, 0f), 4f)
+                drawLine(ACCENT, c + Offset(8f, 0f), c + Offset(24f, 0f), 4f)
+                drawLine(ACCENT, c - Offset(0f, 24f), c - Offset(0f, 8f), 4f)
+                drawLine(ACCENT, c + Offset(0f, 8f), c + Offset(0f, 24f), 4f)
+                label(c, ACCENT, v)
+            }
         }
         vm.spot?.let { (sx, sy) ->
             val c = Offset(left + (sx + 0.5f) * cellW, top + (sy + 0.5f) * cellH)
             drawLine(Color.White, c - Offset(18f, 0f), c + Offset(18f, 0f), 3f)
             drawLine(Color.White, c - Offset(0f, 18f), c + Offset(0f, 18f), 3f)
-            if (!fr.videoOnly) vm.roiCelsius(rd)?.let { label(c, Color.White, it) }
+            if (!fr.videoOnly && onScreen(c)) vm.roiCelsius(rd)?.let { label(c, Color.White, it) }
         }
         vm.roiBox?.let { b ->
             val tl = Offset(left + b.left * cellW, top + b.top * cellH)
@@ -714,18 +838,19 @@ private fun ThermalImage(
             drawRect(Color.Black, tl, sz, style = Stroke(6f))
             drawRect(Color.White, tl, sz, style = Stroke(3f))
             // the mean, above the box's top-right corner
-            if (!fr.videoOnly) vm.roiCelsius(rd)?.let { label(Offset(tl.x + sz.width - 24f, tl.y), Color.White, it) }
+            val at = Offset(tl.x + sz.width - 24f, tl.y)
+            if (!fr.videoOnly && onScreen(at)) vm.roiCelsius(rd)?.let { label(at, Color.White, it) }
         }
         // AF regions the HAL reports — dashed cyan, compare with the requested window
         fr.afHalBoxes?.forEach { b ->
-            drawRect(HAL_AF, Offset(b.left * dispW, b.top * dispH),
-                     Size((b.right - b.left) * dispW, (b.bottom - b.top) * dispH),
+            drawRect(HAL_AF, Offset(g.x(b.left), g.y(b.top)),
+                     Size(g.x(b.right) - g.x(b.left), g.y(b.bottom) - g.y(b.top)),
                      style = Stroke(2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))))
         }
         // visible-camera AF window: what the Auto object distance is measured on
         fr.afBox?.let { b ->
-            val l = b.left * dispW; val t = b.top * dispH
-            val rr = b.right * dispW; val bb = b.bottom * dispH
+            val l = g.x(b.left); val t = g.y(b.top)
+            val rr = g.x(b.right); val bb = g.y(b.bottom)
             val c = Offset((l + rr) / 2f, (t + bb) / 2f)
             if (vm.afCentreRegion) {
                 drawRect(WARN.copy(alpha = 0.7f), Offset(l, t), Size(rr - l, bb - t),
@@ -1371,6 +1496,45 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
                 Text(stringResource(R.string.frame_interp), color = FG)
                 Text(stringResource(R.string.frame_interp_hint), color = DIM, fontSize = 10.sp)
             }
+        }
+        // the Tiny1C / 1B module's own temporal filter (trails in low gain)
+        if (vm.cameraKind == "tiny1c" || vm.cameraKind == "tiny1b") {
+            Text(stringResource(R.string.module_tnr), color = FG)
+            Text(stringResource(R.string.module_tnr_hint), color = DIM, fontSize = 10.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(-1 to stringResource(R.string.cam_default),
+                       0 to stringResource(R.string.cam_off),
+                       1 to "1", 2 to "2", 3 to "3").forEach { (lv, label) ->
+                    Chip(label, vm.moduleTnr == lv, Modifier.weight(1f)) { vm.pickModuleTnr(lv) }
+                }
+            }
+            Text(stringResource(R.string.ffc_interval), color = FG)
+            Text(stringResource(R.string.ffc_interval_hint), color = DIM, fontSize = 10.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(-1 to stringResource(R.string.cam_default), 30 to "30s", 60 to "60s",
+                       120 to "2m", 300 to "5m", 0 to stringResource(R.string.cam_off)).forEach { (s, label) ->
+                    Chip(label, vm.ffcInterval == s, Modifier.weight(1f)) { vm.pickFfcInterval(s) }
+                }
+            }
+        }
+        // flat field: the ring of a bigger / add-on lens, any camera
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(vm.flatFieldOn && vm.flatField != null, onCheckedChange = { vm.flatFieldOn = it },
+                     enabled = vm.flatField != null)
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.flat_field), color = FG)
+                vm.flatField?.let {
+                    Text(stringResource(R.string.flat_field_saved, "%.1f".format(it.spanC)),
+                         color = ACCENT, fontSize = 10.sp)
+                }
+                Text(stringResource(R.string.flat_field_hint), color = DIM, fontSize = 10.sp)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Chip(stringResource(if (vm.flatCapturing) R.string.flat_field_busy else R.string.flat_field_calibrate),
+                 false, Modifier.weight(1f), enabled = vm.connected && !vm.flatCapturing) { vm.startFlatCapture() }
+            Chip(stringResource(R.string.flat_field_clear), false, Modifier.weight(1f),
+                 enabled = vm.flatField != null && !vm.flatCapturing) { vm.clearFlatField() }
         }
 
         HorizontalDivider(color = Color(0xFF30363D))

@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "io.github.delphicchen.openthermal"
-version = "0.3.3"
+version = "0.3.4"
 
 /** The phone app's sources: only the platform-free pipeline files below are compiled here. */
 val phoneSrc = "../app/src/main/java"
@@ -27,6 +27,7 @@ kotlin {
             "com/magnity/viewer/pipeline/Palettes.kt",
             "com/magnity/viewer/pipeline/ImageOps.kt",
             "com/magnity/viewer/pipeline/TemporalDenoise.kt",
+            "com/magnity/viewer/pipeline/FlatField.kt",     // a bigger lens's ring, per camera
             "com/magnity/viewer/pipeline/DetailEnhance.kt",
             "com/magnity/viewer/pipeline/AutoDisplay.kt",   // auto range glide, AUTO γ
             "com/magnity/viewer/media/MgtFormat.kt",        // the .mgt format, read and written

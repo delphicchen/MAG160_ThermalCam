@@ -63,6 +63,17 @@ object S {
     val ddeHint get() = t("display only — colours no longer scale with °C", "只影響畫面 — 顏色不再與溫度成正比",
                     "仅影响画面 — 颜色不再与温度成正比")
     val smooth get() = t("Smooth ×4 (bicubic)", "平滑 ×4（雙三次）", "平滑 ×4（双三次）")
+    val flatField get() = t("Flat field (lens ring)", "平場校正（鏡頭鍋蓋）", "平场校正（镜头锅盖）")
+    val flatHint get() = t("For a bigger or add-on lens whose edge reads colder than the centre: fill the view with something uniform (a sheet of paper, the lens cap), click Calibrate and hold still for a few seconds. Kept per camera; nothing is written to the camera.",
+                           "大鏡頭或外加鏡頭造成邊緣比中心冷一圈時使用：用均勻的物體（一張紙、鏡頭蓋）蓋滿畫面，按「校正」並保持不動幾秒。每台相機各存一份，不寫入相機。",
+                           "大镜头或外加镜头造成边缘比中心冷一圈时使用：用均匀的物体（一张纸、镜头盖）盖满画面，按“校正”并保持不动几秒。每台相机各存一份，不写入相机。")
+    fun flatSaved(c: String) = t("Calibrated: corrects up to $c °C", "已校正：最大修正 $c °C", "已校正：最大修正 $c °C")
+    val flatCalibrate get() = t("Calibrate", "校正", "校正")
+    val flatBusy get() = t("Hold still…", "保持不動…", "保持不动…")
+    val flatClear get() = t("Clear", "清除", "清除")
+    val flatHold get() = t("Hold still on the uniform view…", "對著均勻物體保持不動…", "对着均匀物体保持不动…")
+    fun flatDone(c: String) = t("Flat field saved: corrects up to $c °C", "平場校正完成：最大修正 $c °C", "平场校正完成：最大修正 $c °C")
+    val flatFailed get() = t("Flat field not saved: the view was not uniform", "平場校正未儲存：畫面不夠均勻", "平场校正未保存：画面不够均匀")
     val sr get() = t("Thermal SR ×4 (AI)", "AI 超分 ×4（Thermal SR）", "AI 超分 ×4（Thermal SR）")
     val srAuto get() = t("Automatic (discrete GPU first)", "自動（獨顯優先）", "自动（独显优先）")
     val srCpu get() = t("CPU (slower)", "CPU（較慢）", "CPU（较慢）")

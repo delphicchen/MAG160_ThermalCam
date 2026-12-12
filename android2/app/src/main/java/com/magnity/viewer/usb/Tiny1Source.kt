@@ -35,6 +35,15 @@ import kotlin.concurrent.withLock
  * Gain: TPD_PROP_GAIN_SEL, as the SDK sample's calibration popup; the temperatures stay in
  * 1/64 K either way. Spans from the sample's over-exposure limits (high 150, low 550 °C).
  *
+ * Module TNR: IMAGE_PROP_LEVEL_TNR 0..3 (the sample's image popup), not saved to the module
+ * unless saveSpiConfig — never called here. Testers saw trails on a Tiny1C in low gain only,
+ * with the app's own temporal filter off; [diag] logs the level read at start and after
+ * each gain switch / set, to learn the default and whether a gain switch changes it.
+ *
+ * Auto FFC: the module's own schedule (setPropAutoShutterParameter: switch, min / max
+ * interval 5–655 s), also not saved without saveSpiConfig. A fixed interval sets min = max;
+ * the app runs no FFC timer of its own, which would shutter on top of the module's.
+ *
  * Not done (yet): the SDK's NUC-table temperature correction, and [sensorTemp].
  */
 class Tiny1Source(val device: UsbDevice) : ThermalSource {
@@ -121,6 +130,98 @@ class Tiny1Source(val device: UsbDevice) : ThermalSource {
             throw RuntimeException("IRUVC onStartPreview failed: $r")
         }
         Log.i(TAG, "stream started")
+        factoryTnr = readTnr()
+        noteTnr("start")
+        ffcAtStart = readFfc()
+        ffcReads = "start " + ffcText(ffcAtStart)
+    }
+
+    /** The auto-FFC schedule at stream start (switch, min s, max s): −1 restores it. */
+    @Volatile private var ffcAtStart: IntArray? = null
+    @Volatile private var ffcReads = ""
+
+    override val hasFfcSchedule: Boolean get() = cmd != null
+
+    private fun readFfc(): IntArray? = try {
+        val c = cmd
+        val v = IntArray(1)
+        val out = IntArray(3)
+        val ok = c != null && listOf(
+            CommonParams.PropAutoShutterParameter.SHUTTER_PROP_SWITCH,
+            CommonParams.PropAutoShutterParameter.SHUTTER_PROP_MIN_INTERVAL,
+            CommonParams.PropAutoShutterParameter.SHUTTER_PROP_MAX_INTERVAL,
+        ).withIndex().all { (k, p) -> (c.getPropAutoShutterParameter(p, v) == 0).also { out[k] = v[0] } }
+        if (ok) out else null
+    } catch (t: Throwable) { null }
+
+    private fun ffcText(f: IntArray?) =
+        f?.let { "auto ${if (it[0] != 0) "on" else "off"} ${it[1]}–${it[2]} s" } ?: "?"
+
+    override fun setFfcInterval(seconds: Int): Boolean {
+        val c = cmd ?: return false
+        fun num(p: CommonParams.PropAutoShutterParameter, n: Int) = c.setPropAutoShutterParameter(p,
+            CommonParams.PropAutoShutterParameterValue.NumberType(n.toString())) == 0
+        // min never above max at any step: min to the floor first, then max, then min
+        fun span(min: Int, max: Int) =
+            num(CommonParams.PropAutoShutterParameter.SHUTTER_PROP_MIN_INTERVAL, 5) &&
+            num(CommonParams.PropAutoShutterParameter.SHUTTER_PROP_MAX_INTERVAL, max) &&
+            num(CommonParams.PropAutoShutterParameter.SHUTTER_PROP_MIN_INTERVAL, min)
+        fun switch(on: Boolean) = c.setPropAutoShutterParameter(
+            CommonParams.PropAutoShutterParameter.SHUTTER_PROP_SWITCH,
+            if (on) CommonParams.PropAutoShutterParameterValue.StatusSwith.ON
+            else CommonParams.PropAutoShutterParameterValue.StatusSwith.OFF) == 0
+        return try {
+            val ok = when {
+                seconds < 0 -> ffcAtStart?.let { s -> span(s[1], s[2]) && switch(s[0] != 0) } ?: false
+                seconds == 0 -> switch(false)
+                else -> seconds.coerceIn(5, 655).let { n -> span(n, n) && switch(true) }
+            }
+            ffcReads = "start ${ffcText(ffcAtStart)} · set $seconds → ${ffcText(readFfc())}"
+            ok
+        } catch (t: Throwable) {
+            Log.e(TAG, "setFfcInterval $seconds failed", t); false
+        }
+    }
+
+    /** IMAGE_PROP_LEVEL_TNR at stream start, before the app set anything: level −1 restores it. */
+    @Volatile private var factoryTnr: Int? = null
+    /** The last few TNR reads with the gain they were read at, for [diag]. */
+    @Volatile private var tnrReads = ""
+
+    override val hasModuleTnr: Boolean get() = cmd != null
+
+    private fun readTnr(): Int? = try {
+        val v = IntArray(1)
+        if (cmd?.getPropImageParams(CommonParams.PropImageParams.IMAGE_PROP_LEVEL_TNR, v) == 0) v[0]
+        else null
+    } catch (t: Throwable) { null }
+
+    private fun noteTnr(why: String) {
+        val t = readTnr()
+        val g = try {
+            val v = IntArray(1)
+            if (cmd?.getPropTPDParams(CommonParams.PropTPDParams.TPD_PROP_GAIN_SEL, v) == 0) v[0]
+            else null
+        } catch (e: Throwable) { null }
+        tnrReads = (tnrReads.split(" · ").filter { it.isNotEmpty() }.takeLast(4) +
+                    "$why g${g ?: "?"} TNR ${t ?: "?"}").joinToString(" · ")
+    }
+
+    override fun setModuleTnr(level: Int): Boolean {
+        val c = cmd ?: return false
+        val lv = if (level < 0) factoryTnr ?: return false else level.coerceIn(0, 3)
+        val type = when (lv) {
+            0 -> CommonParams.PropImageParamsValue.TNRType.TNR_0
+            1 -> CommonParams.PropImageParamsValue.TNRType.TNR_1
+            2 -> CommonParams.PropImageParamsValue.TNRType.TNR_2
+            else -> CommonParams.PropImageParamsValue.TNRType.TNR_3
+        }
+        return try {
+            (c.setPropImageParams(CommonParams.PropImageParams.IMAGE_PROP_LEVEL_TNR, type) == 0)
+                .also { noteTnr("set $lv") }
+        } catch (t: Throwable) {
+            Log.e(TAG, "setModuleTnr $lv failed", t); false
+        }
     }
 
     // what the SDK actually hands over, for [diag]
@@ -188,7 +289,8 @@ class Tiny1Source(val device: UsbDevice) : ThermalSource {
         return "IRUVC $kind cb=$callbacks short=$shortFrames restart=$restartFlags len=$lastLength " +
             "(want ${PLANE * 2}+1)\nsizes $sizes · raw $rawLo..$rawHi ÷$div " +
             "(%.1f..%.1f °C) · rowΔ 256:$rowDelta256 192:$rowDelta192"
-                .format(rawLo.toFloat() / div - 273.15f, rawHi.toFloat() / div - 273.15f)
+                .format(rawLo.toFloat() / div - 273.15f, rawHi.toFloat() / div - 273.15f) +
+            "\nmodule TNR at start ${factoryTnr ?: "?"} · $tnrReads\nFFC $ffcReads"
     }
 
     override fun sensorTemp(): Int? = null
@@ -213,9 +315,10 @@ class Tiny1Source(val device: UsbDevice) : ThermalSource {
     override fun setGain(g: Gain): Boolean {
         val c = cmd ?: return false
         return try {
-            c.setPropTPDParams(CommonParams.PropTPDParams.TPD_PROP_GAIN_SEL,
+            (c.setPropTPDParams(CommonParams.PropTPDParams.TPD_PROP_GAIN_SEL,
                 if (g == Gain.HIGH) CommonParams.PropTPDParamsValue.GAINSELStatus.GAIN_SEL_HIGH
-                else CommonParams.PropTPDParamsValue.GAINSELStatus.GAIN_SEL_LOW) == 0
+                else CommonParams.PropTPDParamsValue.GAINSELStatus.GAIN_SEL_LOW) == 0)
+                .also { if (it) noteTnr("gain $g") }
         } catch (t: Throwable) {
             Log.e(TAG, "setGain $g failed", t); false
         }
