@@ -132,7 +132,7 @@ fun ViewerScreen(vm: ViewerViewModel = viewModel()) {
         drawerContent = {
             ModalDrawerSheet(drawerContainerColor = Color(0xFF161B22)) {
                 DrawerControls(vm, onAlign = {
-                    vm.fusionAligning = true
+                    vm.startAligning()
                     scope.launch { drawerState.close() }
                 }, onWizard = {
                     vm.startWizard()
@@ -1481,7 +1481,7 @@ private fun DrawerControls(vm: ViewerViewModel, onAlign: () -> Unit, onWizard: (
             OutlinedButton(onClick = onAlign, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.align_live))
             }
-            Text(stringResource(R.string.zoom_offset, vm.fusionZoom, vm.fusionDx, vm.fusionDy),
+            Text(stringResource(R.string.zoom_offset, vm.zoomInEffect(), vm.fusionDx, vm.fusionDy),
                  color = DIM, fontSize = 10.sp)
             CalibrationSection(vm)
         }
@@ -1656,7 +1656,7 @@ private fun AlignPanel(vm: ViewerViewModel) {
         AlignSlider("X", vm.fusionDx, -0.3f..0.3f, "%+.3f") { vm.fusionDx = it }
         AlignSlider("Y", vm.fusionDy, -0.3f..0.3f, "%+.3f") { vm.fusionDy = it }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { vm.fusionZoom = 1.6f; vm.fusionDx = 0f; vm.fusionDy = 0f },
+            OutlinedButton(onClick = { vm.resetAlignSliders() },
                            modifier = Modifier.weight(1f)) { Text(stringResource(R.string.reset)) }
             OutlinedButton(onClick = { saveDlg = true }, modifier = Modifier.weight(1f)) {
                 Text(stringResource(R.string.save_ellipsis))

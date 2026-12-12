@@ -171,6 +171,8 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         private const val WIDE_VIEW_STEP = 1.25f
         /** Upper limit of the picture's on-screen zoom ([viewZoom]). */
         const val VIEW_ZOOM_MAX = 8f
+        /** The fusion zoom's default: also the mark of "never set" (see [zoomInEffect]). */
+        const val DEFAULT_FUSION_ZOOM = 1.6f
         /** Per-frame processing stages timed for the status line, in order. */
         private val STAGES = arrayOf("in", "dn", "rng", "up", "fuse", "bmp", "rec")
         /** Real frames further apart than this are not interpolated (a stall, or so slow
@@ -462,7 +464,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         { k, v -> putString(k, v.name) })
     var fusionStrength by pref("fusion_strength", 0.6f)
     // manual registration: the visible FOV (~75°) is wider than the thermal lens (~50°)
-    var fusionZoom by pref("fusion_zoom", 1.6f)
+    var fusionZoom by pref("fusion_zoom", DEFAULT_FUSION_ZOOM)
     var fusionDx by pref("fusion_dx", 0f)
     var fusionDy by pref("fusion_dy", 0f)
     var fusionRotation by pref("fusion_rotation", 90)   // visible sensor → portrait
@@ -1241,7 +1243,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             val (z, x, y) = f.at(iz)
             fusionZoom = z; fusionDx = x; fusionDy = y
         }
-        fusionAligning = true
+        startAligning()
     }
 
     /** The prompt's dismiss: stay as we are until the focus is back in range. */
@@ -1313,7 +1315,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
             .putString("fusion_calib@$old", fusionCalibJson)
             .apply()
         mirror = prefs.getBoolean("mirror@$kind", kind != "hik4117")
-        fusionZoom = prefs.getFloat("fusion_zoom@$kind", 1.6f)
+        fusionZoom = prefs.getFloat("fusion_zoom@$kind", DEFAULT_FUSION_ZOOM)
         fusionDx = prefs.getFloat("fusion_dx@$kind", 0f)
         fusionDy = prefs.getFloat("fusion_dy@$kind", 0f)
         fusionBaselineCm = prefs.getFloat("fusion_baseline_cm@$kind", 0f)
@@ -1409,6 +1411,26 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Starting zoom from the two lenses' fields of view (the phone reports its own; see
      *  [ThermalSource.focalPx]); null = the phone camera doesn't report its optics. */
+    /** The zoom the overlay uses without a calibration: the sliders' once moved off the
+     *  default, else the optics' estimate ([estimatedZoom]: Camera2's field of view and the
+     *  thermal camera's focal length) — the fixed 1.6 was ~25 % off for a MAG160 / 4117
+     *  (≈ 2.2) or a Tiny1C (≈ 1.3) on a typical main camera, more than AI 對齊 can hide:
+     *  it moves the overlay, it does not scale it. */
+    fun zoomInEffect(): Float =
+        if (fusionZoom == DEFAULT_FUSION_ZOOM) estimatedZoom() ?: fusionZoom else fusionZoom
+
+    /** The live align panel: its sliders start from the zoom in effect, not the default. */
+    fun startAligning() {
+        if (fusionZoom == DEFAULT_FUSION_ZOOM) estimatedZoom()?.let { fusionZoom = it }
+        fusionAligning = true
+    }
+
+    /** The panel's Reset: the optics' zoom (the default where there is none), no offset. */
+    fun resetAlignSliders() {
+        fusionZoom = estimatedZoom() ?: DEFAULT_FUSION_ZOOM
+        fusionDx = 0f; fusionDy = 0f
+    }
+
     fun estimatedZoom(): Float? {
         val vis = uprightFovTan()?.first ?: return null
         val ow = lastFrame?.w ?: return null           // oriented thermal width
@@ -1535,7 +1557,7 @@ class ViewerViewModel(app: Application) : AndroidViewModel(app) {
         if (fusionAligning) return Registration(fusionZoom, fusionDx, fusionDy)
         val f = calibFit
         return if (f.usable) f.at(invZ).let { (z, x, y) -> Registration(z, x, y) }
-               else Registration(fusionZoom, fusionDx, fusionDy)
+               else Registration(zoomInEffect(), fusionDx, fusionDy)
     }
 
     /** Visible frame, registration and 1/Z the last [fuse] used (render thread). */
