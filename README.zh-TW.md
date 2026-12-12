@@ -58,7 +58,7 @@ Magnity **MAG-Mx / MAG-Cx** USB 熱像儀（VID `0x833C`）硬體很好，但原
 | 🌡️ **真實絕對溫度** | 直接取自原廠 SDK，已完整校正，免手動校準。 |
 | 📷 **一個 App 多款模組** | Magnity MAG160 / MAG-Mx、InfiRay **Tiny2C**、**Tiny1C** / **Tiny1B**、高德 **MobIR 2S**（256×192），以及海康 **TB-4117** — 插哪台都會自動辨識。 |
 | 🎯 **MIN / MAX / CTR / SPOT / ROI 標記** | 一眼找出最熱、最冷點，中心十字直接讀溫，開啟 SPOT 後點一下量單點、拖曳框選量區域平均，搭配即時色條與平滑跟隨的自動範圍。 |
-| 🤏 **絲滑縮放** | 雙指捏合放大熱像畫面的任何位置，最高 8×，並可拖動查看（SPOT 關閉時單指即可）；透明的 1× 鈕平滑回到全畫面 — 只影響畫面，讀值與錄影仍是整張畫面。 |
+| 🤏 **絲滑縮放** | 雙指捏合放大熱像畫面的任何位置，最高 8×，並可拖動查看（SPOT 關閉時單指即可）；透明的 1× 鈕平滑回到全畫面；捏合時顯示倍率，可見光融合的廣域搜尋也能捏合 — 只影響畫面，讀值與錄影仍是整張畫面。 |
 | ⭕ **平場校正（鏡頭鍋蓋）** | 大鏡頭或外加鏡頭造成邊緣冷一圈：對著均勻物體校正一次，之後每幀自動扣除——每台相機（與增益）各一份，手機與電腦版都有，不寫入相機。 |
 | 🔍 **細節增強（DDE）** | 可選的商用熱像儀風格：帶出局部對比與邊緣、平坦區更乾淨 — 只影響畫面，不影響讀值。 |
 | 🎞️ **補幀 ×2** | 可選：以熱像溫度場的光流算出中間幀，畫面幀率加倍 — 只影響畫面；讀值、截圖、錄影都用真實幀。 |
@@ -105,13 +105,13 @@ Magnity **MAG-Mx / MAG-Cx** USB 熱像儀（VID `0x833C`）硬體很好，但原
 | 🌐 **介面** | 上方工具列放常用功能，側欄分「顯示／量測／畫質／設定」四頁、可以收起；畫面隨視窗縮放（可選保持比例或填滿）；介面語言可選繁中、簡中、English 或跟隨系統。 |
 | 🔄 **旋轉、鏡像、AUTO γ** | 畫面轉 90° / 180° / 270°、左右鏡像，錄影檔和每台熱像儀各自記住，錄影照畫面方向存（和手機一樣）；AUTO γ 讓 γ 跟著場景。 |
 
-**下載**：[desktop-v0.3.4](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.4)，免安裝、已內附 Java：
+**下載**：[desktop-v0.3.5](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.5)，免安裝、已內附 Java：
 
-- **Windows 10 / 11（x64）**：`LibreTherm-desktop-0.3.4-windows-x64.exe`——單一檔案，雙擊就能開。
+- **Windows 10 / 11（x64）**：`LibreTherm-desktop-0.3.5-windows-x64.exe`——單一檔案，雙擊就能開。
   第一次啟動會解壓到 `%LOCALAPPDATA%\LibreTherm`（約 85 MB，幾秒鐘），之後啟動很快。
   目前沒有程式碼簽章，SmartScreen 可能會擋：按 **其他資訊 → 仍要執行**。另有免安裝 `.zip`
   （資料夾裡的 `LibreTherm.exe`）。
-- **Linux（x64）**：`LibreTherm-desktop-0.3.4-linux-amd64.deb`（Debian 12 以上 / Ubuntu 22.04 以上：`sudo apt install ./LibreTherm-desktop-0.3.4-linux-amd64.deb`，裝好後在「圖形」選單裡），或解開 `LibreTherm-desktop-0.3.4-linux-x64.tar.gz`，執行 `LibreTherm/bin/LibreTherm`。
+- **Linux（x64）**：`LibreTherm-desktop-0.3.5-linux-amd64.deb`（Debian 12 以上 / Ubuntu 22.04 以上：`sudo apt install ./LibreTherm-desktop-0.3.5-linux-amd64.deb`，裝好後在「圖形」選單裡），或解開 `LibreTherm-desktop-0.3.5-linux-x64.tar.gz`，執行 `LibreTherm/bin/LibreTherm`。
 
 **接下來**：實機測試（Tiny、HIK、Windows）、可見光融合；高德 MobIR 不在電腦版規劃內。細節與編譯方式見 [`android2/desktop/`](android2/desktop/README.md)。
 
@@ -133,6 +133,10 @@ Magnity **MAG-Mx / MAG-Cx** USB 熱像儀（VID `0x833C`）硬體很好，但原
 
 完整說明與各版本 APK 都在
 [Releases](https://github.com/delphicchen/LibreTherm/releases)。
+
+### 電腦版 0.3.5 — 2026-12-13（預覽）
+- **平場校正任何鏡頭都能用**：同 Android 2.17.7——只在校正時畫面有變化或溫差超過 25 °C 時拒絕，訊息
+  附上數值；0.3.4 大多會以「畫面不夠均勻」拒絕。
 
 ### 電腦版 0.3.4 — 2026-12-13（預覽）
 - **殘影變少**：同 Android 2.17.6 的時域降噪修正——平移時低對比細節不再糊成一片（平移時殘留的上
@@ -177,6 +181,14 @@ Magnity **MAG-Mx / MAG-Cx** USB 熱像儀（VID `0x833C`）硬體很好，但原
 ### 電腦版 0.1.0 — 2026-12-11（預覽）
 - 第一個 Windows / Linux **電腦版**：播放 `.mgt` 溫度檔，Tiny1C / Tiny1B / Tiny2C 即時影像與錄影——
   見[電腦版](#️-電腦版windows--linux-預覽)。
+
+### 2.17.7 — 2026-12-13
+- **平場校正任何鏡頭都能用**：2.17.6 大多會顯示「畫面不夠均勻」而拒絕，因為它要求圖樣是一圈，而原廠
+  鏡頭剩下的不均勻（固定圖樣雜訊、機身一側較熱的斜坡）不是。現在只在校正那幾秒畫面有變化（有東西
+  在動，訊息會顯示變化多少）或溫差超過 25 °C（燈、手）時拒絕；其他都會儲存並顯示最大修正量，小於
+  0.3 °C 時提示「沒有明顯鍋蓋」。對著不均勻的東西校正不會被擋，按「清除」即可還原。
+- **縮放倍率顯示**：雙指捏合時，畫面上方會顯示目前倍率（例如 2.3×），放開後再停留一秒。
+- **廣域搜尋融合也能捏合**：除了 +／− 鈕，也可以用雙指縮放；兩幀之間畫面會跟著手指。
 
 ### 2.17.6 — 2026-12-13
 - **殘影變少**：測試者在純熱像畫面看到拖影，關掉「時域降噪」就消失——每幀只移動一點的低對比
