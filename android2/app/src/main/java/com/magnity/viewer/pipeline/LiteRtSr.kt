@@ -14,11 +14,13 @@ import java.io.File
  * The bundled Thermal SR on the NPU through LiteRT (android2/PLAN_NPU_SR.md, stage 1).
  *
  * Only the network: [NcnnUpscaler] does the normalisation, range guard and palette around
- * it, and keeps ncnn loaded to fall back on. The model is v7 (sr_train/PLAN_V7.md: v6 grown
- * to 64 × 24 convs, about 2.5× its work — NPU only, ncnn keeps v6), exported by
- * sr_train/scripts/export_litert.py --pth to
+ * it, and keeps ncnn loaded to fall back on. At the MAG160's 160×120 the model is v7
+ * (sr_train/PLAN_V7.md: v6 grown to 64 × 24 convs, about 2.5× its work — NPU only, ncnn
+ * keeps v6); at a Tiny's 256×192, 2.56× the pixels, it is v6 itself, or the NPU would not
+ * keep up with the camera's 25 fps. Exported by sr_train/scripts/export_litert.py to
  * `assets/npu/thermal_sr_<w>x<h>_fp32.tflite`: fixed 1×h×w×frames (NHWC) → 1×4h×4w×1, one
- * file per frame shape, portrait and landscape. The NPU may run it in fp16 (test13: 0.2
+ * file per frame shape, portrait and landscape; `thermal_sr_<w>x<h>.json`'s "model" names
+ * it (v7 when missing). The NPU may run it in fp16 (test13: 0.2
  * levels at most from fp32); ops it cannot take go to the CPU rather than fail.
  *
  * Two NPU makers ([Vendor]). MediaTek: the phone's NeuroPilot compiles the plain model on
@@ -31,6 +33,8 @@ import java.io.File
  * again. Render thread only, like [NcnnUpscaler].
  */
 internal class LiteRtSr private constructor(
+    /** Which network this is (v6 / v7), for the overlay. */
+    val modelName: String,
     private val model: CompiledModel,
     private val ins: List<TensorBuffer>,
     private val outs: List<TensorBuffer>,
@@ -155,9 +159,14 @@ internal class LiteRtSr private constructor(
             var model: CompiledModel? = null
             return try {
                 model = CompiledModel.create(ctx.assets, asset(w, h), options(), environment(ctx))
-                LiteRtSr(model, model.createInputBuffers(), model.createOutputBuffers()).also {
+                val name = runCatching {
+                    ctx.assets.open("$DIR/thermal_sr_$key.json").bufferedReader().use { r ->
+                        org.json.JSONObject(r.readText()).optString("model", "v7")
+                    }
+                }.getOrDefault("v7")
+                LiteRtSr(name, model, model.createInputBuffers(), model.createOutputBuffers()).also {
                     models[key] = it
-                    Log.i(TAG, "Thermal SR $key compiled for the NPU in %.0f ms".format((System.nanoTime() - t0) / 1e6))
+                    Log.i(TAG, "Thermal SR $key ($name) compiled for the NPU in %.0f ms".format((System.nanoTime() - t0) / 1e6))
                 }
             } catch (e: Throwable) {
                 runCatching { model?.close() }

@@ -27,6 +27,10 @@ out of the calibration), in 8-bit levels.
 the picture meaningless, and the file packs to almost nothing — for timing a size on the
 phone before it is trained (the app's AI speed test). --prefix names the files.
 
+--resize-real: for a sensor with no dumps of its own (a Tiny's 256×192), the MAG160 frames
+are resized to the size — only to check the conversion, so fp32 sizes only. --model-name
+goes into the .json as "model" (the app shows it: v6 / v7).
+
 Run in a venv with litert-torch, ai-edge-litert and ai-edge-quantizer (not the training env):
 
     python sr_train/scripts/export_litert.py \\
@@ -138,10 +142,10 @@ class ThermalSR(nn.Module):
         return y.permute(0, 2, 3, 1)            # (1, 4H, 4W, 1), not clamped (see the top)
 
 
-def real_inputs(dirs, h, w, nf):
+def real_inputs(dirs, h, w, nf, resize=False):
     """Real MAG160 fields from fusion dumps as the app feeds SR: each burst frame with the
     ones before it (oldest repeated), 0..1 over the current frame's 1–99 % range, turned
-    to h × w (a frame of the other orientation transposed)."""
+    to h × w (a frame of the other orientation transposed; with [resize], also scaled)."""
     out = []
     for d in dirs:
         for js in sorted(glob.glob(f'{d}/**/fd_*_0.json', recursive=True)):
@@ -153,7 +157,12 @@ def real_inputs(dirs, h, w, nf):
                     break
                 j = json.load(open(f'{stem}_{k}.json'))
                 a = np.fromfile(f, np.float32).reshape(j['thermal_h'], j['thermal_w'])
-                fr.append(a.T if a.T.shape == (h, w) and a.shape != (h, w) else a)
+                if (a.shape[0] > a.shape[1]) != (h > w):
+                    a = a.T
+                if a.shape != (h, w) and resize:
+                    a = F.interpolate(torch.from_numpy(np.ascontiguousarray(a))[None, None], size=(h, w),
+                                      mode='bilinear', align_corners=False)[0, 0].numpy()
+                fr.append(a)
             for k in range(len(fr)):
                 if fr[k].shape != (h, w):
                     continue
@@ -174,6 +183,8 @@ def main():
     ap.add_argument('--calib', nargs='+', required=True, help='fusion dump dirs (real frames)')
     ap.add_argument('--size', nargs='+', default=['160x120', '120x160'], help='WxH, as the app names them')
     ap.add_argument('--quant', nargs='*', default=['160x120'], help='sizes also given int8 / int16 models')
+    ap.add_argument('--resize-real', action='store_true', help='MAG160 frames resized to each size (see the top)')
+    ap.add_argument('--model-name', help='written into the .json as "model"')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
 
@@ -189,12 +200,14 @@ def main():
 
     for size in a.size:
         w, h = map(int, size.split('x'))
-        data = real_inputs(a.calib, h, w, m.frames)
+        if a.resize_real and size in a.quant:
+            raise SystemExit('--resize-real is for fp32 sizes only: no calibration on resized frames')
+        data = real_inputs(a.calib, h, w, m.frames, a.resize_real)
         rng = np.random.default_rng(0)
         rng.shuffle(data)
         test, cal = data[:24], data[24:24 + 200]
         print(f'{size}: {len(data)} real frames ({len(cal)} calibration, {len(test)} test)')
-        if len(test) < 8 or len(cal) < 50:
+        if len(test) < 8 or (size in a.quant and len(cal) < 50):
             raise SystemExit('not enough real frames of this size')
 
         base = os.path.join(a.out, f'{a.prefix}_{w}x{h}')
@@ -244,6 +257,8 @@ def main():
                                 for x, r in zip(test, ref)]) * 255
             print(f'  {os.path.basename(p):34s} {os.path.getsize(p) / 1e6:5.2f} MB   vs PyTorch: '
                   f'mean {d.mean():.3f}  p99 {np.percentile(d, 99):.2f}  max {d.max():.2f} levels   io {io[name]}')
+        if a.model_name:
+            io['model'] = a.model_name
         json.dump(io, open(base + '.json', 'w'), indent=1)
         np.save(base + '_test_in.npy', np.stack(test[:4]))
         np.save(base + '_test_out.npy', np.concatenate(ref[:4]))

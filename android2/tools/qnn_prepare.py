@@ -44,6 +44,8 @@ APP = pathlib.Path(__file__).resolve().parents[1] / 'app'
 OUT = APP / 'qnn'
 MODELS = [APP / 'src/main/assets/npu/thermal_sr_160x120_fp32.tflite',
           APP / 'src/main/assets/npu/thermal_sr_120x160_fp32.tflite',
+          APP / 'src/main/assets/npu/thermal_sr_256x192_fp32.tflite',     # Tiny1B / 1C / 2C (v6)
+          APP / 'src/main/assets/npu/thermal_sr_192x256_fp32.tflite',
           APP / 'src/main/assets/npu/align_30x40_fp32.tflite']      # AI 對齊's encoders
 
 
@@ -142,7 +144,7 @@ if __name__ == '__main__':
     l = sub.add_parser('libs')
     l.add_argument('--zip', help=f'a local copy of v{QAIRT}.zip (default: read from Qualcomm)')
     m = sub.add_parser('models')
-    m.add_argument('--model', action='append', help='a .tflite to compile (default: the app\'s SR, both shapes, and the align encoders)')
+    m.add_argument('--model', action='append', help='a .tflite to compile (default: the app\'s SR, every shape, and the align encoders)')
     m.add_argument('--soc', action='append', choices=list(SOCS), help='default: all of them')
     m.add_argument('--libcxx', help='directory with LLVM libc++.so.1, libc++abi.so.1, libunwind.so (default: the Android NDK\'s host ones)')
     m.add_argument('--work', default=str(pathlib.Path.home() / '.cache/mv_work/qnn/aot'),
