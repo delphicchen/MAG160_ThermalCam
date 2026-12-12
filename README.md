@@ -106,13 +106,13 @@ the phone's temperature recordings and shows thermal cameras live.
 | 🌐 **Layout** | The common controls in a toolbar; the side panel's four pages (Display / Measure / Quality / Settings) fold away; the picture follows the window (kept in proportion or stretched); English, 繁體中文, 简体中文 or the system's language. |
 | 🔄 **Rotate, mirror, AUTO γ** | Turn the picture 90° / 180° / 270° or mirror it, remembered for recordings and per camera; recordings are saved turned as shown (as the phone does). AUTO γ makes γ follow the scene. |
 
-**Download** from [desktop-v0.3.2](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.2) — nothing to install, Java included:
+**Download** from [desktop-v0.3.3](https://github.com/delphicchen/LibreTherm/releases/tag/desktop-v0.3.3) — nothing to install, Java included:
 
-- **Windows 10 / 11 (x64)**: `LibreTherm-desktop-0.3.2-windows-x64.exe` — one file, double-click
+- **Windows 10 / 11 (x64)**: `LibreTherm-desktop-0.3.3-windows-x64.exe` — one file, double-click
   it. The first start unpacks it (about 85 MB, a few seconds) to `%LOCALAPPDATA%\LibreTherm`;
   later starts are quick. It is not code-signed yet, so SmartScreen may ask: **More info → Run
   anyway**. A portable `.zip` (a folder with `LibreTherm.exe`) is there too.
-- **Linux (x64)**: `LibreTherm-desktop-0.3.2-linux-amd64.deb` (Debian 12+ / Ubuntu 22.04+: `sudo apt install ./LibreTherm-desktop-0.3.2-linux-amd64.deb`, then LibreTherm is in the Graphics menu), or untar `LibreTherm-desktop-0.3.2-linux-x64.tar.gz` and run `LibreTherm/bin/LibreTherm`.
+- **Linux (x64)**: `LibreTherm-desktop-0.3.3-linux-amd64.deb` (Debian 12+ / Ubuntu 22.04+: `sudo apt install ./LibreTherm-desktop-0.3.3-linux-amd64.deb`, then LibreTherm is in the Graphics menu), or untar `LibreTherm-desktop-0.3.3-linux-x64.tar.gz` and run `LibreTherm/bin/LibreTherm`.
 
 **Next**: tests on real units (Tiny, HIK, Windows), visible-light fusion; Guide MobIR is not
 planned on the PC. Details and building:
@@ -138,6 +138,11 @@ planned on the PC. Details and building:
 
 Full notes and the APK for each version are in
 [Releases](https://github.com/delphicchen/LibreTherm/releases).
+
+### Desktop 0.3.3 — 2026-12-12 (preview)
+- **Hikvision TB-4117**: the stream fixes of Android 2.17.5 — the first-connect stream search
+  takes seconds instead of about a minute, keeps what it finds even when cut short, and no longer
+  swaps a faster stream for a slower one.
 
 ### Desktop 0.3.2 — 2026-12-12 (preview)
 - **Faster**: Thermal SR's range guard and colouring run on four threads (GPU path: 8 → 2.5 ms a
@@ -177,6 +182,16 @@ Full notes and the APK for each version are in
 ### Desktop 0.1.0 — 2026-12-11 (preview)
 - First **LibreTherm Desktop** for Windows and Linux: plays `.mgt` recordings and shows / records
   Tiny1C / Tiny1B / Tiny2C live — see [Desktop app](#️-desktop-app-windows--linux--preview).
+
+### 2.17.5 — 2026-12-12
+- **Hikvision TB-4117: smoother, found faster.** The stream search on first connect tries the
+  module's temperature streams first (coding 2 and 4, H.264 format first — 25 temperature
+  frames/s on a tester's unit) and stops at the first one that runs at full speed: a few seconds
+  instead of about a minute of ~2 fps snapshots. It waits for the camera to send again after
+  each switch (it can go quiet for seconds), so a working stream is no longer missed and a
+  slower one picked. The best stream is kept the moment it is found, so unplugging or closing
+  the app mid-search no longer starts it all over on the next connect, and a new search never
+  replaces a faster stream with a slower one.
 
 ### 2.17.4 — 2026-12-12
 - **Faster**: Thermal SR's range guard and colouring take about half the time; frame
@@ -358,7 +373,7 @@ Full notes and the APK for each version are in
 - **InfiRay Tiny1C and Tiny1B** (256×192, USB) through InfiRay's IRUVC Android SDK 1.4.2:
   temperatures, FFC and emissivity.
 - **Hikvision TB-4117-3/S: full support.** On newer firmware MagViewer finds the module's
-  temperature stream by itself on first connect (about a minute) and shows it live at ~23 fps,
+  temperature stream by itself on first connect (a few seconds) and shows it live at up to 25 fps,
   then starts in it straight away; FFC and emissivity are sent to the module. Older firmware
   (V5.x) speaks an older protocol, now decoded for reading: temperatures at ~3 fps (FFC and
   emissivity not yet). Before the first temperature frame the

@@ -14,7 +14,7 @@ import kotlin.concurrent.thread
  * driver is put back.
  *
  * As on the phone: the stream test runs by itself on connect when no live stream is known
- * yet (about a minute, snapshots at ~1 frame/s meanwhile); body-temperature compensation is
+ * yet (seconds usually, up to about a minute; snapshots at ~2 frames/s meanwhile); body-temperature compensation is
  * off while connected; ε is set to 1.00 in the module (the phone sets its own value; both
  * are put back on close) and converted here (Emissivity).
  */
