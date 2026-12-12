@@ -197,6 +197,15 @@ Full notes and the APK for each version are in
 - First **LibreTherm Desktop** for Windows and Linux: plays `.mgt` recordings and shows / records
   Tiny1C / Tiny1B / Tiny2C live — see [Desktop app](#️-desktop-app-windows--linux--preview).
 
+### 2.17.8 — 2026-12-13
+- **Fusion without a calibration starts at the right size.** Until the zoom has been set (by the
+  calibration wizard or the align sliders), the overlay now takes it from the optics — the phone
+  camera's field of view as Camera2 reports it and the thermal camera's focal length — instead
+  of a fixed 1.6×, which was about 25 % off for a MAG160 or 4117 (≈ 2.2×) and a Tiny1C (≈ 1.3×)
+  on a typical main camera. AI 對齊 (wide search) moves the overlay but does not scale it, so
+  this is what lets it line up without a calibration. A calibration, or sliders already moved,
+  keep their own zoom; Reset in the align panel goes back to the optics' value.
+
 ### 2.17.7 — 2026-12-13
 - **Flat field calibrates on any lens.** 2.17.6 refused most calibrations with "the view was not
   uniform": it wanted the pattern to be round, and a stock lens's leftover pattern (fixed-pattern
