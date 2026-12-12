@@ -159,6 +159,22 @@ private class ViewGeom(val z: Float, val ox: Float, val oy: Float, dispW: Int, d
     val cellH = (r?.height() ?: 1f) * sh / gh
 }
 
+/** The zoom factor over the picture while two fingers pinch it, and a second after. */
+private class ZoomOsd {
+    var active by mutableStateOf(false)
+}
+
+@Composable
+private fun ZoomOsdLabel(osd: ZoomOsd, text: () -> String, modifier: Modifier) {
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(osd.active) { if (osd.active) show = true else { delay(1000); show = false } }
+    if (show) {
+        Text(text(), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+             modifier = modifier.background(Color(0x66000000), RoundedCornerShape(12.dp))
+                 .padding(horizontal = 10.dp, vertical = 3.dp))
+    }
+}
+
 /** Glides the picture's zoom to a chip's value on the frame clock; any touch stops it. */
 private class ZoomGlide(private val scope: CoroutineScope, private val vm: ViewerViewModel) {
     private var job: Job? = null
@@ -373,6 +389,7 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
     BackHandler(enabled = pickPalette) { pickPalette = false }   // back closes the grid first
     val zoomScope = rememberCoroutineScope()
     val glide = remember(vm) { ZoomGlide(zoomScope, vm) }
+    val zoomOsd = remember { ZoomOsd() }
     // only the crossing recomposes the pane, not every pinch step
     val zoomedIn by remember(vm) { derivedStateOf { vm.viewZoom > 1.01f } }
     val canPreview = fr != null && !fr.videoOnly && fr.temps.size >= fr.w * fr.h
@@ -405,7 +422,9 @@ private fun MainPane(vm: ViewerViewModel, onMenu: () -> Unit) {
                 val dispHdp = with(density) { dispH.toDp() }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.size(dispWdp, dispHdp)) {
-                        ThermalImage(vm, fr, dispW, dispH, glide, Modifier.fillMaxSize())
+                        ThermalImage(vm, fr, dispW, dispH, glide, zoomOsd, Modifier.fillMaxSize())
+                        ZoomOsdLabel(zoomOsd, { zoomText(if (fr.inset != null) vm.wideView else vm.viewZoom) },
+                                     Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
                         if (fr.inset != null && !pickPalette) {
                             WideZoomButtons(vm, Modifier.align(Alignment.BottomEnd).padding(8.dp))
                         }
@@ -704,18 +723,27 @@ private fun rememberUprightDegrees(): Int {
 @Composable
 private fun ThermalImage(
     vm: ViewerViewModel, fr: FrameResult, dispW: Int, dispH: Int,
-    glide: ZoomGlide, modifier: Modifier,
+    glide: ZoomGlide, osd: ZoomOsd, modifier: Modifier,
 ) {
     // thermal grid ↔ screen: through the inset rect in wide-search fusion (its own zoom),
     // otherwise through the on-screen zoom window. Read where it is used — in the draw
     // pass and at each touch — so pinching only redraws, at the display's rate.
     val r = fr.inset
-    val zoomable = r == null
-    fun geom() = if (!zoomable) ViewGeom(1f, 0f, 0f, dispW, dispH, fr.w, fr.h, r)
-                 else vm.viewZoom.let { z ->
-                     ViewGeom(z, dispW * (0.5f - vm.viewCx * z), dispH * (0.5f - vm.viewCy * z),
-                              dispW, dispH, fr.w, fr.h, null)
-                 }
+    val wide = r != null
+    fun geom(): ViewGeom {
+        if (wide) {
+            // wide search zooms in the pipeline, at the frame rate: until the next frame
+            // comes, this one is scaled from the window it was made with to the pinched one
+            val w0 = fr.wide ?: return ViewGeom(1f, 0f, 0f, dispW, dispH, fr.w, fr.h, r)
+            val t = Fusion.wideWindow(w0[0], w0[1], w0[2], vm.wideView)
+            return ViewGeom(w0[5] / t[2], (w0[3] - t[0]) / t[2] * dispW, (w0[4] - t[1]) / t[2] * dispH,
+                            dispW, dispH, fr.w, fr.h, r)
+        }
+        return vm.viewZoom.let { z ->
+            ViewGeom(z, dispW * (0.5f - vm.viewCx * z), dispH * (0.5f - vm.viewCy * z),
+                     dispW, dispH, fr.w, fr.h, null)
+        }
+    }
     val image = remember(fr) { fr.bitmap.asImageBitmap() }
     val labelPaint = remember {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -731,30 +759,38 @@ private fun ThermalImage(
     val rd = vm.readingsOf(fr) ?: fr
     val textDeg = rememberUprightDegrees()
     // touches place SPOT / ROI only once SPOT is switched on from its readout
-    Canvas(modifier.clipToBounds().then(if (!zoomable) Modifier else Modifier.pointerInput(dispW, dispH) {
+    Canvas(modifier.clipToBounds().pointerInput(dispW, dispH, wide) {
         // two fingers: zoom about them and move with them; one finger moves the zoomed
         // picture while SPOT is off (with SPOT on it places the spot / drags an ROI). On
-        // the Initial pass, so a second finger takes the touch from SPOT / ROI.
+        // the Initial pass, so a second finger takes the touch from SPOT / ROI. Wide
+        // search: two fingers set its zoom (kept on the thermal footprint, no panning).
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             glide.stop()
             var pinch = false
-            do {
-                val ev = awaitPointerEvent(PointerEventPass.Initial)
-                val down = ev.changes.count { it.pressed }
-                if (down >= 2) pinch = true
-                if (pinch || (down == 1 && !vm.spotOn && vm.viewZoom > 1.001f)) {
-                    if (down >= 2) {
-                        val c = ev.calculateCentroid(useCurrent = true)
-                        vm.zoomViewAt(vm.viewZoom * ev.calculateZoom(), c.x / dispW, c.y / dispH)
+            try {
+                do {
+                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                    val down = ev.changes.count { it.pressed }
+                    if (down >= 2 && !pinch) { pinch = true; osd.active = true }
+                    if (wide) {
+                        if (pinch) {
+                            if (down >= 2) vm.wideZoomBy(ev.calculateZoom())
+                            ev.changes.forEach { it.consume() }
+                        }
+                    } else if (pinch || (down == 1 && !vm.spotOn && vm.viewZoom > 1.001f)) {
+                        if (down >= 2) {
+                            val c = ev.calculateCentroid(useCurrent = true)
+                            vm.zoomViewAt(vm.viewZoom * ev.calculateZoom(), c.x / dispW, c.y / dispH)
+                        }
+                        val pan = ev.calculatePan()
+                        vm.panView(pan.x / dispW, pan.y / dispH)
+                        ev.changes.forEach { it.consume() }
                     }
-                    val pan = ev.calculatePan()
-                    vm.panView(pan.x / dispW, pan.y / dispH)
-                    ev.changes.forEach { it.consume() }
-                }
-            } while (ev.changes.any { it.pressed })
+                } while (ev.changes.any { it.pressed })
+            } finally { osd.active = false }
         }
-    }).then(if (!vm.spotOn) Modifier else Modifier.pointerInput(fr.w, fr.h, dispW, dispH, r) {
+    }.then(if (!vm.spotOn) Modifier else Modifier.pointerInput(fr.w, fr.h, dispW, dispH, r) {
         detectTapGestures(
             onTap = { off ->
                 val (gx, gy) = grid(off)

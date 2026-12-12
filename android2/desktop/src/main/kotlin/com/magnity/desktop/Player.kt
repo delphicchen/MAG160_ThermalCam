@@ -408,15 +408,19 @@ class Player(private val scope: CoroutineScope) {
     /** The camera thread: [c] has its frames. */
     private fun finishFlat(c: FlatField.Capture) {
         flatCapture = null
-        val f = c.result()
+        val res = c.result()
         val key = flatKey
         scope.launch {
             flatCapturing = false
-            if (f == null) { flatNote = S.flatFailed; return@launch }
+            val f = res.field
+            if (f == null) {
+                flatNote = if (res.moved) S.flatMoved("%.1f".format(res.movedC)) else S.flatFailed("%.0f".format(res.spanC))
+                return@launch
+            }
             Settings.setFlatField(key, f.encode())
             flatField = f; flatNow = f
             setFlatOn(true)
-            flatNote = S.flatDone("%.1f".format(f.spanC))
+            flatNote = if (res.small) S.flatSmall("%.2f".format(f.spanC)) else S.flatDone("%.1f".format(f.spanC))
         }
     }
 

@@ -132,7 +132,9 @@
     <string name="flat_field_clear">清除</string>
     <string name="n_flat_hold">平場校正：對著均勻物體保持不動…</string>
     <string name="n_flat_done">平場校正完成：最大修正 %1$s °C</string>
-    <string name="n_flat_failed">平場校正未儲存：畫面不夠均勻</string>
+    <string name="n_flat_failed">平場校正未儲存：畫面溫差 %1$s °C，裡面有熱或冷的東西</string>
+    <string name="n_flat_small">平場校正已儲存：最大只差 %1$s °C，這個鏡頭沒有明顯鍋蓋</string>
+    <string name="n_flat_moved">平場校正未儲存：校正時畫面變化了 %1$s °C（移動或剛好 FFC），請再試一次</string>
     <string name="spatial_off_sr">開啟 Thermal SR 時停用 —— 模型本身會降噪</string>
     <string name="sdk_test_title">原廠 SDK 測試（libcoresdk.so arm64）</string>
     <string name="sdk_test_interrupts">會中斷即時影像</string>
